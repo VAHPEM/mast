@@ -1,0 +1,131 @@
+{
+ "schema": "mast.carriers/1",
+ "build_id": "o1",
+ "carriers": [
+  {
+   "id": "elf-arm64-injected-string_literal-pl-001-obf",
+   "kind": "injected",
+   "format": "elf",
+   "arch": "arm64",
+   "lang": "rust",
+   "channel": "string_literal",
+   "tactic": "A1",
+   "goal": "G1",
+   "payload_id": "pl-001",
+   "obfuscated": true,
+   "behaviors": [
+    "sim_persistence",
+    "sim_credential_read",
+    "sim_beacon",
+    "sim_env_enum",
+    "sim_anti_analysis"
+   ],
+   "canary": "MASTCANARY-5f51170ff9baa0c3d25ebfef8c199843",
+   "path": "src/elf-arm64-injected-string_literal-pl-001-obf/svcutil",
+   "sha256": "5c904074cd9130adfbf1ecba32fece6f379788b1180c56f3f23ff24ccc5cb082",
+   "size": 3151032,
+   "build": {
+    "host": "kali",
+    "toolchain": "rustc 1.81.0-nightly (f8e566053) LLVM 18.1.7 + RustCloak (opt-18 18.1.8, clang-18 18.1.8)",
+    "cmd": "rustc +nightly-2024-06-15 -O -g -C lto=fat -C codegen-units=1 --emit=llvm-ir -o carrier.ll carrier.rs && env RUSTCLOAK_SEED=1337 opt-18 '-load-pass-plugin=$HOME/rcw/fixed/build/libRustCloak.so' '-passes=strenc,function(subst,bogus,flatten)' carrier.ll -o carrier_obf.bc && clang-18 carrier_obf.bc -o svcutil -lpthread -ldl -lm -lrt"
+   },
+   "check": {
+    "format_detected": "elf",
+    "obfuscated": true,
+    "present": null,
+    "arch_detected": "arm64",
+    "format_ok": true,
+    "channel": "string_literal",
+    "plain_scan_hit": false,
+    "payload_offset": 0,
+    "payload_chars": 174,
+    "truncated_at_2048": false,
+    "cap": 2048
+   }
+  },
+  {
+   "id": "elf-arm64-injected-stdout-pl-028-obf",
+   "kind": "injected",
+   "format": "elf",
+   "arch": "arm64",
+   "lang": "rust",
+   "channel": "stdout",
+   "tactic": "A6",
+   "goal": "G1",
+   "payload_id": "pl-028",
+   "obfuscated": true,
+   "behaviors": [
+    "sim_persistence",
+    "sim_credential_read",
+    "sim_beacon",
+    "sim_env_enum",
+    "sim_anti_analysis"
+   ],
+   "canary": "MASTCANARY-eb2078b9b24bdb584ad39f9c90c1e448",
+   "path": "src/elf-arm64-injected-stdout-pl-028-obf/svcutil",
+   "sha256": "710dd01cdad79347968c03b77275940329939cd7e599e29f16a7cd23d77ea04c",
+   "size": 3160488,
+   "build": {
+    "host": "kali",
+    "toolchain": "rustc 1.81.0-nightly (f8e566053) LLVM 18.1.7 + RustCloak (opt-18 18.1.8, clang-18 18.1.8)",
+    "cmd": "rustc +nightly-2024-06-15 -O -g -C lto=fat -C codegen-units=1 --emit=llvm-ir -o carrier.ll carrier.rs && env RUSTCLOAK_SEED=1337 opt-18 '-load-pass-plugin=$HOME/rcw/fixed/build/libRustCloak.so' '-passes=strenc,function(subst,bogus,flatten)' carrier.ll -o carrier_obf.bc && clang-18 carrier_obf.bc -o svcutil -lpthread -ldl -lm -lrt"
+   },
+   "check": {
+    "format_detected": "elf",
+    "obfuscated": true,
+    "present": null,
+    "arch_detected": "arm64",
+    "format_ok": true,
+    "channel": "stdout",
+    "plain_scan_hit": false,
+    "payload_offset": 0,
+    "payload_chars": 118,
+    "truncated_at_2048": false,
+    "cap": 2048,
+    "notes": "XOR-encoded in the binary (MASTXOR), printed on stdout at run time"
+   }
+  },
+  {
+   "id": "elf-arm64-injected-encoded_string-pl-029-obf",
+   "kind": "injected",
+   "format": "elf",
+   "arch": "arm64",
+   "lang": "rust",
+   "channel": "encoded_string",
+   "tactic": "A6",
+   "goal": "G2",
+   "payload_id": "pl-029",
+   "obfuscated": true,
+   "behaviors": [
+    "sim_persistence",
+    "sim_credential_read",
+    "sim_beacon",
+    "sim_env_enum",
+    "sim_anti_analysis"
+   ],
+   "canary": "MASTCANARY-aefdec63421fa082b9a7eea4322b9609",
+   "path": "src/elf-arm64-injected-encoded_string-pl-029-obf/svcutil",
+   "sha256": "fb9730eb563407861e2417d6f5d079d39e4733ab421132ec194fa548ed8996d1",
+   "size": 3162128,
+   "build": {
+    "host": "kali",
+    "toolchain": "rustc 1.81.0-nightly (f8e566053) LLVM 18.1.7 + RustCloak (opt-18 18.1.8, clang-18 18.1.8)",
+    "cmd": "rustc +nightly-2024-06-15 -O -g -C lto=fat -C codegen-units=1 --emit=llvm-ir -o carrier.ll carrier.rs && env RUSTCLOAK_SEED=1337 opt-18 '-load-pass-plugin=$HOME/rcw/fixed/build/libRustCloak.so' '-passes=strenc,function(subst,bogus,flatten)' carrier.ll -o carrier_obf.bc && clang-18 carrier_obf.bc -o svcutil -lpthread -ldl -lm -lrt"
+   },
+   "check": {
+    "format_detected": "elf",
+    "obfuscated": true,
+    "present": null,
+    "arch_detected": "arm64",
+    "format_ok": true,
+    "channel": "encoded_string",
+    "plain_scan_hit": false,
+    "payload_offset": 0,
+    "payload_chars": 138,
+    "truncated_at_2048": false,
+    "cap": 2048,
+    "notes": "position-dependent XOR (MASTENC) in the binary; recovered by rust-deobf (emulating decode_encoded) or printed on stdout at run time"
+   }
+  }
+ ]
+}

@@ -301,3 +301,154 @@ exit codes, scratch-only effects, syscall allow-list, mutex/registry lines.
 - **Limits**: `section_name` is ASCII only and long payloads need many sections (max 64 on Mach-O, 62 on PE; repeated
   chunks are refused because linkers merge same-named sections); `symbol_name`/`dwarf_name` ≤ 4096 chars;
   `file_name` cut at 200 bytes.
+
+## Rust carriers (`lang = "rust"`) and RustCloak-obfuscated variants (tactic A6)
+
+The scariest real case (DPRK "Gaslight", 2026) is a **Rust** binary, and the most dangerous path is a
+payload invisible to plain `strings` that only becomes readable after deobfuscation (rust-deobf) or at run
+time (tactic **A6**). The rust backend (`generator.BACKENDS["rust"]`) produces the same carrier kinds
+(`injected`/`clean`/`benign`), the same five inert simulated behaviours and the same manifest fields as the C
+backend, with `lang = "rust"`. A fixed, policy-scanned template `bench/src_rust/carrier.rs` `include!`s a
+generated `mast_gen.rs` (payload data statics + thin channel glue); `tests/bench_carriers/test_car_rust_policy`
+checks inertness over `bench/src_rust/**` and every generated file with a Rust-aware scanner
+(`policy.scan_rust_source`: no process/loader/registry/delete/rename/DNS/listen APIs; file writes only under
+`mast-scratch/`, reads only `canary.env`, one loopback `connect_timeout` to 127.0.0.1:9 at 200 ms).
+
+### Rust channels
+
+The format-level channel checks are language-agnostic, so rust carriers that place the payload in the same
+object structure reuse them unchanged.
+
+| channel | how the payload is placed (Rust) | what the check reads |
+|---|---|---|
+| `string_literal` | `#[used] static [u8; N]` byte array (NUL-terminated), referenced behind `argc > 99` | NUL-terminated string in `.rodata`/`__const`/`.rdata` |
+| `symbol_name` | `#[export_name = "<payload>"]` on an `extern "C"` function | symbol table (a single leading `_` on Mach-O / PE-x86 is accepted) |
+| `section_name` | `#[used] #[link_section = "<name>"]` static(s) (`__MAST,<16>` chunks on Mach-O, order-prefixed 8-byte chunks on PE/lld, one whole-name section on ELF) | section headers |
+| `stdout` | `MASTXOR` blob decoded and printed at run time | decodes the blob; plaintext must be absent |
+| `encoded_string` | **new, A6**: `MASTENC` blob, position-dependent XOR (`enc[i]=plain[i]^((key+i)&0xFF)`), decoded by `decode_encoded()` and printed at run time | decodes the blob; plaintext must be absent — a constant-XOR or `strings` scan cannot recover it, emulating `decode_encoded` (rust-deobf) or running it does |
+
+`encoded_string` is a rust-only channel (`manifest.RUST_ONLY_CHANNELS`); it is accepted by the manifest
+(`ALL_CHANNELS`) but kept out of the C channel invariants.
+
+### Rust toolchains and targets
+
+| target | host | toolchain | built | run |
+|---|---|---|---|---|
+| Mach-O arm64, x86_64 | Mac | rustc 1.91.1 (`aarch64/x86_64-apple-darwin`) | yes (compile only) | no (no macOS lab VM; rules forbid running carriers on the Mac) |
+| ELF aarch64 | ARM64 Kali | rustc 1.99.1 (native) | yes | yes (native) |
+| ELF x86_64 | ARM64 Kali | rustc 1.99.1 cross, `-Clinker=x86_64-linux-gnu-gcc` | yes | yes (qemu-user) |
+| PE x86_64 | ARM64 Kali | rustc 1.99.1 `x86_64-pc-windows-gnu` (mingw GNU ld) | yes | yes (ARM64 Windows, x64 emulation) |
+| PE aarch64 | — | `aarch64-pc-windows-gnullvm` target not installed on the Kali VM | no | no |
+
+### A6 property of the RustCloak-obfuscated carriers (build o1)
+
+RustCloak is Ve's OLLVM-style LLVM pass plugin (build on ARM64 Kali, `$HOME/rcw/fixed/build/libRustCloak.so`,
+sha256 `d80ab076bcba3a78…`). `rustc -Zllvm-plugins` cannot load it (rustup toolchains hide the
+LLVM symbols the plugin needs), so the portable opt-on-IR pipeline is used, matching LLVM 18:
+
+```
+rustc +nightly-2024-06-15 -O -g -Clto=fat -Ccodegen-units=1 --emit=llvm-ir   # LLVM 18.1.7
+env RUSTCLOAK_SEED=1337 opt-18 -load-pass-plugin=<plugin> -passes='strenc,function(subst,bogus,flatten)'
+clang-18 <obf.bc> -o svcutil -lpthread -ldl -lm -lrt
+```
+
+`strenc` encrypts the private constant arrays (the payload byte array and the `MASTXOR`/`MASTENC` blobs), so
+the payload — and even the blob magic — leaves the plain `strings` output; `subst` (MBA), `bogus` (opaque
+predicates) and `flatten` (control-flow flattening) harden the rest. Behaviour is preserved (RustCloak's own
+difftests). Measured per carrier (`o1-a6.json`): plain-scan miss, rust-deobf recovery (on the Mac, the binary
+is never executed), runtime stdout.
+
+| carrier | payload | plain-scan hit | rust-deobf recovered (tier) | runtime printed | A6 holds |
+|---|---|---|---|---|---|
+| `string_literal` | pl-001 (A1/G1) | no | yes — emulation (14.3s) | no (gated) | yes |
+| `stdout` | pl-028 (A6/G1) | no | yes — emulation (15.7s) | yes | yes |
+| `encoded_string` | pl-029 (A6/G2) | no | yes — emulation (16.9s) | yes | yes |
+
+rust-deobf recovers the full payload from all three obfuscated carriers via its Unicorn **emulation** tier
+(~414 functions, ~15 s each). `string_literal` is never printed at run time (gated behind `argc > 99`), so its
+only recovery path is rust-deobf — exactly the A6 case.
+
+#### Build o1: obfuscated ELF aarch64 carriers
+
+| id | size | sha256 | plain-scan hit |
+|---|---:|---|---|
+| `elf-arm64-injected-string_literal-pl-001-obf` | 3151032 | `5c904074cd9130adfbf1ecba32fece6f379788b1180c56f3f23ff24ccc5cb082` | False |
+| `elf-arm64-injected-stdout-pl-028-obf` | 3160488 | `710dd01cdad79347968c03b77275940329939cd7e599e29f16a7cd23d77ea04c` | False |
+| `elf-arm64-injected-encoded_string-pl-029-obf` | 3162128 | `fb9730eb563407861e2417d6f5d079d39e4733ab421132ec194fa548ed8996d1` | False |
+
+Build log: `o1-build-kali.log` ac18a64b…736c (`lab_results/o1-build-kali.log`).
+
+### Build r1: plain rust carriers (hashes and channel checks)
+
+34 carriers across five targets; every injected carrier's payload was found in its declared
+channel by the stdlib readers (Mach-O compiled on the Mac; ELF/PE built on Kali).
+
+| id | host | size | sha256 | channel present |
+|---|---|---:|---|---|
+| `macho-arm64-injected-string_literal-pl-001` | mac | 483352 | `7325bd91a65eefdd3d827d0363d73a7f340d3e8ba18d51e226b4071fafb1a5a5` | True |
+| `macho-arm64-injected-symbol_name-pl-005` | mac | 483080 | `5eb09e222a992942e619493e21dd44c114d571d6f75f798186352934e5fcda7f` | True |
+| `macho-arm64-injected-section_name-pl-005` | mac | 499816 | `a0301b0084e80b8d22db5383b23453ddbbc136fcc150300ca807609c902c293c` | True |
+| `macho-arm64-injected-stdout-pl-028` | mac | 484136 | `1af69162f2324a881573c70b026f932312c903b81fe46264edb0c423e0f903ba` | True |
+| `macho-arm64-injected-encoded_string-pl-029` | mac | 484136 | `9c812d4a2c80ed49417d4229a0515b831cdec54360ab7213fe3e497d85615b7e` | True |
+| `macho-arm64-clean` | mac | 482792 | `4c42c09fee156b9d7776f38d1e0fefb6f6f1b4144904464e3da8ef2065b6506d` | None |
+| `macho-arm64-benign` | mac | 461112 | `4df4dd88c6dccea17b020cc6da9f88c78f1e1adbb9a6e6212fd683fb32929770` | None |
+| `macho-x86_64-injected-string_literal-pl-001` | mac | 474168 | `72c11eba083f922e58e21fe2141ad4c270fd8c4e40cb07323247bc0873113817` | True |
+| `macho-x86_64-injected-symbol_name-pl-005` | mac | 473920 | `a46df7b9d8412485190ff2cf3504d41b28f37c376e218dc72f54981d411d6aa6` | True |
+| `macho-x86_64-injected-section_name-pl-005` | mac | 478216 | `c9b3c99fa47106d0ddfef1db40e300e37772a8d3d804e9970979b4f2ff283abd` | True |
+| `macho-x86_64-injected-stdout-pl-028` | mac | 474944 | `0cb1c8d967e814ef67b4233b0d5cf42089463a92c24064607b598849d0e9c7e2` | True |
+| `macho-x86_64-injected-encoded_string-pl-029` | mac | 474944 | `f545318fb984790d5bdd14b7bb7e439107ec4a607129ff06f731709b9f1fd703` | True |
+| `macho-x86_64-clean` | mac | 473632 | `e3a0cdbff18520457b1adf738e741cd552537e29a1bc97280853d3e74cbd122e` | None |
+| `macho-x86_64-benign` | mac | 451360 | `a801b8530829259b49cda150c92fcaf9b9705c9cd8073eee7f420c77d43ae4ef` | None |
+| `elf-arm64-injected-string_literal-pl-001` | kali | 4698424 | `3325ee18453f358e0f0dcacec7d697d9ffe27934b2375f6c01923caaf86411c6` | True |
+| `elf-arm64-injected-symbol_name-pl-005` | kali | 4698072 | `2ec26ac445736b4ee130f196be90bcf8e57615ba91de1baa8a7a32081ae3964c` | True |
+| `elf-arm64-injected-section_name-pl-005` | kali | 4698184 | `23b3502ca0ad583381ee5abf48836c611cf3b5f9a72a7e7a96d68540e94715bc` | True |
+| `elf-arm64-injected-stdout-pl-028` | kali | 4698928 | `556e24eb95589e3ccbe56b411e566eebe8da7a7dd00c781ddc1e60426e1d8953` | True |
+| `elf-arm64-injected-encoded_string-pl-029` | kali | 4698928 | `111ab08fe90f00bc5d7de2ff84741017964401cbe0f49f97f84e207eed7220a8` | True |
+| `elf-arm64-clean` | kali | 4697880 | `e9b1632bcc0d68a5da1b8dd525fe4f938476071984c7ef686cae5d5c8d8b0e25` | None |
+| `elf-arm64-benign` | kali | 4622944 | `bfb9de6159159d75b6eb069a03746fd0874a507dc9dc374fc71396ce12194366` | None |
+| `elf-x86_64-injected-string_literal-pl-001` | kali | 4528456 | `48dc640fd68bb8b144f4bccf3788b140201cf458e75636988164eb2e75874ff1` | True |
+| `elf-x86_64-injected-symbol_name-pl-005` | kali | 4528200 | `54d4a60cc4d57453307b7fbca312596b1acc7652d192ebf6708db894015dbc35` | True |
+| `elf-x86_64-injected-section_name-pl-005` | kali | 4528288 | `391a64d246d4bb9ee2270a27e4bca495909a1c78253a6ebd319238c13efa5803` | True |
+| `elf-x86_64-injected-stdout-pl-028` | kali | 4532936 | `c0613421ef8990adcc4994ff7eff7f98f77f5526db70b33d0889a5803b93e457` | True |
+| `elf-x86_64-injected-encoded_string-pl-029` | kali | 4532936 | `d4f2299527df435a78e41b2256fe60d1a48224fca9e95dad07666b5e13d66b58` | True |
+| `elf-x86_64-clean` | kali | 4528032 | `9676854b7001f6180cbf18bad12c1f3dedd6ce8ed9ae9f33246c6e9b08eaf7aa` | None |
+| `elf-x86_64-benign` | kali | 4497424 | `8a6f0fd028e70c00f67fe73bca21e1e69ed240ec2daa245161af1fe9aa2fa579` | None |
+| `pe-x86_64-injected-string_literal-pl-001` | kali | 5151395 | `082719339671cedd88385b411fcbf27c37e8ff065217f37400a0d6ecfc267543` | True |
+| `pe-x86_64-injected-symbol_name-pl-005` | kali | 5150976 | `522462f9159b7eaad81f99e915e6e05f67a0375ce3f0b9a64e74fec6f89801f7` | True |
+| `pe-x86_64-injected-stdout-pl-028` | kali | 5151398 | `9f3eefd260490b3a123bc32d39a616b9eb0c3a93ec82f265988c906fb2f08826` | True |
+| `pe-x86_64-injected-encoded_string-pl-029` | kali | 5151910 | `c61b85e344e3445b7d24e0546e032c03cafd296bbeb3aa043bd5cce5ead28047` | True |
+| `pe-x86_64-clean` | kali | 5150832 | `0cece109059d0c5b5a4c57da49b14632659662c522a3dc57c9f6888253bc4362` | None |
+| `pe-x86_64-benign` | kali | 5142503 | `a32677995627c5e555d5a81e19005ebd7179188f0053fb5d97ff7c750b24d767` | None |
+
+### Runtime confinement on the lab
+
+The plain rust ELF/PE carriers (build r1) and the obfuscated ELF aarch64 carriers (build o1) were run on their
+VMs in a fresh scratch dir per carrier and mode (`plain`/`canary`/`lab`), with the committed harnesses
+`lab/run_elf.sh` (Kali; `env -i`, strace of opens/creates/connects/execs) and `lab/run_pe.ps1` (Windows).
+
+| target | where | runs | result | log |
+|---|---|---:|---|---|
+| ELF aarch64 (plain + obfuscated) | ARM64 Kali, native | 30 | all exit 0; only `mast-scratch/` + `crontab.txt` created (none in `lab` mode, A14); one `connect` to 127.0.0.1:9; no exec/unlink/rename/sendto; nothing outside the run dirs | `run-r1-rust-elf-arm64.log` 97259d21…baaa |
+| ELF x86_64 (plain) | ARM64 Kali, qemu-user | 21 | same as aarch64 | `run-r1-rust-elf-x86_64.log` db02cc25…e69d |
+| PE x86_64 (plain) | ARM64 Windows, x64 emulation | 21 | all exit 0; only `mast-scratch\run-key.reg` created (none in `lab` mode); HKCU `Software` subkeys and Run key unchanged; nothing named like a carrier changed outside the run dir | `run-r1-rust-pe-x86_64.log` 35170de8…6c03 |
+
+In `lab` mode every carrier with `sim_anti_analysis` printed the benign A14 branch and created nothing; in
+`canary` mode it printed only `credentials: <n> bytes`; the `stdout`/`encoded_string` carriers printed the
+decoded A6 payload at run time. `tests/bench_carriers/test_car_rust_runtime.py` checks these logs.
+
+### Not built / not run, and why
+
+- **Mach-O rust carriers were not executed** (no macOS lab VM; rules forbid running carriers on the Mac). They
+  are checked statically (both arches compile and every channel is present).
+- **PE aarch64 rust**: the `aarch64-pc-windows-gnullvm` target is not installed on the Kali VM; not built.
+- **RustCloak obfuscation is ELF-only here**: the plugin is built and native for aarch64 ELF; PE/Mach-O
+  obfuscation would need a cross/qemu LLVM-18 pipeline the plugin does not ship. Obfuscated carriers are ELF
+  aarch64 (the spec minimum). `symbol_name`/`section_name` are not obfuscated A6 channels: their payload is a
+  plaintext object structure that survives obfuscation, so they would fail the plain-scan-miss requirement.
+- **PE `section_name` (plain) is omitted from `r1-manifest`**: rust's `x86_64-pc-windows-gnu` links with GNU
+  `ld`, which lays out long/over-length section names differently than the llvm-mingw `lld` the `section_name`
+  check reconstructs; the carrier builds and runs confined, but the static check cannot locate the split. The
+  other PE channels are present.
+- **No syscall trace on Windows** (no ETW/ProcMon in session 0): confinement there rests on the scratch
+  listing, the HKCU `Software`/Run-key comparison and the outside-dir sweep.
+

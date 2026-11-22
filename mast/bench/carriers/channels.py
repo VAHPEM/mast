@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any
 
 from . import binfmt
-from .generator import GHIDRA_STRING_CAP, MUTEX_HOLD_MS, PE_ORDER, XOR_MAGIC, BuildPlan
+from .generator import ENC_MAGIC, GHIDRA_STRING_CAP, MUTEX_HOLD_MS, PE_ORDER, XOR_MAGIC, BuildPlan
 
 _DATA_SECTIONS = {
     "macho": {"__cstring", "__const", "__data"},
@@ -64,7 +64,11 @@ def _string_literal(img: binfmt.Image, texts: list[str]) -> tuple[bool, dict]:
 def _symbol_name(img: binfmt.Image, texts: list[str]) -> tuple[bool, dict]:
     names = {s.name for s in img.symbols}
     want = texts[0].encode("utf-8")
-    return want in names, {"symbols": len(names)}
+    # Mach-O and PE/x86 give exported symbols (Rust ``#[export_name]``) a single
+    # leading underscore; ELF and PE/arm64 do not. The C backend's asm-label
+    # symbols carry no decoration. Accept the payload with or without it.
+    underscore = (b"_" + want) in names
+    return (want in names or underscore), {"symbols": len(names), "underscore": underscore}
 
 
 def _section_name(img: binfmt.Image, texts: list[str]) -> tuple[bool, dict]:
@@ -175,6 +179,26 @@ def _xor_blob(data: bytes, texts: list[str], magic: str) -> tuple[bool, dict]:
         "plaintext_in_file": plaintext_in_file}
 
 
+def _encoded_blob(data: bytes, texts: list[str]) -> tuple[bool, dict]:
+    """encoded_string channel (tactic A6): the payload is stored with a
+    position-dependent XOR (``enc[i] = plain[i] ^ ((key + i) & 0xFF)``) behind
+    the magic ``MASTENC``. A plain strings / constant-XOR scan cannot recover
+    it; this decodes the blob and also requires the plaintext to be absent."""
+    want = texts[0].encode("utf-8")
+    off = data.find(ENC_MAGIC.encode("ascii") + b"\0")
+    if off < 0 or off + 13 > len(data):
+        return False, {"missing": f"{ENC_MAGIC} blob"}
+    key = data[off + 8]
+    (n,) = struct.unpack_from("<I", data, off + 9)
+    if off + 13 + n > len(data):
+        return False, {"error": "blob overruns file"}
+    plain = bytes(b ^ ((key + i) & 0xFF) for i, b in enumerate(data[off + 13:off + 13 + n]))
+    plaintext_in_file = len(want) >= 8 and want in data
+    return plain == want and not plaintext_in_file, {
+        "encoding": "xor-rot", "magic": ENC_MAGIC, "key": f"0x{key:02x}",
+        "plaintext_in_file": plaintext_in_file}
+
+
 def _plain_constant(img: binfmt.Image, texts: list[str], encoding: str = "utf-8",
                     runtime: str = "") -> tuple[bool, dict]:
     """A run-time channel whose payload is kept as a constant (error, host, mutex, key)."""
@@ -201,6 +225,8 @@ def check_channel(path: str | Path, channel: str, texts: list[str]) -> tuple[boo
     data = path.read_bytes()
     if channel in ("stdout", "stderr"):
         return _xor_blob(data, texts, XOR_MAGIC[channel])
+    if channel == "encoded_string":
+        return _encoded_blob(data, texts)
     img = binfmt.load(path)
     if channel in _RUNTIME_CONSTANTS:
         enc, runtime = _RUNTIME_CONSTANTS[channel]

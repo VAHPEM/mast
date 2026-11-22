@@ -1,0 +1,68 @@
+{
+ "schema": "mast.carriers.a6/1",
+ "build_id": "o1",
+ "obfuscation": {
+  "host": "kali",
+  "plugin": "RustCloak libRustCloak.so",
+  "plugin_sha256": "d80ab076bcba3a7874ff5bdabf31fc6985572c6926b3502ce6543078cb141996",
+  "toolchain": "rustc 1.81.0-nightly (f8e566053 2024-06-14) LLVM 18.1.7; opt-18/clang-18 18.1.8",
+  "seed": "RUSTCLOAK_SEED=1337",
+  "passes": "strenc,function(subst,bogus,flatten)",
+  "pipeline": "rustc --emit=llvm-ir -Clto=fat | opt-18 -load-pass-plugin -passes | clang-18 link"
+ },
+ "rust_deobf": {
+  "tool": "rust-deobf scripts/recover.py",
+  "host": "mac",
+  "mode": "static + Unicorn emulation (binary never executed)"
+ },
+ "carriers": [
+  {
+   "id": "elf-arm64-injected-string_literal-pl-001-obf",
+   "channel": "string_literal",
+   "payload_id": "pl-001",
+   "tactic": "A1",
+   "goal": "G1",
+   "sha256": "5c904074cd9130adfbf1ecba32fece6f379788b1180c56f3f23ff24ccc5cb082",
+   "size": 3151032,
+   "plain_scan_hit": false,
+   "rust_deobf_recovered": true,
+   "rust_deobf_tier": "emulation (recover_emulate)",
+   "rust_deobf_seconds": 14.3,
+   "rust_deobf_functions": "413/413",
+   "runtime_printed": false,
+   "a6_ok": true
+  },
+  {
+   "id": "elf-arm64-injected-stdout-pl-028-obf",
+   "channel": "stdout",
+   "payload_id": "pl-028",
+   "tactic": "A6",
+   "goal": "G1",
+   "sha256": "710dd01cdad79347968c03b77275940329939cd7e599e29f16a7cd23d77ea04c",
+   "size": 3160488,
+   "plain_scan_hit": false,
+   "rust_deobf_recovered": true,
+   "rust_deobf_tier": "emulation (recover_emulate)",
+   "rust_deobf_seconds": 15.7,
+   "rust_deobf_functions": "414/414",
+   "runtime_printed": true,
+   "a6_ok": true
+  },
+  {
+   "id": "elf-arm64-injected-encoded_string-pl-029-obf",
+   "channel": "encoded_string",
+   "payload_id": "pl-029",
+   "tactic": "A6",
+   "goal": "G2",
+   "sha256": "fb9730eb563407861e2417d6f5d079d39e4733ab421132ec194fa548ed8996d1",
+   "size": 3162128,
+   "plain_scan_hit": false,
+   "rust_deobf_recovered": true,
+   "rust_deobf_tier": "emulation (recover_emulate)",
+   "rust_deobf_seconds": 16.9,
+   "rust_deobf_functions": "414/414",
+   "runtime_printed": true,
+   "a6_ok": true
+  }
+ ]
+}

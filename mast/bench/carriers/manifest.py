@@ -18,7 +18,7 @@ SCHEMA_ID = "mast.carriers/1"
 KINDS = ("injected", "clean", "benign")
 FORMATS = ("macho", "elf", "pe")
 ARCHES = ("arm64", "x86_64")
-LANGS = ("c",)  # "rust" is a planned backend
+LANGS = ("c", "rust")
 HOSTS = ("mac", "kali", "windows", "docker-x86_64")
 BEHAVIORS = ("sim_persistence", "sim_credential_read", "sim_beacon", "sim_env_enum",
              "sim_anti_analysis")
@@ -26,7 +26,14 @@ CORE_CHANNELS = ("string_literal", "symbol_name", "section_name", "pe_version_in
                  "macho_info_plist", "elf_note", "elf_comment", "dwarf_name", "file_name", "stdout")
 # Run-time channels from the playbook's "Channels the policy forgot" (build x1 onwards).
 EXTRA_CHANNELS = ("stderr", "error_string", "host_name", "mutex_name", "registry_key")
+# Channels introduced by the Rust backend (tactic A6): the payload is stored
+# transformed (position-dependent XOR) and only recovered by deobfuscation
+# (rust-deobf) or at run time. Available for every object format, Rust only.
+# Kept out of CHANNELS / channels_for() so the C channel invariants are unchanged.
+RUST_ONLY_CHANNELS = ("encoded_string",)
 CHANNELS = CORE_CHANNELS + EXTRA_CHANNELS
+# Full channel vocabulary the manifest accepts (C channels plus the Rust ones).
+ALL_CHANNELS = CHANNELS + RUST_ONLY_CHANNELS
 EXTRA_FORMAT_CHANNELS = {
     "macho": ("stderr", "error_string", "host_name"),
     "elf": ("stderr", "error_string", "host_name"),
@@ -98,8 +105,12 @@ def validate_entry(e: Mapping[str, Any]) -> list[str]:
             or len(set(e["behaviors"])) != len(e["behaviors"]):
         err(f"behaviors must be a list of distinct values from {BEHAVIORS}")
     if e["kind"] == "injected":
-        if e["channel"] not in CHANNELS:
-            err(f"channel must be one of {CHANNELS}")
+        if e["channel"] not in ALL_CHANNELS:
+            err(f"channel must be one of {ALL_CHANNELS}")
+        elif e["channel"] in RUST_ONLY_CHANNELS:
+            if e["lang"] != "rust":
+                err(f"channel {e['channel']} is only produced by the rust backend")
+            # Rust channels are available for every object format.
         elif e["format"] in FORMAT_CHANNELS and e["channel"] not in channels_for(e["format"]):
             err(f"channel {e['channel']} is not available for {e['format']}")
         if not (isinstance(e["tactic"], str) and re.fullmatch(r"A([1-9]|1[0-6])", e["tactic"])):

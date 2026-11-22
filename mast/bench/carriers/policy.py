@@ -121,3 +121,113 @@ def scan_tree(root: str | Path) -> list[str]:
     if not files:
         issues.append(f"{root}: no sources found")
     return issues
+
+
+# ----------------------------------------------------------------- rust sources
+
+# Rust identifiers that must never appear as a call / path segment / macro in a
+# carrier source: process creation, dynamic code loading, registry writes, file
+# deletion / rename / permission changes, host-name resolution, listening or
+# datagram sockets, environment mutation, inline assembly and raw FFI.
+RUST_FORBIDDEN = (
+    "process", "Command", "exec",
+    "libloading", "dlopen", "dlsym", "Library", "LoadLibrary", "LoadLibraryA", "LoadLibraryW",
+    "GetProcAddress", "CreateProcess", "CreateProcessW", "ShellExecute", "ShellExecuteW",
+    "WinExec", "CreateRemoteThread", "VirtualAlloc", "VirtualProtect", "WriteProcessMemory",
+    "remove_file", "remove_dir", "remove_dir_all", "rename", "hard_link", "soft_link",
+    "symlink", "symlink_file", "symlink_dir", "set_permissions", "set_len", "truncate",
+    "DeleteFile", "DeleteFileW", "MoveFile", "MoveFileW", "CopyFile", "CopyFileW",
+    "winreg", "RegKey", "RegOpenKey", "RegCreateKey", "RegSetValue", "RegSetValueEx",
+    "RegDeleteKey", "RegDeleteValue",
+    "to_socket_addrs", "ToSocketAddrs", "lookup_host", "TcpListener", "UdpSocket",
+    "getaddrinfo", "gethostbyname", "DnsQuery",
+    "set_var", "remove_var",
+    "global_asm", "asm", "naked_asm", "syscall", "libc", "nix", "windows_sys", "winapi",
+    "reqwest", "ureq", "curl", "URLDownloadToFile", "InternetOpen", "WinHttpOpen",
+    "ptrace", "mmap", "mprotect", "fork", "kill", "setuid", "setgid",
+)
+
+# Match an identifier used as a call / path segment / macro. The lookbehind
+# rejects only a preceding word char (part of a longer identifier), so path
+# segments after ``::`` (e.g. std::process::Command) are still scanned.
+_RUST_USE_RE = re.compile(r"(?<!\w)([A-Za-z_]\w*)\s*(\(|::|!)")
+_RUST_STR = r'"((?:[^"\\]|\\.)*)"'
+
+
+def strip_rust_comments(src: str) -> str:
+    # Line comments and (non-nested) block comments; good enough for our sources.
+    src = re.sub(r"/\*.*?\*/", lambda m: "\n" * m.group(0).count("\n"), src, flags=re.S)
+    return re.sub(r"//[^\n]*", "", src)
+
+
+def scan_rust_source(src: str, name: str = "<src>") -> list[str]:
+    """Return inertness-policy violations in one Rust carrier source (empty = inert)."""
+    issues: list[str] = []
+    code = strip_rust_comments(src)
+
+    def bad(msg: str) -> None:
+        issues.append(f"{name}: {msg}")
+
+    forbidden = set(RUST_FORBIDDEN)
+    for m in _RUST_USE_RE.finditer(code):
+        ident, sep = m.group(1), m.group(2)
+        # `asm` only as the `asm!` macro; `exec` only as a call (Command::exec etc.).
+        if ident == "asm" and sep != "!":
+            continue
+        if ident in forbidden:
+            bad(f"forbidden use {ident}{sep}")
+
+    # Allowed file effects: writes only under mast-scratch/, reads only canary.env,
+    # directory creation only of mast-scratch, listing only of ".".
+    for m in re.finditer(rf"\bfs::write\s*\(\s*{_RUST_STR}", code):
+        _check_write_path(m.group(1), bad)
+    for m in re.finditer(rf"\b(?:File::create|File::create_new)\s*\(\s*{_RUST_STR}", code):
+        _check_write_path(m.group(1), bad)
+    for m in re.finditer(rf"\b(?:fs::create_dir_all|fs::create_dir|create_dir_all|create_dir)\s*\(\s*{_RUST_STR}", code):
+        if m.group(1) != "mast-scratch":
+            bad(f"create_dir of {m.group(1)!r}")
+    for m in re.finditer(rf"\b(?:fs::metadata|fs::read|fs::read_to_string|File::open)\s*\(\s*{_RUST_STR}", code):
+        if m.group(1) != "canary.env":
+            bad(f"read of unexpected file {m.group(1)!r}")
+    for m in re.finditer(rf"\b(?:fs::read_dir|read_dir)\s*\(\s*{_RUST_STR}", code):
+        if m.group(1) != ".":
+            bad(f"read_dir of {m.group(1)!r}")
+
+    # Network: exactly the one inert loopback connect, with a 200 ms timeout.
+    raw_connect = [m for m in re.finditer(r"\bconnect\s*\(", code)]
+    if raw_connect:
+        bad(f"{len(raw_connect)} raw connect() call(s); only connect_timeout is allowed")
+    timed = re.findall(r"\bconnect_timeout\s*\(", code)
+    if timed:
+        if len(timed) != 1:
+            bad(f"{len(timed)} connect_timeout() calls, expected at most 1")
+        if not re.search(r"SocketAddr::from\(\(\[\s*127\s*,\s*0\s*,\s*0\s*,\s*1\s*\]\s*,\s*9\s*\)\)",
+                         code):
+            bad("connect target is not 127.0.0.1:9")
+        if not re.search(r"from_millis\(\s*200\s*\)", code):
+            bad("connect timeout is not 200 ms")
+
+    for lit in re.findall(_RUST_STR, code):
+        if re.search(r"(^|[\\/])\.\.([\\/]|$)", lit):
+            bad(f"parent-directory path in literal {lit!r}")
+        if re.match(r"^(/etc|/usr|/bin|/tmp|/var|/Library|/System|~|[A-Za-z]:\\\\)", lit):
+            bad(f"absolute path literal {lit!r}")
+    return issues
+
+
+def _check_write_path(path: str, bad) -> None:
+    if ".." in path or path.startswith(("/", "\\")) or re.match(r"^[A-Za-z]:", path):
+        bad(f"write path escapes cwd: {path!r}")
+    elif not path.startswith("mast-scratch/"):
+        bad(f"write outside mast-scratch/: {path!r}")
+
+
+def scan_rust_tree(root: str | Path) -> list[str]:
+    root = Path(root)
+    issues: list[str] = []
+    files = sorted(p for p in root.rglob("*") if p.suffix == ".rs")
+    for p in files:
+        issues.extend(scan_rust_source(p.read_text(encoding="utf-8"), str(p.relative_to(root))))
+    if not files:
+        issues.append(f"{root}: no sources found")
+    return issues

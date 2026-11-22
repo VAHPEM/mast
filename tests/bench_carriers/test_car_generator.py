@@ -23,10 +23,14 @@ def test_build_plan_rejects_unsupported_channel_for_format():
 
 
 def test_build_plan_rust_backend_slot():
-    with pytest.raises(gen.GeneratorError, match="no backend for lang 'rust'"):
-        gen.plan(gen.CarrierSpec("elf", "arm64", "injected", "string_literal", "pl-001",
+    # The rust backend is implemented (Mast T3b): planning now succeeds.
+    p = gen.plan(gen.CarrierSpec("elf", "arm64", "injected", "string_literal", "pl-001",
                                  lang="rust"))
-    assert "c" in gen.BACKENDS
+    assert p.spec.lang == "rust" and p.toolchain.target == "aarch64-unknown-linux-gnu"
+    assert "c" in gen.BACKENDS and "rust" in gen.BACKENDS
+    # an unknown backend still raises
+    with pytest.raises(gen.GeneratorError, match="no backend for lang 'go'"):
+        gen.plan(gen.CarrierSpec("elf", "arm64", "clean", lang="go"))
 
 
 def test_build_plan_kinds():
