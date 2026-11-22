@@ -53,7 +53,8 @@ def test_persist_save_is_deterministic_and_atomic(tmp_path):
     st.save(str(a))
     TaintStore.load(str(a)).save(str(b))
     assert a.read_bytes() == b.read_bytes()
-    assert sorted(os.listdir(tmp_path)) == ["a.jsonl", "b.jsonl"]  # no temp files left
+    # no temp files left; each store has its key file next to it (outside the store file)
+    assert sorted(os.listdir(tmp_path)) == ["a.jsonl", "a.jsonl.key", "b.jsonl", "b.jsonl.key"]
 
 
 def test_persist_no_plaintext_substring_of_8_or_more_chars(tmp_path):
@@ -89,8 +90,9 @@ def test_persist_file_holds_only_header_and_hash_records(tmp_path):
     st.save(str(p))
     lines = p.read_text(encoding="utf-8").splitlines()
     header = json.loads(lines[0])
-    assert set(header) == {"format", "version", "k", "min_run", "hash", "salt", "sources"}
-    assert header["hash"] == "blake2b-64-keyed" and len(bytes.fromhex(header["salt"])) == 32
+    assert set(header) == {"format", "version", "k", "min_run", "hash", "key_id", "sources"}
+    assert header["hash"] == "blake2b-64-keyed" and header["key_id"] == st.key_id()
+    assert st._salt.hex() not in p.read_text(encoding="utf-8")
     n = 0
     for line in lines[1:]:
         rec = json.loads(line)

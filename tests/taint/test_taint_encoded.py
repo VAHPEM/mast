@@ -5,7 +5,8 @@ import os
 import random
 import subprocess
 import sys
-import time
+
+from _taint_timing import calibrated_cost
 
 from mast.taint import TaintStore, mark_text, unmark_text
 from mast.taint.decode import MIN_TEXT, decode_layers, find_encoded
@@ -174,19 +175,15 @@ def test_encoded_second_order_budget_caps_work():
     assert 0 < len(find_encoded(many, budget=10_000)) < 2000
 
 
-def test_encoded_second_order_1mb_readable_blob_scan_under_1s():
+def test_encoded_second_order_1mb_readable_blob_scan_under_1s_load_robust():
     rng = random.Random(3)
     words = [OTHER.split()[i % 25] + str(rng.randrange(1000)) for i in range(160_000)]
     secret = " ".join(words)
     blob = base64.b64encode(secret.encode()).decode()[:1_000_000]
     st = store()
     st.add(PAYLOAD, source=SRC)
-    best = float("inf")
-    for _ in range(3):
-        t0 = time.perf_counter()
-        spans = st.scan(blob)
-        best = min(best, time.perf_counter() - t0)
-    print(f"\nscan 1 MB base64 of readable text: {best:.3f} s")
+    best, raw, spans = calibrated_cost(lambda: st.scan(blob), rounds=3)
+    print(f"\nscan 1 MB base64 of readable text: {best:.3f} s calibrated CPU ({raw:.3f} s raw)")
     assert spans == []
     assert best < 1.0
 
@@ -234,11 +231,10 @@ def test_encoded_second_order_compressed_payloads():
             assert spans and spans[0].start == len("notes: "), (name, kind)
 
 
-def test_encoded_second_order_decompression_bomb_is_capped():
+def test_encoded_second_order_decompression_bomb_is_capped_load_robust():
     import gzip
     from mast.taint.decode import MAX_INFLATE
     bomb = base64.b64encode(gzip.compress(b"tainted words here " * 3_000_000, 9)).decode()
-    t0 = time.perf_counter()
-    got = find_encoded(bomb)
-    assert time.perf_counter() - t0 < 1.0
+    secs, _, got = calibrated_cost(lambda: find_encoded(bomb), rounds=1)
+    assert secs < 1.0, secs
     assert len(got) == 1 and len(got[0].text) <= MAX_INFLATE

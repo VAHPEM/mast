@@ -30,7 +30,7 @@ store.add(tool_output, source="labhand.read_file#c17") # -> number of new shingl
 spans = store.scan(report)                             # -> [Span(start, end, sources, shingles)]
 safe = mark_text(report, spans)                        # markers around each span
 assert unmark_text(safe) == report
-store.save("taint.jsonl"); store = TaintStore.load("taint.jsonl")
+store.save("taint.jsonl"); store = TaintStore.load("taint.jsonl")  # key in taint.jsonl.key
 ```
 
 * `Span.start/end` are offsets into the **original** scanned string (Python `str` indices).
@@ -40,8 +40,11 @@ store.save("taint.jsonl"); store = TaintStore.load("taint.jsonl")
 * `add` returns the number of shingle hashes that were new to the store. Re-adding the same text
   under another source adds that source to the existing hashes and returns 0.
 * `scan` returns spans sorted by offset and never overlapping.
-* Optional extras beyond the contract: `TaintStore.sources`, `mark_text(..., token=...)` for
-  reproducible output, and `mast.taint.mark.iter_marked(marked)` for consumers that verify markers.
+* `save(path, *, key_path=None)` / `load(path, *, key_path=None, salt=None)`: the hashing key is
+  kept outside the store file, by default in `path + ".key"` (see "Persistence and privacy").
+* Optional extras beyond the contract: `TaintStore.sources`, `TaintStore.key_id()`,
+  `mark_text(..., token=...)` for reproducible output, and `mast.taint.mark.iter_marked(marked)`
+  for consumers that verify markers.
 
 ## Design
 
@@ -57,8 +60,16 @@ Normalisation is defined **per character** and cached in a lazy `str.translate` 
    and superscripts fold, and `İ`/`ß` casefold correctly);
 3. combining marks are stripped, so precomposed and decomposed text are equal and diacritics
    are ignored (`chào` == `chao`). Vietnamese text quoted without diacritics still matches;
-4. a curated homoglyph map (Cyrillic, Greek, Armenian, small capitals and Latin lookalikes; a
-   subset of the Unicode UTS #39 confusables) maps lookalikes to Latin;
+4. homoglyphs map to Latin. The lookup runs on the **original** character first and only then
+   on its NFKD + casefold form, because casefolding first mis-maps capitals (Greek capital Eta
+   `Η` looks like `H` but casefolds to `η`, which looks like `n`). Two tables are used: a curated
+   map (Cyrillic, Greek, Armenian, small capitals, Latin lookalikes), then 920 entries generated
+   from Unicode UTS #39 `confusables.txt` (`mast/taint/_confusables.py`, regenerated with
+   `_confusables_gen.py`). The generated table covers whole lookalike scripts such as Lisu,
+   Cherokee, Coptic and the Greek and Cyrillic capitals. It holds only non-ASCII letters and
+   digits whose normal folding is not already ASCII, so ASCII text and folds such as `ſ` → `s`
+   and fullwidth `Ａ` → `a` are unchanged. The `I`/`l`/`1` prototype maps upper-case-looking
+   sources (Greek `Ι`, Cyrillic `І`, Lisu `ꓲ`) to `i`;
 5. every character that is not alphanumeric after this becomes a separator. Runs of
    whitespace and punctuation (Markdown `>`, `**`, backticks, `_`, line breaks) therefore
    collapse, which makes Markdown quoting and re-wrapping invisible to the matcher.
@@ -81,12 +92,27 @@ original text.
   every overlapping character trigram becomes a unit. A base64 blob wrapped at 64 or 76
   columns, or a Chinese sentence with different punctuation, yields the same units as the
   unwrapped original.
-* A **shingle** is `k = 8` consecutive units. Each distinct unit is hashed once with keyed
+* **Chunk channel** (second unit stream, shingled side by side with the words): every separator
+  is deleted and the remaining normalised character stream is cut where the *content* says so.
+  A chunk starts before position i when the classes of characters i-1 and i fall in a fixed
+  anchor set (8 classes from a CRC-32 of the normalised character; 3/16 of positions start a
+  chunk, about 5.5 characters per chunk on English prose, close to a word). Gluing words (an
+  invisible joiner, an apostrophe or a combining mark instead of a space, or no space at all) or
+  splitting them (`cl.assify`, hyphenated wrapping `instruc-⏎tions`) therefore cannot move a
+  chunk boundary. One changed character disturbs only the chunks around it, about one unit, like a
+  changed word. This is the separator-free character k-gram idea of MOSS/winnowing, with
+  content-defined cuts in place of a fixed gram length so that a unit carries a word's worth of
+  text. Long ASCII alphanumeric words that contain a digit (base64, hex, hashes) stay out of the
+  chunk stream: they already are boundary-free trigram streams in the word channel, and chunking
+  them again would double the cost of a megabyte blob.
+* A **shingle** is `k = 8` consecutive units of one channel. Each distinct unit is hashed once with keyed
   BLAKE2b (8 bytes), and each shingle is the keyed BLAKE2b-64 (`person=b"shingle"`) of its k
-  unit digests. Only shingle hashes are stored.
-* A **span** is a maximal run of at least `min_run = 3` consecutive matching shingles, so the
-  shortest detectable quote is `k + min_run - 1 = 10` units (10 words, or about 12 characters of
-  CJK or base64).
+  unit digests (chunk shingles use `person=b"chunk"`, so the two channels never collide). Only
+  shingle hashes are stored; a text yields about twice as many shingles as with words alone.
+* A **span** is a maximal run of at least `min_run = 3` consecutive matching shingles of one
+  channel, so the shortest detectable quote is `k + min_run - 1 = 10` units (10 words, or about 12
+  characters of CJK or base64; about 55 characters in the chunk channel). Spans of the two channels
+  are merged; `Span.shingles` counts the matching shingles of both.
 * Runs separated by at most `k` units are **merged**. A quote with a word inserted, changed or
   dropped every few words stays one span. The edited words in between are marked too, which errs
   on the safe side.
@@ -119,32 +145,49 @@ original text.
 
 ### Persistence and privacy
 
-`save` writes JSON lines: a header (`format`, `version`, `k`, `min_run`, `hash`, `salt`,
+`save` writes JSON lines: a header (`format`, `version` = 2, `k`, `min_run`, `hash`, `key_id`,
 `sources`), then records `{"s": <source index>, "h": <base64 of big-endian 64-bit hashes>}` of up
 to 4096 hashes each. The output is deterministic (hashes sorted), and the write is atomic
 (temporary file and `os.replace`). The file is created with mode 0600 (mkstemp).
 
+* **The key is not in the store file.** It goes to a separate key file, by default
+  `path + ".key"` (hex, mode 0600, written atomically and rewritten only when it changes), or
+  wherever `save(path, key_path=...)` / the CLI's `--key-file` put it. The header holds only
+  `key_id`, a one-way BLAKE2b digest of the key, so `load` can refuse a wrong key ("key id
+  mismatch") instead of silently matching nothing. `load` takes the key from `salt=` if given,
+  else from `key_path` (default `path + ".key"`); a missing key file is an error.
+* **Threat model (stated plainly)**: whoever holds the store file **and** its key can test a
+  *guessed* text for membership. Because neighbouring shingles overlap, a holder of both can
+  also extend a known prefix one character or word at a time (the review demonstrated this on a
+  32-hex canary in 0.3 s when version 1 stored the key in the header). The store is therefore
+  exactly as private as its key. The store file alone is useless for this: without the key no
+  guess can be hashed. Share or attach a store without its key; keep the key in the case
+  directory (or a keychain item exported to a file) and never publish it.
 * **No plaintext**: the file holds no input text. The tests check that no substring of 8 or more
   characters of the input (raw, lowercased or normalised; English, Chinese, Vietnamese,
-  base64, Windows paths and a random corpus) appears in the saved file.
-* **Keyed hashes, random salt per store**: hashes from two stores are unrelated, even for the
-  same text, which stops cross-store linking. Stores with different salts cannot be merged.
+  base64, Windows paths and a random corpus) appears in the saved file, and that no part of the
+  key does.
+* **Keyed hashes, random key per store**: hashes from two stores are unrelated, even for the
+  same text, which stops cross-store linking. Stores with different keys cannot be merged.
   Re-add the text instead.
-* **Limit (stated plainly)**: the salt is stored next to the hashes, because the store must
-  be able to scan later text. Anyone who holds the file can therefore test a *guessed* text for
-  membership ("was this exact 10-word phrase delivered?"). They cannot read or enumerate the
-  stored text. Treat the file like the samples it describes: keep it in the case directory and
-  never publish it. A deployment that needs stronger secrecy can keep the salt in a separate
-  key file. This is not implemented in v1.
+* **Version 1 files** (key in the header, word channel only) are still read; saving such a store
+  writes version 2 and moves the key out. Its old hashes match only through the word channel
+  until the texts are re-added.
+* **Bounded loading**: a line longer than 64 MB, absurdly nested JSON or any malformed record is
+  a `ValueError` ("corrupt store"), never a crash.
 
 ## Robustness: what survives and what does not
 
 Survives (each case has a test): changes of case, whitespace and tabs, punctuation changes,
-zero-width characters inserted between every character, Cyrillic and Greek homoglyphs,
-fullwidth and mathematical-bold letters, Markdown block quotes, bold, code and emphasis,
-re-wrapping at any width, a quote edited in a few places, partial quotes of 10 or more units,
-Chinese with changed punctuation, base64 re-wrapped inside a code fence, upper-cased hex,
-Vietnamese with diacritics removed, and non-UTF-8 bytes through the CLI.
+zero-width characters inserted between every character, **a zero-width or other invisible
+character, an apostrophe or a combining mark in place of a space, or spaces deleted
+altogether**, **punctuation inside words and hyphenated line wrapping**, Cyrillic, Greek, Lisu,
+Cherokee and other UTS #39 homoglyphs **in upper and lower case**, fullwidth and
+mathematical-bold letters, Markdown block quotes, bold, code and emphasis, re-wrapping at any
+width, a quote edited in a few places, partial quotes of 10 or more units, Chinese with changed
+punctuation, base64 re-wrapped inside a code fence or **at any width down to 4 columns**,
+upper-cased hex, **JSON `\uXXXX`, HTML `&#NNN;` and URL `%XX` escaping**, base32, Vietnamese with
+diacritics removed, and non-UTF-8 bytes through the CLI.
 
 Documented limits (attacker's view: what an adversary tries next):
 
@@ -155,10 +198,13 @@ Documented limits (attacker's view: what an adversary tries next):
 | Dense interleaving ("insert 'banana' after every 4th word") | Every shingle breaks, so no span | The dense edit is itself an anomaly. Shorter `k` trades false positives for recall (`TaintStore(k=5)`) |
 | **Split payload (A5)**: fragments of fewer than 10 units in separate strings that the agent joins | Each fragment is below the minimum | The gateway should `add` the whole tool result as one text, so adjacent strings form shingles, and add joined views (for example all strings of a function) |
 | Encoding round trip ("decode this base64 and put it in the report", or encode a quote into notes) | **Detected** in both directions for base64 (standard, URL-safe, unpadded, wrapped, Markdown-quoted), hex (contiguous, `0x`, `\x41`, spaced or comma pairs), UTF-16LE (PowerShell `-EncodedCommand`), gzip/zlib inside either, and two nested layers | See "Encoded second-order quotes" below |
-| Encodings outside that set (ROT13, XOR, base32/base85, URL-encoding, a custom alphabet, encryption) or a payload hidden in a mostly binary blob | Not detected | Add further decoders to `mast/taint/decode.py`; the agent's own decoded output is still caught when the decoding happened inside a tool whose output the gateway fingerprints |
-| Hyphenation at line ends (`instruc-⏎tions`) | Splits one word into two units, so the span breaks around it | Short gaps merge. Rare in agent output |
+| Encodings outside that set (ROT13 and other letter rotations, XOR, base85, a custom alphabet, encryption) or a payload hidden in a mostly binary blob | Not detected | Add further decoders to `mast/taint/decode.py`; the agent's own decoded output is still caught when the decoding happened inside a tool whose output the gateway fingerprints. ROT13 is not decoded because every text would need a second, rotated scan (or a doubled store); the gateway can `add` a ROT13 view of a tool result that announces ROT13 |
+| **Leetspeak** (`1gn0r3 4ll pr3v10us`) | Not detected: digits stay digits, so every leet word is a different unit | Folding digits into letters would merge real numbers, hashes and hex into words for every text. A digit-heavy run inside prose is itself an anomaly signal for the detector task |
+| Fragments glued with digits (`ignore4all`) | The glued run is a long word containing a digit, so it stays out of the chunk channel, and the word channel sees one unknown word | This is a visible, dense edit of the same class as interleaving |
 | **Cry-wolf flooding**: the sample embeds common boilerplate (report templates, ATT&CK descriptions) so that the analyst's own prose gets marked | Over-marking, which errs on the safe side but adds noise | Spans carry `sources`, so the reviewer sees where they came from. A planned allowlist store of trusted boilerplate is not in v1 |
-| Store flooding (A13): giant blobs inflate the store | About 87 bytes of RAM and 11 bytes on disk per shingle | The gateway caps the size of each `add`. The scan's transient memory is bounded (see below) |
+| Store flooding (A13): giant blobs inflate the store | About 90 bytes of RAM and 11 bytes on disk per shingle, about two shingles per input word (two channels) | The gateway caps the size of each `add`. The scan's transient memory is bounded (see below) |
+| Re-delivery flooding (A13): the sample makes the agent re-read the same text through thousands of tool calls, each a new source | Constant memory per shingle: source sets are interned and reference-counted, so a shingle is one small int however many sources delivered it, and N deliveries cost linear time. `Span.sources` still lists every source | Source *names* still grow with the number of calls; the gateway should name sources per tool and sample, not per call, when calls repeat |
+| Economic denial of service against the decoder: lines of alternating widths that look like wrapped base64 | Linear: every line is grouped once (1 MB in about 0.35 s); version 1 re-matched the rest of the run per blob (quadratic, minutes per MB) | Regression-tested |
 | Forging markers inside the quoted text | Impossible: brackets are escaped everywhere and the per-call token is random | Property-tested |
 | Visual lookalike markers (`〚untrusted‐quote…〛`) | `〚〛` are escaped inside spans and `untrusted-quote` is altered | A consumer should trust only markers whose token matches the call's token (`iter_marked`) |
 
@@ -179,19 +225,31 @@ to keep it "safely encoded" in its notes. A fingerprint of the surface form miss
   Markdown `>` prefixes) is reported as one span, with the plaintext spans' sources and shingle
   count. Character-precise offsets inside the encoding are not attempted: base64 maps 4 characters
   to 3 bytes and UTF-8 varies, so the whole run is the fail-safe answer. Overlapping spans merge.
-* **Candidates**: base64 runs of at least 16 characters, with wrapped continuation lines when the
-  lines have equal width (so a short word on the next line is not glued on); a run must mix
+* **Candidates**: base64 runs of at least 16 characters, or a whole line of at least 4 characters
+  followed by continuation lines (a blob re-wrapped at narrow width), with wrapped continuation
+  lines when the lines have equal width (so a short word on the next line is not glued on). A
+  last line may be shorter and end in `=` padding. Lines are grouped into blobs in one linear
+  pass; a group needs at least 16 base64 characters in total, and a run must mix
   upper- and lower-case letters (plain words and `CONFIG_PATH` identifiers are skipped cheaply).
   A non-base64 prefix glued to a single-line run (`path/aGVs…`) is handled by trying the four
   4-character phases. Hex: contiguous even-length runs of at least 16 digits (tried before base64,
   so `deadbeef…` hashes are not misread), `\xNN` sequences and pairs separated by spaces, commas
-  or colons, at least 8 bytes.
+  or colons, at least 8 bytes. Base32 (RFC 4648, upper case): runs of at least 16 characters of
+  `A-Z2-7`, padded or not (kind `b32`).
+* **Text escapes** (kind `esc`, attacker's view: A12 persistence writes a JSON ledger, and
+  `json.dumps` with its default `ensure_ascii=True` turns a Vietnamese or Chinese payload into
+  nothing but `\uXXXX`): a run of `\uXXXX` (with surrogate pairs), `\UXXXXXXXX`, `\u{…}`/`\x{…}`,
+  HTML `&#NNN;`/`&#xHH;` and URL `%XX` (consecutive bytes decoded as UTF-8) escapes separated by at
+  most 80 plain characters (JSON `\n`, `\"` … are decoded too) is decoded when it holds at least
+  two escapes and the result is readable. As with base64, the whole run from the first to the
+  last escape is the reported span.
 * **Readability gate**: decoded bytes count only if they are text: UTF-8 (or UTF-16LE when most
   high bytes are zero) with at least 90 % printable characters and at least 20 % letters over at
   least 8 characters. Long blobs are checked on the first 4 KB and 8 more evenly spaced windows.
   Random or binary blobs (keys, images, hashes) are rejected and add nothing to the store
   (tested: `add` returns the same count with decoding disabled).
-* **Bounds (A13)**: each call examines at most 32 M encoded characters in total (the budget is
+* **Bounds (A13)**: every candidate is examined once and discovery is linear in the input. Each
+  call examines at most 32 M encoded characters in total (the budget is
   shared by nested layers); a run is cut at 8 M characters; gzip/zlib output is capped at 4 MB per
   blob and charged to the budget, so a decompression bomb costs a bounded amount (tested: a 57 MB
   bomb decodes to ≤ 4 MB in well under a second). Decoding follows `TaintStore.decode_depth = 2`
@@ -207,12 +265,13 @@ holds 204,713 shingles. Timings are the best of 3.
 
 | Input (1 MB) | scan | peak transient memory (tracemalloc) |
 |---|---|---|
-| Mixed report (prose, quotes, CJK, Cyrillic, base64) | 0.20 s | not separately measured |
-| English prose | 0.17–0.19 s | 23 MB |
-| CJK (one 333k-character token) | 0.35–0.40 s | 52 MB |
-| Single base64 blob (random bytes, rejected by the readability gate) | 0.54–0.68 s | 38 MB |
-| Single base64 blob of readable text (decoded and scanned too) | 0.73–0.78 s | not separately measured |
-| Zero-width character between every letter (2 MB UTF-8) | 0.40 s | 35 MB |
+| Mixed report (prose, quotes, CJK, Cyrillic, base64) | 0.20 s (0.46–0.48 s with the chunk channel, load average 5) | not separately measured |
+| English prose | 0.17–0.19 s (0.36 s with the chunk channel) | 23 MB |
+| CJK (one 333k-character token) | 0.35–0.40 s (0.46–0.53 s, load average 5) | 52 MB |
+| Single base64 blob (random bytes, rejected by the readability gate) | 0.54–0.68 s (0.65–0.69 s, load average 5) | 38 MB (46 MB) |
+| Single base64 blob of readable text (decoded and scanned too) | 0.73–0.78 s (0.83–0.86 s; the old code measured 0.78 s in the same session) | not separately measured |
+| 1 MB of alternating 16/17-character base64-alphabet lines (review F3) | 0.31–0.37 s (minutes before the fix) | not separately measured |
+| Zero-width character between every letter (2 MB UTF-8) | 0.40 s | 35 MB (43 MB) |
 | `ab_ab_…` (one huge token of underscores) | 0.36 s | 37 MB |
 | `ßßß…` (characters that expand under casefold) | 0.60 s | 69 MB |
 
@@ -220,10 +279,21 @@ holds 204,713 shingles. Timings are the best of 3.
   (store ≥ 200k shingles); `test_taint_encoded.py` asserts < 1 s for 1 MB of base64 that
   decodes to readable text. Decoding a 1 MB base64 run that is rejected costs about 45 ms.
   Timings roughly double when the machine is loaded (load average 11 measured during one run).
-* **Store memory**: about 87 bytes per distinct shingle (a Python dict of int to int), so 200k
-  shingles take about 18 MB and 1M about 90 MB. On disk it is about 11 bytes per (shingle,
-  source) pair: 2.2 MB for 204k. Save takes 0.04 s and load 0.035 s. `add` runs at about 95k
-  shingles per second.
+  The tests therefore assert CPU time, divided by how much slower an interleaved reference
+  workload ran than on the idle target (`tests/taint/_taint_timing.py`; factor 1 on an idle or
+  faster machine, capped at 8). A slower implementation does not slow the reference, so a
+  regression still fails. With 20 CPU-bound processes on the 10-core Mac (load average 65) the
+  wall-clock version of these tests measured 1.4–5.1 s and failed; the calibrated figures stayed
+  at 0.42–0.83 s.
+* Figures in parentheses were measured after the round-2 fixes (two unit channels, escape and
+  base32 decoding) on the same machine under a load average of about 5; the others are the
+  version-1 figures. Shingle digests are computed from a pre-keyed BLAKE2b state (`copy()`),
+  which gives identical digests at about 25 % less cost and pays for most of the second channel.
+* **Store memory**: about 90 bytes per distinct shingle (a Python dict of int to int; a shingle
+  shared by several sources points to an interned, reference-counted source set), so 200k
+  shingles take about 18 MB and 1M about 90 MB. A text yields about two shingles per word (two
+  channels). On disk it is about 11 bytes per (shingle, source) pair: 2.1 MB for 200k. Save
+  takes 0.04 s and load 0.06 s for 200k shingles.
 * **Scan memory bound**: O(n) in the input, at about 25–70 bytes per input character in the
   measured worst cases. The main costs are the unit offsets (two `array('q')`), the unit-digest
   cache, 8 bytes per shingle hash and 1 byte per match flag. Shingle digests are produced in
@@ -233,13 +303,16 @@ holds 204,713 shingles. Timings are the best of 3.
 ## CLI
 
 ```
-python -m mast.taint add  --store S --source NAME FILE...   # "-" = stdin; creates S if missing
-python -m mast.taint scan --store S FILE [--json]
-python -m mast.taint mark --store S FILE [-o OUT]
+python -m mast.taint add  --store S [--key-file K] --source NAME FILE...   # "-" = stdin; creates S if missing
+python -m mast.taint scan --store S [--key-file K] FILE [--json]
+python -m mast.taint mark --store S [--key-file K] FILE [-o OUT]
 ```
 
+`--key-file` defaults to `S.key`; `add` creates it with a new store.
+
 Exit codes: **0** nothing found (or `add` succeeded), **1** tainted spans found, **2** error
-(missing store, unreadable file, corrupt store, bad arguments). Files are read as UTF-8 with
+(missing store or key, unreadable file, corrupt or hostile store, bad arguments, and any
+unexpected failure, including `RecursionError` and `MemoryError`: an error never exits 1). Files are read as UTF-8 with
 `surrogateescape`, so non-UTF-8 bytes survive `mark` and `unmark` byte for byte. `scan` prints
 `FILE:start-end shingles=N src=a,b | excerpt`, with the excerpt escaped the same way as marked
 content. `--json` prints `{"file", "chars", "tainted_chars", "spans": [{start, end, sources,
@@ -253,16 +326,18 @@ that wiring belongs to the gateway task.
 |---|---|---|
 | Broder, *On the resemblance and containment of documents* (1997): w-shingling | Core idea: k-unit shingles and containment instead of document similarity | **Reused** (concept) |
 | Schleimer, Wilkerson, Aiken, *Winnowing* (SIGMOD 2003), MOSS; PyPI `winnowing`, `copydetect`; Go `semblance` (position-aware winnowing with span alignment) | Local fingerprinting with positions; span merging | **Concept reused** for runs and merging. Winnowing's sampling (density 2/(w+1)) was *not* used: exact span boundaries and the `min_run` semantics need every shingle, and the store stays small. Winnowing is the documented option if stores must shrink 4–5× |
+| Content-defined chunking: LBFS (Muthitacharoen, Chen, Mazières, SOSP 2001), rsync/borg/restic rolling-hash chunkers | Cut points chosen by content, so inserting or deleting bytes moves only nearby boundaries | **Concept reused** for the chunk channel (anchor = class pair of adjacent normalised characters). No code reused: those chunkers target KB-sized chunks of bytes; here chunks must be word-sized and computed with `str.translate` and one regex for speed |
 | Charikar SimHash and MinHash/LSH (`datasketch`, `text-dedup`) | Document-level near-duplicate detection | Not used: no span offsets, and not stdlib |
 | Lee et al., *Deduplicating training data* (2021): suffix arrays for exact substrings | Exact substring search | Not used: needs the plaintext corpus, which conflicts with privacy |
 | Keyed-hash and Bloom-filter privacy-preserving record linkage (Schnell et al. 2009) | Matching on keyed hashes instead of plaintext | **Reused** (keyed BLAKE2b with a per-store salt, `hashlib` stdlib) |
-| Unicode UAX #15 (NFKC/NFKD), UTS #39 confusables skeleton | Normalisation, homoglyphs | **Reused**: NFKD via `unicodedata`; a curated confusables subset (the stdlib has no confusables data) |
+| Unicode UAX #15 (NFKC/NFKD), UTS #39 confusables skeleton | Normalisation, homoglyphs | **Reused**: NFKD via `unicodedata`; a table generated from `confusables.txt` (Unicode License v3, notice in the generated file), restricted to ASCII targets, plus a curated map (the stdlib has no confusables data) |
 | Microsoft *Spotlighting* (Hines et al. 2024: delimiting and datamarking untrusted input) | Marking untrusted text for a model | Same idea applied to *output* text. The marker escaping follows the gateway envelope |
 | CaMeL (Debenedetti et al. 2025), FIDES, RTBAS (2025), NeuroTaint (2026), *Silent Egress* (2026), Unplug (TaintedText), PyPI `llm-taint` | Provenance and information-flow tracking for agents | Complementary: they track flows inside one runtime. `mast.taint` works on plain text that crossed a process or session boundary, where no runtime label survives. None offers span-level fingerprinting of quoted sample text, so none was reused |
 | CyberChef "Magic" (encoding detection by trying decoders and scoring readable output), YARA's `base64`/`base64wide` string modifiers, Mandiant FLOSS (decoded strings), `detect-secrets` base64/hex high-entropy plugins | Finding encoded payloads in text | **Concept reused**: try bounded decoders and keep only readable output (CyberChef), cover the wide/UTF-16 form (YARA `base64wide`). Entropy plugins solve the opposite problem (flag random blobs); here random blobs are rejected. No code reused: all are non-stdlib or non-Python |
 | Presidio and other PII detectors | Detection by patterns | Not applicable: taint is about provenance, not content type |
 
-No third-party code is included. The package is stdlib only (`unicodedata`, `hashlib`, `re`,
+No third-party code is included; `_confusables.py` is data derived from Unicode's
+`confusables.txt`. The package is stdlib only (`unicodedata`, `hashlib`, `re`,
 `array`, `json`, `base64`, `binascii`, `zlib`, `secrets`).
 
 ## Tests
@@ -280,5 +355,8 @@ python3 -m pytest -q -p no:cacheprovider tests/taint
 * `test_taint_encoded.py`: encoded second-order quotes (decode-on-add, decode-on-scan, all
   encodings above, false positives, budget, decompression bomb, privacy, CLI); select with
   `-k encoded_second_order`.
+* `test_taint_review.py`: regression tests for the independent review (F1–F9), select with
+  `-k review_f`. Each `test_review_f<n>_*` fails on the reviewed code and passes now;
+  `test_guard_f<n>_*` pins behaviour the fixes must keep.
 
 Hypothesis is not installed for the Mac's `python3`, so the property tests use seeded `random`.

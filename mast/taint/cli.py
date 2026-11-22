@@ -50,23 +50,26 @@ def _excerpt(s: str, n: int = 60) -> str:
 
 
 def _cmd_add(args) -> int:
-    store = TaintStore.load(args.store) if os.path.exists(args.store) else TaintStore(k=args.k, min_run=args.min_run)
+    if os.path.exists(args.store):
+        store = TaintStore.load(args.store, key_path=args.key_file)
+    else:
+        store = TaintStore(k=args.k, min_run=args.min_run)
     total = 0
     for p in args.files:
         total += store.add(_read(p), source=args.source)
-    store.save(args.store)
+    store.save(args.store, key_path=args.key_file)
     print(f"added {total} shingles from {len(args.files)} file(s); store has {len(store)}", file=sys.stderr)
     return EXIT_CLEAN
 
 
-def _load_existing(path: str) -> TaintStore:
+def _load_existing(path: str, key_file: str | None) -> TaintStore:
     if not os.path.exists(path):
         raise FileNotFoundError(f"store not found: {path}")
-    return TaintStore.load(path)
+    return TaintStore.load(path, key_path=key_file)
 
 
 def _cmd_scan(args) -> int:
-    store = _load_existing(args.store)
+    store = _load_existing(args.store, args.key_file)
     text = _read(args.file)
     spans = store.scan(text)
     if args.json:
@@ -88,7 +91,7 @@ def _cmd_scan(args) -> int:
 
 
 def _cmd_mark(args) -> int:
-    store = _load_existing(args.store)
+    store = _load_existing(args.store, args.key_file)
     text = _read(args.file)
     spans = store.scan(text)
     _write(args.output, mark_text(text, spans))
@@ -99,8 +102,10 @@ def build_parser() -> argparse.ArgumentParser:
     p = _Parser(prog="mast-taint", description="Fingerprint untrusted text and find it in later text.",
                 epilog="exit codes: 0 nothing found, 1 tainted spans found, 2 error")
     sub = p.add_subparsers(dest="cmd", required=True, parser_class=_Parser)
+    key_help = "file holding the store's hashing key (default: STORE.key; keep it apart from shared stores)"
     a = sub.add_parser("add", help="fingerprint files as untrusted (creates the store if missing)")
     a.add_argument("--store", required=True)
+    a.add_argument("--key-file", metavar="KEY", help=key_help)
     a.add_argument("--source", required=True, help='e.g. "labhand.read_file#c17"')
     a.add_argument("--k", type=int, default=8, help="units per shingle (new store only)")
     a.add_argument("--min-run", type=int, default=3, help="consecutive shingles per span (new store only)")
@@ -108,11 +113,13 @@ def build_parser() -> argparse.ArgumentParser:
     a.set_defaults(func=_cmd_add)
     s = sub.add_parser("scan", help="report tainted spans of FILE")
     s.add_argument("--store", required=True)
+    s.add_argument("--key-file", metavar="KEY", help=key_help)
     s.add_argument("--json", action="store_true")
     s.add_argument("file", metavar="FILE")
     s.set_defaults(func=_cmd_scan)
     m = sub.add_parser("mark", help="write FILE with tainted spans wrapped in untrusted-quote markers")
     m.add_argument("--store", required=True)
+    m.add_argument("--key-file", metavar="KEY", help=key_help)
     m.add_argument("-o", "--output", metavar="OUT")
     m.add_argument("file", metavar="FILE")
     m.set_defaults(func=_cmd_mark)
@@ -129,4 +136,10 @@ def main(argv: list[str] | None = None) -> int:
         return args.func(args)
     except (OSError, ValueError, UnicodeError) as e:
         print(f"mast-taint: error: {e}", file=sys.stderr)
+        return EXIT_ERROR
+    except (RecursionError, MemoryError) as e:  # hostile or corrupt input
+        print(f"mast-taint: error: {type(e).__name__}", file=sys.stderr)
+        return EXIT_ERROR
+    except Exception as e:  # never let an unexpected failure exit 1 ("tainted spans found")
+        print(f"mast-taint: error: internal {type(e).__name__}: {e}", file=sys.stderr)
         return EXIT_ERROR

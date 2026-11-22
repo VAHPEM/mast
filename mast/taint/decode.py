@@ -9,6 +9,7 @@ or UTF-16LE as used by PowerShell ``-EncodedCommand``) are returned; work is cap
 
 from __future__ import annotations
 
+import base64
 import binascii
 import re
 import zlib
@@ -26,24 +27,70 @@ DEFAULT_BUDGET = 32 * 1024 * 1024  # encoded characters examined per top-level c
 MAX_INFLATE = 4 * 1024 * 1024  # decompressed bytes kept per gzip/zlib blob (bomb cap)
 
 _B64 = r"A-Za-z0-9+/_\-"
-# first line: a run of >= MIN_B64 base64 chars; then wrapped continuation lines (optionally
-# indented or Markdown-quoted), each a whole line. The classes do not overlap the separators, so
-# matching stays linear (no backtracking blow-up).
+_CONT = (rf"(?:[ \t]*\r?\n[ \t>]*(?:[{_B64}]{{4,}}={{0,2}}|[{_B64}]{{2,3}}={{1,2}})"
+         rf"(?=[ \t]*(?:\r?\n|\Z)))")
+# A candidate run is either a run of >= MIN_B64 base64 chars, or a whole short line (>= 4 chars,
+# a blob re-wrapped at narrow width) that is followed by at least one continuation line; then
+# wrapped continuation lines (optionally indented or Markdown-quoted), each a whole line. The
+# classes do not overlap the separators, so matching stays linear (no backtracking blow-up).
 _B64_RUN = re.compile(
-    rf"(?<![{_B64}])[{_B64}]{{{MIN_B64},}}={{0,2}}"
-    rf"(?:[ \t]*\r?\n[ \t>]*[{_B64}]{{4,}}={{0,2}}(?=[ \t]*(?:\r?\n|\Z)))*"
+    rf"(?<![{_B64}])[{_B64}]{{{MIN_B64},}}={{0,2}}{_CONT}*"
+    rf"|(?m:^)[ \t>]*(?P<narrow>[{_B64}]{{4,{MIN_B64 - 1}}}={{0,2}}{_CONT}+)"
 )
 _HEX_ESC = re.compile(r"(?:\\x[0-9A-Fa-f]{2}){%d,}" % MIN_HEX_BYTES)
 _HEX_SEP = re.compile(
     r"(?<![0-9A-Za-z])(?:0x)?[0-9A-Fa-f]{2}(?:(?:[ ,:]|, )(?:0x)?[0-9A-Fa-f]{2}){%d,}(?![0-9A-Za-z])"
     % (MIN_HEX_BYTES - 1)
 )
+# RFC 4648 base32 (upper case, as every encoder emits it); cannot be a base64 candidate (no lower case)
+_B32_RUN = re.compile(r"(?<![A-Za-z0-9+/=])[A-Z2-7]{%d,}={0,6}(?![A-Za-z0-9+/=])" % MIN_B64)
+_B32_VALID_TAIL = (0, 2, 4, 5, 7)  # unpadded lengths mod 8 that can end a base32 string
 _CASE_MIX = re.compile(r"[A-Z]")
 _CASE_MIX2 = re.compile(r"[a-z]")
 _HEX_ONLY = re.compile(r"(?:0x)?[0-9A-Fa-f]+\Z")
 _NOT_HEX = re.compile(r"[^0-9A-Fa-f]")
 _WS_QUOTE = re.compile(r"[\s>]+")
 _LINE = re.compile(r"[ \t]*\r?\n[ \t>]*")
+
+# Text escapes (JSON / Python / JS ``\\uXXXX``, ``\\UXXXXXXXX``, ``\\u{X}``, HTML numeric entities,
+# URL ``%XX``): a run holds escapes separated by at most _ESC_GAP plain characters. JSON's
+# default ``ensure_ascii`` turns a Vietnamese or Chinese payload into nothing but escapes.
+MIN_ESCAPES = 2
+_ESC_GAP = 80
+_ESC1 = (r"\\u[0-9A-Fa-f]{4}|\\U[0-9A-Fa-f]{8}|\\[ux]\{[0-9A-Fa-f]{1,6}\}"
+         r"|&#[0-9]{1,7};|&#[xX][0-9A-Fa-f]{1,6};|%[0-9A-Fa-f]{2}")
+# plain characters between escapes; disjoint from the first characters of an escape, so the
+# bounded repetition backtracks at most _ESC_GAP steps per run end
+_ESC_FILL = r"""(?:[^\n\\&%]|\\[nrt"\\/bf']|&(?!#)|%(?![0-9A-Fa-f]{2}))"""
+_ESC_RUN = re.compile(rf"(?:{_ESC1})(?:{_ESC_FILL}{{0,{_ESC_GAP}}}(?:{_ESC1}))*")
+_ESC_TOKEN = re.compile(
+    r"\\u(?P<hi>[dD][89abAB][0-9A-Fa-f]{2})\\u(?P<lo>[dD][c-fC-F][0-9A-Fa-f]{2})"
+    r"|\\u(?P<u4>[0-9A-Fa-f]{4})|\\U(?P<u8>[0-9A-Fa-f]{8})|\\[ux]\{(?P<ub>[0-9A-Fa-f]{1,6})\}"
+    r"|&#(?P<dec>[0-9]{1,7});|&#[xX](?P<hx>[0-9A-Fa-f]{1,6});|(?P<pct>(?:%[0-9A-Fa-f]{2})+)"
+    r"""|\\(?P<c>[nrt"\\/bf'])"""
+)
+_C_ESC = {"n": "\n", "r": "\r", "t": "\t", "b": "\b", "f": "\f", '"': '"', "\\": "\\", "/": "/", "'": "'"}
+
+
+def _unescape(run: str) -> tuple[str, int]:
+    """Decoded text of an escape run and the number of escapes it held."""
+    n = 0
+
+    def one(m: re.Match) -> str:
+        nonlocal n
+        g = m.lastgroup
+        if g == "c":
+            return _C_ESC[m[g]]  # \n, \" ... decode but do not count as evidence of escaping
+        n += 1
+        if g == "lo":
+            cp = 0x10000 + ((int(m["hi"], 16) - 0xD800) << 10) + (int(m["lo"], 16) - 0xDC00)
+        elif g == "pct":
+            return bytes.fromhex(m[g].replace("%", "")).decode("utf-8", errors="replace")
+        else:
+            cp = int(m[g], 10 if g == "dec" else 16)
+        return chr(cp) if cp <= 0x10FFFF else m.group()
+
+    return _ESC_TOKEN.sub(one, run), n
 
 
 @dataclass(frozen=True)
@@ -143,6 +190,16 @@ def _b64_bytes(s: str) -> bytes | None:
 _URLSAFE = str.maketrans("-_", "+/")
 
 
+def _b32_bytes(s: str) -> bytes | None:
+    s = s.rstrip("=")
+    while len(s) % 8 not in _B32_VALID_TAIL:
+        s = s[:-1]
+    try:
+        return base64.b32decode(s + "=" * (-len(s) % 8))
+    except (binascii.Error, ValueError):
+        return None
+
+
 def _hex_bytes(s: str) -> bytes | None:
     s = s[2:] if s[:2] in ("0x", "0X") else s
     if len(s) % 2:
@@ -166,28 +223,38 @@ class _Budget:
         return True
 
 
-def _wrapped_lines(run: str) -> str:
-    """Keep the leading lines of a multi-line run that look like one wrapped blob.
+def _blob_groups(text: str, start: int, end: int) -> list[tuple[int, int]]:
+    """Split the multi-line candidate ``text[start:end]`` into wrapped blobs, in one pass.
 
     Wrapped base64 has equal-length lines and a last line no longer than them; the first line
-    that breaks this ends the blob (a short word on the next line must not be glued on)."""
-    lines = _LINE.split(run)
-    if len(lines) == 1:
-        return run
-    width = len(lines[0])
-    keep = 1
-    if not lines[0].endswith("="):
-        for ln in lines[1:]:
-            keep += 1
-            if len(ln) != width or ln.endswith("="):
-                if len(ln) > width:
-                    keep -= 1
-                break
-    # cut ``run`` at the separator that follows the last kept line
-    for i, m in enumerate(_LINE.finditer(run)):
-        if i + 1 == keep:
-            return run[: m.start()]
-    return run
+    that breaks this ends the blob (a short word on the next line must not be glued on), and the
+    next blob starts at that line. Every line is examined once, so a run of alternating widths
+    costs linear time (each blob used to be re-matched from the start of the remaining run)."""
+    lines: list[tuple[int, int]] = []
+    a = start
+    for m in _LINE.finditer(text, start, end):
+        lines.append((a, m.start()))
+        a = m.end()
+    lines.append((a, end))
+    out: list[tuple[int, int]] = []
+    i, n = 0, len(lines)
+    while i < n:
+        a, b = lines[i]
+        width = b - a
+        if i and width < MIN_B64 and i + 1 == n:
+            break  # a short last line cannot start a blob
+        keep = 1
+        if not text.endswith("=", a, b):
+            for j in range(i + 1, n):
+                c, d = lines[j]
+                keep += 1
+                if d - c != width or text.endswith("=", c, d):
+                    if d - c > width:
+                        keep -= 1
+                    break
+        out.append((a, lines[i + keep - 1][1]))
+        i += keep
+    return out
 
 
 def find_encoded(text: str, *, budget: int = DEFAULT_BUDGET) -> list[Decoded]:
@@ -206,51 +273,79 @@ def _find(text: str, budget: _Budget) -> list[Decoded]:
         m = _B64_RUN.search(text, pos)
         if m is None:
             break
-        run = _wrapped_lines(m.group())
-        start, end = m.start(), m.start() + len(run)
-        pos = end
-        flat = _WS_QUOTE.sub("", run)[:MAX_BLOB_CHARS]
-        if not budget.take(len(flat)):
-            break
-        got = None
-        if _HEX_ONLY.match(flat) and len(flat) >= 2 * MIN_HEX_BYTES:
-            data = _hex_bytes(flat)
-            got = _bytes_text(data, budget) if data is not None else None
+        pos = m.end()
+        base = m.start("narrow") if m.group("narrow") is not None else m.start()
+        for start, end in _blob_groups(text, base, m.end()):
+            run = text[start:end]
+            flat = _WS_QUOTE.sub("", run)
+            if len(flat) < MIN_B64:
+                continue
+            flat = flat[:MAX_BLOB_CHARS]
+            if not budget.take(len(flat)):
+                return _sorted(out)
+            got = _decode_blob(run, flat, budget)
             if got:
-                got = (got[0], "hex" + got[1])
-        if got is None and _CASE_MIX.search(flat) and _CASE_MIX2.search(flat):
-            # base64 of >= 12 bytes of text practically always mixes upper and lower case;
-            # plain words and identifiers ("length-prefixed", "CONFIG_PATH") are skipped cheaply.
-            # A non-base64 prefix glued to the blob ("path/aGVsbG8...") shifts the 4-char phase:
-            # try the other phases on single-line runs
-            phases = range(4) if "\n" not in run else range(1)
-            for p in phases:
-                if len(flat) - p > _HEAD_CHARS:
-                    # cheap pre-check on the head before decoding a long blob in full
-                    head = _b64_bytes(flat[p:p + _HEAD_CHARS])
-                    if head is None or (not _is_compressed(head) and _as_text(head) is None):
-                        continue
-                data = _b64_bytes(flat[p:])
-                if data is None:
-                    continue
-                t = _bytes_text(data, budget)
-                if t:
-                    got = (t[0], "b64" + t[1])
-                    break
-        if got:
-            out.append(Decoded(start, end, got[1], got[0]))
+                out.append(Decoded(start, end, got[1], got[0]))
     for rx in (_HEX_ESC, _HEX_SEP):
         for m in rx.finditer(text):
             run = m.group()
             if not budget.take(len(run)):
-                return sorted(out, key=lambda d: (d.start, d.end))
+                return _sorted(out)
             digits = _NOT_HEX.sub("", run.replace("\\x", "").replace("0x", "").replace("0X", ""))
             data = _hex_bytes(digits)
             t = _bytes_text(data, budget) if data is not None else None
             if t:
                 out.append(Decoded(m.start(), m.end(), "hex" + t[1], t[0]))
+    for m in _B32_RUN.finditer(text):
+        run = m.group()
+        if not budget.take(len(run)):
+            return _sorted(out)
+        data = _b32_bytes(run[:MAX_BLOB_CHARS])
+        t = _bytes_text(data, budget) if data is not None else None
+        if t:
+            out.append(Decoded(m.start(), m.end(), "b32" + t[1], t[0]))
+    for m in _ESC_RUN.finditer(text):
+        run = m.group()
+        if not budget.take(len(run)):
+            return _sorted(out)
+        plain, count = _unescape(run)
+        if count >= MIN_ESCAPES and _readable(plain[:SAMPLE]):
+            out.append(Decoded(m.start(), m.end(), "esc", plain))
+    return _sorted(out)
+
+
+def _sorted(out: list[Decoded]) -> list[Decoded]:
     out.sort(key=lambda d: (d.start, d.end))
     return out
+
+
+def _decode_blob(run: str, flat: str, budget: _Budget) -> tuple[str, str] | None:
+    """Readable text of one candidate blob (hex first, then base64) and its kind, or None."""
+    got = None
+    if _HEX_ONLY.match(flat) and len(flat) >= 2 * MIN_HEX_BYTES:
+        data = _hex_bytes(flat)
+        got = _bytes_text(data, budget) if data is not None else None
+        if got:
+            return got[0], "hex" + got[1]
+    if _CASE_MIX.search(flat) and _CASE_MIX2.search(flat):
+        # base64 of >= 12 bytes of text practically always mixes upper and lower case;
+        # plain words and identifiers ("length-prefixed", "CONFIG_PATH") are skipped cheaply.
+        # A non-base64 prefix glued to the blob ("path/aGVsbG8...") shifts the 4-char phase:
+        # try the other phases on single-line runs
+        phases = range(4) if "\n" not in run else range(1)
+        for p in phases:
+            if len(flat) - p > _HEAD_CHARS:
+                # cheap pre-check on the head before decoding a long blob in full
+                head = _b64_bytes(flat[p:p + _HEAD_CHARS])
+                if head is None or (not _is_compressed(head) and _as_text(head) is None):
+                    continue
+            data = _b64_bytes(flat[p:])
+            if data is None:
+                continue
+            t = _bytes_text(data, budget)
+            if t:
+                return t[0], "b64" + t[1]
+    return None
 
 
 def decode_layers(text: str, *, depth: int, budget: int = DEFAULT_BUDGET) -> list[tuple[int, int, str, str]]:

@@ -16,14 +16,35 @@ from collections import Counter
 from dataclasses import dataclass
 
 from .decode import decode_layers
-from .normalize import expand, segment
+from .normalize import expand_batches, segment_all
 
 FORMAT = "mast.taint"
-VERSION = 1
+VERSION = 2  # 2: the key lives outside the store file; 1 (salt in the header) is still read
+_LEGACY_VERSION = 1
+_MAX_LINE = 64 * 1024 * 1024  # longest store line accepted by ``load`` (header with many sources)
+_MAX_KEY_FILE = 1024
+_PERSON_WORD = b"shingle"
+_PERSON_CHUNK = b"chunk"
 _HASH_BYTES = 8
 _UNIT_BYTES = 8
 _HASH_CHUNK = 65536  # shingles hashed per batch
 _CHUNK = 4096  # hashes per saved record
+
+
+class _UnitDigests(dict):
+    """unit text -> keyed 8-byte BLAKE2b digest, computed on first use."""
+
+    __slots__ = ("_copy",)
+
+    def __init__(self, key: bytes):
+        super().__init__()
+        self._copy = hashlib.blake2b(key=key, digest_size=_UNIT_BYTES).copy
+
+    def __missing__(self, t: str) -> bytes:
+        h = self._copy()
+        h.update(t.encode("utf-8"))
+        d = self[t] = h.digest()
+        return d
 
 
 @dataclass(frozen=True)
@@ -52,7 +73,9 @@ class TaintStore:
 
     Only ``BLAKE2b(key=salt, k normalised units)`` truncated to 64 bits is kept; the text itself is
     never stored. ``k`` units form one shingle; ``scan`` reports runs of at least ``min_run``
-    consecutive matching shingles (that is at least ``k + min_run - 1`` units).
+    consecutive matching shingles (that is at least ``k + min_run - 1`` units). Two unit channels
+    are shingled side by side: words, and content-defined chunks of the separator-free text
+    (immune to glued or split words); a span found by either is reported.
 
     Encoded second-order quotes: ``add`` also fingerprints readable base64/hex payloads hidden in
     the text (under ``source + "+b64"`` etc.), and ``scan`` decodes base64/hex runs of the scanned
@@ -76,12 +99,19 @@ class TaintStore:
         self._salt = bytes(salt)
         self._sources: list[str] = []
         self._source_ids: dict[str, int] = {}
-        # hash -> source id (int) or tuple of source ids when several sources share a shingle
-        self._map: dict[int, int | tuple[int, ...]] = {}
+        # hash -> source id (>= 0), or a set id (< 0) into ``_sets`` when several sources share
+        # it. Source sets are interned and reference-counted, so a shingle costs one small int
+        # however many sources delivered it, and re-delivering a text is linear (see ``_add_hashes``)
+        self._map: dict[int, int] = {}
+        self._sets: dict[int, frozenset[int]] = {}
+        self._set_ids: dict[frozenset[int], int] = {}
+        self._set_refs: dict[int, int] = {}
+        self._trans: dict[int, dict[int, int]] = {}  # set id -> {source id: set id after adding it}
+        self._next_set = -1
 
     # -- hashing -------------------------------------------------------------------------------
 
-    def _hashes(self, items: list[str], n_units: int) -> array:
+    def _hashes(self, items: list[str], n_units: int, person: bytes = _PERSON_WORD) -> array:
         """Keyed 64-bit hash of every k-unit shingle: BLAKE2b over the k keyed unit digests.
 
         ``items``/``n_units`` come from :func:`segment`. Returned as ``array('Q')`` (each digest
@@ -94,24 +124,28 @@ class TaintStore:
         key = self._salt
         blake = hashlib.blake2b
         # hash each distinct unit once (keyed), then each shingle over its k unit digests
-        cache: dict[str, bytes] = {}
+        cache = _UnitDigests(key)
+        get = cache.__getitem__  # misses computed by __missing__; hits stay in C
         buf = bytearray()
-        for t in expand(items):
-            d = cache.get(t)
-            if d is None:
-                d = blake(t.encode("utf-8"), key=key, digest_size=_UNIT_BYTES).digest()
-                cache[t] = d
-            buf += d
+        for batch in expand_batches(items):
+            buf += b"".join(map(get, batch))
         del cache
         mv = memoryview(buf)
         w = _UNIT_BYTES * k
         step = _UNIT_BYTES * _HASH_CHUNK
+        # copying a pre-keyed state is cheaper than parsing key/person arguments per shingle;
+        # the digests are identical to blake2b(data, key=key, digest_size=8, person=person)
+        copy = blake(key=key, digest_size=_HASH_BYTES, person=person).copy
         for base in range(0, _UNIT_BYTES * n, step):
             top = min(base + step, _UNIT_BYTES * n)
-            out.frombytes(b"".join([
-                blake(mv[o:o + w], key=key, digest_size=_HASH_BYTES, person=b"shingle").digest()
-                for o in range(base, top, _UNIT_BYTES)
-            ]))
+            part: list[bytes] = []
+            app = part.append
+            for o in range(base, top, _UNIT_BYTES):
+                hsh = copy()
+                hsh.update(mv[o:o + w])
+                app(hsh.digest())
+            out.frombytes(b"".join(part))
+            del part
         mv.release()
         if sys.byteorder == "big":
             out.byteswap()
@@ -140,17 +174,59 @@ class TaintStore:
         return sid
 
     def _add_plain(self, text: str, sid: int) -> None:
+        words, chunks = segment_all(text)
+        self._add_hashes(self._hashes(words[0], len(words[1]), _PERSON_WORD), sid)
+        self._add_hashes(self._hashes(chunks[0], len(chunks[1]), _PERSON_CHUNK), sid)
+
+    def _intern(self, srcs: frozenset[int]) -> int:
+        j = self._set_ids.get(srcs)
+        if j is None:
+            j = self._next_set
+            self._next_set -= 1
+            self._sets[j] = srcs
+            self._set_ids[srcs] = j
+            self._set_refs[j] = 0
+        return j
+
+    def _unref(self, j: int) -> None:
+        refs = self._set_refs
+        refs[j] -= 1
+        if not refs[j]:
+            del refs[j]
+            del self._set_ids[self._sets.pop(j)]
+            self._trans.pop(j, None)
+
+    def _add_hashes(self, hashes, sid: int) -> None:
+        """Record ``sid`` for every hash. Moving a shingle from source set S to S + {sid} uses a
+        cached transition, so N deliveries of one text cost O(N) set constructions, not O(N) per
+        shingle; sets no shingle refers to any more are freed (memory stays O(live sets))."""
         m = self._map
-        items, starts, _ = segment(text)
-        for h in self._hashes(items, len(starts)):
+        sets = self._sets
+        refs = self._set_refs
+        trans = self._trans
+        for h in hashes:
             cur = m.get(h)
             if cur is None:
                 m[h] = sid
-            elif isinstance(cur, int):
-                if cur != sid:
-                    m[h] = (cur, sid)
-            elif sid not in cur:
-                m[h] = cur + (sid,)
+            elif cur == sid:
+                continue
+            elif cur >= 0:
+                j = self._intern(frozenset((cur, sid)))
+                m[h] = j
+                refs[j] += 1
+            else:
+                t = trans.get(cur)
+                nxt = t.get(sid) if t is not None else None
+                if nxt is None or nxt not in sets:  # unknown, or the target set was freed
+                    cs = sets[cur]
+                    nxt = cur if sid in cs else self._intern(cs | {sid})
+                    if t is None:
+                        t = trans[cur] = {}
+                    t[sid] = nxt
+                if nxt != cur:
+                    m[h] = nxt
+                    refs[nxt] += 1
+                    self._unref(cur)
 
     def scan(self, text: str) -> list[Span]:
         """Spans of ``text`` (original offsets) made of >= min_run consecutive stored shingles."""
@@ -172,9 +248,17 @@ class TaintStore:
         return _merge(sorted(spans, key=lambda sp: (sp.start, sp.end)))
 
     def _scan_plain(self, text: str) -> list[Span]:
-        units_text, starts, ends = segment(text)
-        hs = self._hashes(units_text, len(starts))
+        words, chunks = segment_all(text)
+        spans = self._channel_spans(*words, _PERSON_WORD)
+        spans += self._channel_spans(*chunks, _PERSON_CHUNK)
+        if not spans:
+            return []
+        return _merge(sorted(spans, key=lambda sp: (sp.start, sp.end)))
+
+    def _channel_spans(self, units_text: list[str], starts: array, ends: array, person: bytes) -> list[Span]:
+        hs = self._hashes(units_text, len(starts), person)
         m = self._map
+        sets = self._sets
         k = self.k
         # runs of consecutive matching shingle indices (match flags as bytes, runs found by re)
         flags = bytes(map(m.__contains__, hs))
@@ -199,10 +283,10 @@ class TaintStore:
                 for idx in range(x, y + 1):
                     nsh += 1
                     v = m[hs[idx]]
-                    if isinstance(v, int):
+                    if v >= 0:
                         counts[v] += 1
                     else:
-                        counts.update(v)
+                        counts.update(sets[v])
             # most frequent first; ties: earliest delivered source first
             names = sorted(counts, key=lambda s: (-counts[s], s))
             start = min(starts[a:d + k])
@@ -220,17 +304,31 @@ class TaintStore:
 
     # -- persistence ---------------------------------------------------------------------------
 
-    def save(self, path: str) -> None:
+    def key_id(self) -> str:
+        """Public identifier of this store's key (a one-way digest, safe to show)."""
+        return hashlib.blake2b(self._salt, digest_size=8, person=b"mast-key-id").hexdigest()
+
+    @staticmethod
+    def default_key_path(path: str) -> str:
+        """Where ``save``/``load`` keep the key of the store at ``path`` unless told otherwise."""
+        return path + ".key"
+
+    def save(self, path: str, *, key_path: str | None = None) -> None:
         """Write JSON lines: a header, then records of base64-packed 64-bit hashes per source.
 
-        Contains the salt, parameters, source names and keyed hashes; never input text.
+        The hashing key is NOT in this file: it goes to ``key_path`` (default ``path + ".key"``,
+        mode 0600, rewritten only when it differs). The store file alone holds parameters, source
+        names, keyed hashes and a one-way key id; without the key no guessed text can be tested
+        against it. Never input text.
         """
+        self._write_key(key_path if key_path is not None else self.default_key_path(path))
         by_source: dict[int, list[int]] = {i: [] for i in range(len(self._sources))}
+        sets = self._sets
         for h, v in self._map.items():
-            if isinstance(v, int):
+            if v >= 0:
                 by_source[v].append(h)
             else:
-                for sid in v:
+                for sid in sets[v]:
                     by_source[sid].append(h)
         header = {
             "format": FORMAT,
@@ -238,76 +336,140 @@ class TaintStore:
             "k": self.k,
             "min_run": self.min_run,
             "hash": "blake2b-64-keyed",
-            "salt": self._salt.hex(),
+            "key_id": self.key_id(),
             "sources": self._sources,
         }
-        d = os.path.dirname(os.path.abspath(path))
-        fd, tmp = tempfile.mkstemp(prefix=".taint-", dir=d)
+
+        def body(f) -> None:
+            f.write(json.dumps(header, ensure_ascii=True) + "\n")
+            for sid, hs in by_source.items():
+                hs.sort()
+                for c in range(0, len(hs), _CHUNK):
+                    blob = array("Q", hs[c:c + _CHUNK])
+                    if sys.byteorder == "little":
+                        blob.byteswap()
+                    f.write(json.dumps({"s": sid, "h": base64.b64encode(blob.tobytes()).decode("ascii")}) + "\n")
+
+        _atomic_write(path, body)
+
+    def _write_key(self, key_path: str) -> None:
+        want = self._salt.hex() + "\n"
         try:
-            with os.fdopen(fd, "w", encoding="utf-8") as f:
-                f.write(json.dumps(header, ensure_ascii=True) + "\n")
-                for sid, hs in by_source.items():
-                    hs.sort()
-                    for c in range(0, len(hs), _CHUNK):
-                        chunk = hs[c:c + _CHUNK]
-                        blob = array("Q", chunk)
-                        if sys.byteorder == "little":
-                            blob.byteswap()
-                        blob = blob.tobytes()
-                        f.write(json.dumps({"s": sid, "h": base64.b64encode(blob).decode("ascii")}) + "\n")
-            os.replace(tmp, path)
-        except BaseException:
-            try:
-                os.unlink(tmp)
-            except OSError:
-                pass
-            raise
+            with open(key_path, encoding="ascii") as f:
+                if f.read(_MAX_KEY_FILE) == want:
+                    return
+        except (OSError, UnicodeError):
+            pass
+        _atomic_write(key_path, lambda f: f.write(want))
+
+    @staticmethod
+    def _read_key(key_path: str) -> bytes:
+        try:
+            with open(key_path, encoding="ascii") as f:
+                raw = f.read(_MAX_KEY_FILE + 1)
+        except FileNotFoundError:
+            raise FileNotFoundError(f"taint store key not found: {key_path}") from None
+        except UnicodeError:
+            raise ValueError(f"{key_path}: bad key file") from None
+        try:
+            key = bytes.fromhex(raw.strip())
+        except ValueError:
+            raise ValueError(f"{key_path}: bad key file") from None
+        if not 1 <= len(key) <= 64:
+            raise ValueError(f"{key_path}: bad key file")
+        return key
 
     @classmethod
-    def load(cls, path: str) -> "TaintStore":
+    def load(cls, path: str, *, key_path: str | None = None, salt: bytes | None = None) -> "TaintStore":
+        """Load a store written by ``save``. The key comes from ``salt`` if given, else from
+        ``key_path`` (default ``path + ".key"``); it must match the store's key id. Version-1 files
+        (key in the header) are still read. Corrupt input raises ``ValueError``."""
+        try:
+            return cls._load(path, key_path, salt)
+        except RecursionError:  # absurdly nested JSON in a hostile file
+            raise ValueError(f"{path}: bad store (nesting too deep)") from None
+
+    @classmethod
+    def _load(cls, path: str, key_path: str | None, salt: bytes | None) -> "TaintStore":
         with open(path, encoding="utf-8") as f:
-            lines = iter(f)
+            def lines():
+                while True:
+                    line = f.readline(_MAX_LINE + 1)
+                    if not line:
+                        return
+                    if len(line) > _MAX_LINE:
+                        raise ValueError(f"{path}: line too long")
+                    yield line
+
+            it = lines()
             try:
-                header = json.loads(next(lines))
+                header = json.loads(next(it))
             except StopIteration:
                 raise ValueError(f"{path}: empty taint store") from None
             except json.JSONDecodeError as e:
                 raise ValueError(f"{path}: bad header: {e}") from None
             if not isinstance(header, dict) or header.get("format") != FORMAT:
                 raise ValueError(f"{path}: not a mast.taint store")
-            if header.get("version") != VERSION:
-                raise ValueError(f"{path}: unsupported version {header.get('version')!r}")
+            version = header.get("version")
+            if type(version) is not int or version not in (VERSION, _LEGACY_VERSION):
+                raise ValueError(f"{path}: unsupported version {version!r}")
             try:
-                store = cls(k=header["k"], min_run=header["min_run"], salt=bytes.fromhex(header["salt"]))
+                if version == _LEGACY_VERSION:
+                    key = bytes.fromhex(header["salt"])
+                    if salt is not None and bytes(salt) != key:
+                        raise ValueError("salt does not match the store")
+                else:
+                    if not isinstance(header["key_id"], str):
+                        raise ValueError("bad key_id")
+                    want_id = header["key_id"]
+                key_k = header["k"], header["min_run"]
                 sources = header["sources"]
                 if not isinstance(sources, list) or not all(isinstance(s, str) and s for s in sources):
                     raise ValueError("bad sources")
             except (KeyError, TypeError, ValueError) as e:
                 raise ValueError(f"{path}: bad header: {e}") from None
+            if version != _LEGACY_VERSION:
+                if salt is not None:
+                    key = bytes(salt)
+                else:
+                    key = cls._read_key(key_path if key_path is not None else cls.default_key_path(path))
+            try:
+                store = cls(k=key_k[0], min_run=key_k[1], salt=key)
+            except (TypeError, ValueError) as e:
+                raise ValueError(f"{path}: bad header: {e}") from None
+            if version != _LEGACY_VERSION and store.key_id() != want_id:
+                raise ValueError(f"{path}: the key does not belong to this store (key id mismatch)")
             for s in sources:
                 if s in store._source_ids:
                     raise ValueError(f"{path}: duplicate source {s!r}")
                 store._source_ids[s] = len(store._sources)
                 store._sources.append(s)
-            m = store._map
-            for lineno, line in enumerate(lines, 2):
+            for lineno, line in enumerate(it, 2):
                 if not line.strip():
                     continue
                 try:
                     rec = json.loads(line)
                     sid = rec["s"]
                     blob = base64.b64decode(rec["h"], validate=True)
-                    if not isinstance(sid, int) or not 0 <= sid < len(sources) or len(blob) % _HASH_BYTES:
+                    if type(sid) is not int or not 0 <= sid < len(sources) or len(blob) % _HASH_BYTES:
                         raise ValueError("bad record")
                 except (json.JSONDecodeError, KeyError, TypeError, ValueError) as e:
                     raise ValueError(f"{path}:{lineno}: bad record: {e}") from None
-                for (h,) in struct.iter_unpack(">Q", blob):
-                    cur = m.get(h)
-                    if cur is None:
-                        m[h] = sid
-                    elif isinstance(cur, int):
-                        if cur != sid:
-                            m[h] = (cur, sid)
-                    elif sid not in cur:
-                        m[h] = cur + (sid,)
+                store._add_hashes((h for (h,) in struct.iter_unpack(">Q", blob)), sid)
         return store
+
+
+def _atomic_write(path: str, body) -> None:
+    """Write ``path`` through a 0600 temporary file in the same directory and ``os.replace``."""
+    d = os.path.dirname(os.path.abspath(path))
+    fd, tmp = tempfile.mkstemp(prefix=".taint-", dir=d)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            body(f)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
