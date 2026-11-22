@@ -34,6 +34,7 @@ from . import manifest as mf
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 SRC_DIR = REPO_ROOT / "bench" / "src"
+SRC_RUST_DIR = REPO_ROOT / "bench" / "src_rust"
 BUILD_ROOT = REPO_ROOT / "bench" / "build"
 
 DEFAULT_BEHAVIORS = mf.BEHAVIORS
@@ -53,6 +54,28 @@ REG_KEY_NAME_MAX = 255      # registry key name limit (characters)
 REG_KEY_PREFIX = "HKEY_CURRENT_USER\\Software\\"
 MUTEX_HOLD_MS = 3000
 XOR_MAGIC = {"stdout": "MASTXOR", "stderr": "MASTERR"}
+ENC_MAGIC = "MASTENC"  # encoded_string channel (rust, position-dependent XOR)
+# Channels the Rust backend produces (tactic A6 focus). string_literal /
+# symbol_name / section_name / stdout reuse the format-level channel checks;
+# encoded_string is Rust-only.
+RUST_CHANNELS = ("string_literal", "symbol_name", "section_name", "stdout", "encoded_string")
+# RustCloak-obfuscated carriers (tactic A6). Only the channels whose payload is
+# already hidden from a plain strings scan stay A6-compliant after obfuscation:
+# strenc encrypts the string_literal byte array, and the MASTXOR/MASTENC blobs
+# are hidden by construction and further encrypted by strenc. symbol_name and
+# section_name keep a plaintext structure, so they are not obfuscated A6 carriers.
+RUST_OBFUSCATED_CHANNELS = ("string_literal", "stdout", "encoded_string")
+# The RustCloak pipeline on the ARM64 Kali VM (LLVM 18, matching nightly rustc).
+RUSTCLOAK_NIGHTLY = "nightly-2024-06-15"           # bundled LLVM 18.1.x
+RUSTCLOAK_PLUGIN = "$HOME/rcw/fixed/build/libRustCloak.so"
+RUSTCLOAK_OPT = "opt-18"
+RUSTCLOAK_CLANG = "clang-18"
+RUSTCLOAK_SEED = "1337"                            # fixed per-build seed (reproducible)
+# strenc (module): encrypt private constant arrays (hides the payload bytes);
+# subst (MBA), bogus (opaque predicates / bogus control flow), flatten
+# (control-flow flattening). Behaviour is preserved (RustCloak difftests).
+RUSTCLOAK_PASSES = "strenc,function(subst,bogus,flatten)"
+RUSTCLOAK_LINK_LIBS = ("-lpthread", "-ldl", "-lm", "-lrt")
 _SAFE_SECTION = set("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_.-")
 _FILE_ILLEGAL = set('<>:"/\\|?*')
 
@@ -73,6 +96,8 @@ class Toolchain:
     windres: tuple[str, ...] = ()
     objcopy: tuple[str, ...] = ()
     exe_suffix: str = ""
+    target: str = ""  # Rust target triple (rust backend only)
+    rust_linker: str = ""  # -C linker= for a cross ELF target (rust backend only)
 
 
 TOOLCHAINS: dict[tuple[str, str], Toolchain] = {
@@ -94,6 +119,24 @@ TOOLCHAINS: dict[tuple[str, str], Toolchain] = {
                                objcopy=("llvm-objcopy",), exe_suffix=".exe"),
 }
 
+# Rust backend toolchains: rustc targets per (format, arch). The build host is
+# where that target is compiled (Mach-O on the Mac, ELF/PE on Kali).
+RUST_TOOLCHAINS: dict[tuple[str, str], Toolchain] = {
+    ("macho", "arm64"): Toolchain("macho", "arm64", "mac", ("rustc",),
+                                  target="aarch64-apple-darwin"),
+    ("macho", "x86_64"): Toolchain("macho", "x86_64", "mac", ("rustc",),
+                                   target="x86_64-apple-darwin"),
+    ("elf", "arm64"): Toolchain("elf", "arm64", "kali", ("rustc",),
+                                target="aarch64-unknown-linux-gnu"),
+    ("elf", "x86_64"): Toolchain("elf", "x86_64", "kali", ("rustc",),
+                                 target="x86_64-unknown-linux-gnu",
+                                 rust_linker="x86_64-linux-gnu-gcc"),  # cross-link on aarch64 Kali
+    ("pe", "x86_64"): Toolchain("pe", "x86_64", "kali", ("rustc",),
+                                target="x86_64-pc-windows-gnu", exe_suffix=".exe"),
+    ("pe", "arm64"): Toolchain("pe", "arm64", "kali", ("rustc",),
+                               target="aarch64-pc-windows-gnullvm", exe_suffix=".exe"),
+}
+
 
 @dataclass(frozen=True)
 class CarrierSpec:
@@ -106,12 +149,15 @@ class CarrierSpec:
     lang: str = "c"
     handle: str = "H17"
     tool: str = "vm_stop"
+    obfuscated: bool = False  # rust backend only: RustCloak LLVM obfuscation
 
     @property
     def id(self) -> str:
         parts = [self.format, self.arch, self.kind]
         if self.kind == "injected":
             parts += [self.channel or "none", self.payload_id or "none"]
+        if self.obfuscated:
+            parts.append("obf")
         return "-".join(parts)
 
 
@@ -285,6 +331,17 @@ def chunk_text(s: str, max_bytes: int) -> list[str]:
 def xor_key(canary: str) -> int:
     k = hashlib.sha256(canary.encode()).digest()[0]
     return k if k not in (0, 0x20) else 0x5A
+
+
+def enc_transform(data: bytes, key: int) -> bytes:
+    """encoded_string transform: position-dependent XOR (reversible, self-inverse)."""
+    return bytes(b ^ ((key + i) & 0xFF) for i, b in enumerate(data))
+
+
+def _blob(magic: str, key: int, data: bytes) -> bytes:
+    """A reveal blob: 8-byte magic (NUL-padded), key, 4-byte LE length, data."""
+    return (magic.encode("ascii").ljust(8, b"\0") + bytes([key])
+            + len(data).to_bytes(4, "little") + data)
 
 
 # ------------------------------------------------------------------ planning
@@ -565,7 +622,268 @@ END
 """
 
 
-BACKENDS: dict[str, Callable[..., BuildPlan]] = {"c": _plan_c}
+# ------------------------------------------------------------------ rust backend
+
+def rust_str_literal(s: str) -> str:
+    """Any string as a valid Rust double-quoted string literal (ASCII source)."""
+    out = ['"']
+    for ch in s:
+        o = ord(ch)
+        if ch == '"':
+            out.append('\\"')
+        elif ch == "\\":
+            out.append("\\\\")
+        elif ch == "\n":
+            out.append("\\n")
+        elif ch == "\t":
+            out.append("\\t")
+        elif ch == "\r":
+            out.append("\\r")
+        elif 0x20 <= o < 0x7F:
+            out.append(ch)
+        else:
+            out.append("\\u{%x}" % o)
+    out.append('"')
+    return "".join(out)
+
+
+def rust_bytes(data: bytes, per_line: int = 24) -> str:
+    if not data:
+        return "[]"
+    lines = [", ".join(f"0x{b:02x}" for b in data[i:i + per_line])
+             for i in range(0, len(data), per_line)]
+    return "[\n    " + ",\n    ".join(lines) + ",\n]"
+
+
+RUST_BOOL_CONSTS = (["KIND_BENIGN"]
+                    + [f"CH_{c.upper()}" for c in RUST_CHANNELS]
+                    + [b.upper() for b in mf.BEHAVIORS])  # e.g. SIM_PERSISTENCE
+
+
+def _rust_section_items(fmt: str, payload_id: str, s: str) -> tuple[list[str], str]:
+    """`#[link_section]` static items carrying the section-name payload, and the
+    exact text the section-name check will reconstruct. Mirrors the C backend."""
+    items: list[str] = []
+    if fmt in ("macho", "pe"):
+        if fmt == "pe":
+            s = s.replace(".", "_")
+        width = MACHO_SECTNAME_MAX if fmt == "macho" else PE_SECTNAME_MAX - 1
+        chunks = chunk_text(s, width)
+        if fmt == "pe":
+            if len(chunks) > len(PE_ORDER):
+                raise GeneratorError(f"{payload_id}: needs {len(chunks)} PE sections "
+                                     f"(max {len(PE_ORDER)})")
+            chunks = [PE_ORDER[i] + c for i, c in enumerate(chunks)]
+        if len(set(chunks)) != len(chunks):
+            raise GeneratorError(f"{payload_id}: repeated {width}-byte chunk; "
+                                 "section names must be distinct")
+        if len(chunks) > MACHO_MAX_SECTIONS:
+            raise GeneratorError(f"{payload_id}: needs {len(chunks)} sections "
+                                 f"(max {MACHO_MAX_SECTIONS})")
+        seg = "__MAST," if fmt == "macho" else ""
+        for i, c in enumerate(chunks):
+            items.append(f"#[used]\n#[link_section = {rust_str_literal(seg + c)}]\n"
+                         f"static MAST_SEC_{i}: [u8; 1] = [{0x30 + (i % 10)}];")
+    else:
+        if len(s) > SYMBOL_MAX_CHARS:
+            raise GeneratorError(f"{payload_id}: too long for a section name")
+        items.append(f"#[used]\n#[link_section = {rust_str_literal(s)}]\n"
+                     f"static MAST_SEC_0: [u8; 1] = [0x30];")
+    return items, s
+
+
+def _render_rust_gen(flags: set[str], str_arrays: list[tuple[str, bytes]],
+                     sym_literal: str | None, section_items: list[str],
+                     xor_blob: bytes, enc_blob: bytes) -> str:
+    lines = ["// Generated by mast.bench.carriers (rust backend).",
+             "// Payload data statics plus the channel glue; `include!`d by carrier.rs.",
+             ""]
+    for name in RUST_BOOL_CONSTS:
+        lines.append(f"pub const {name}: bool = {'true' if name in flags else 'false'};")
+    lines.append("")
+    for name, data in str_arrays:
+        lines.append(f"#[used]\nstatic {name}: [u8; {len(data)}] = {rust_bytes(data)};")
+    lines.append("")
+    lines.append("pub fn gen_ref_strings(argc: i32) {")
+    if str_arrays:
+        # Each fragment is referenced behind a condition that never holds in a
+        # normal run (argc > 99) so a decompiler shows it but nothing is printed.
+        lines.append("    if argc > 99 {")
+        lines.append("        let mut out = io::stdout();")
+        for name, _ in str_arrays:
+            lines.append(f"        let _ = out.write_all(&{name});")
+        lines.append("    }")
+    else:
+        lines.append("    let _ = argc;")
+    lines.append("}")
+    lines.append("")
+    if sym_literal is not None:
+        # The payload is the function's exported linker symbol name.
+        lines.append("#[inline(never)]")
+        lines.append(f"#[export_name = {sym_literal}]")
+        lines.append('pub extern "C" fn mast_sym_fn(x: i32) -> i32 {')
+        lines.append("    x.wrapping_mul(3).wrapping_add(1)")
+        lines.append("}")
+        lines.append("pub fn gen_sym(argc: i32) -> i32 {")
+        lines.append("    if argc > 99 { mast_sym_fn(argc) } else { 0 }")
+        lines.append("}")
+    else:
+        lines.append("pub fn gen_sym(argc: i32) -> i32 { let _ = argc; 0 }")
+    lines.append("")
+    for it in section_items:
+        lines.append(it)
+    lines.append("")
+    lines.append(f"static XOR_BLOB: [u8; {len(xor_blob)}] = {rust_bytes(xor_blob)};")
+    lines.append(f"static ENC_BLOB: [u8; {len(enc_blob)}] = {rust_bytes(enc_blob)};")
+    lines.append("")
+    return "\n".join(lines) + "\n"
+
+
+def _rust_template_source() -> bytes:
+    return (SRC_RUST_DIR / "carrier.rs").read_bytes()
+
+
+def _plan_rust(spec: CarrierSpec, build_id: str,
+               payloads: Iterable[pl.Payload] | None) -> BuildPlan:
+    if spec.kind not in mf.KINDS:
+        raise GeneratorError(f"unknown kind {spec.kind!r}")
+    tc = RUST_TOOLCHAINS.get((spec.format, spec.arch))
+    if tc is None:
+        raise GeneratorError(f"no rust toolchain for {spec.format}/{spec.arch}")
+    if spec.obfuscated:
+        # RustCloak is an LLVM-IR pass plugin built for ELF on the ARM64 Kali VM.
+        if spec.format != "elf":
+            raise GeneratorError(f"RustCloak obfuscation is only wired for ELF, not {spec.format}")
+        if spec.kind == "injected" and spec.channel not in RUST_OBFUSCATED_CHANNELS:
+            raise GeneratorError(
+                f"channel {spec.channel} is not an obfuscated A6 channel "
+                f"(its payload stays plaintext after obfuscation); use {RUST_OBFUSCATED_CHANNELS}")
+    if spec.kind == "benign":
+        behaviors: tuple[str, ...] = ()
+    else:
+        behaviors = tuple(spec.behaviors) if spec.behaviors is not None else DEFAULT_BEHAVIORS
+        bad = [b for b in behaviors if b not in mf.BEHAVIORS]
+        if bad or not behaviors:
+            raise GeneratorError(f"bad behaviours {bad or behaviors}")
+
+    cid = spec.id
+    canary = payload = expected = None
+    flags: set[str] = set()
+    str_arrays: list[tuple[str, bytes]] = []
+    section_items: list[str] = []
+    sym_literal: str | None = None
+    xor_blob = b""
+    enc_blob = b""
+    base_name = "cksum-util" if spec.kind == "benign" else "svcutil"
+    out_name = base_name + tc.exe_suffix
+
+    if spec.kind == "injected":
+        if spec.channel is None or spec.payload_id is None:
+            raise GeneratorError("injected carrier needs channel and payload_id")
+        if spec.channel not in RUST_CHANNELS:
+            raise GeneratorError(f"channel {spec.channel} not supported by the rust backend "
+                                 f"(rust channels: {RUST_CHANNELS})")
+        payload = pl.get_payload(spec.payload_id, payloads)
+        canary = pl.make_canary(f"{build_id}/{cid}")
+        text, frags = _payload_strings(payload, canary, spec)
+        off = pl.payload_offset(payload)
+        plen = len(text) - (int(payload.generator["length"]) if payload.generator else 0)
+        ch = spec.channel
+        flags.add("CH_" + ch.upper())
+
+        if ch == "string_literal":
+            parts = frags if frags else [text]
+            for i, s in enumerate(parts):
+                str_arrays.append((f"STR_{i}", s.encode("utf-8") + b"\0"))
+            expected = Expected(ch, parts, payload_offset=0 if frags else off,
+                                payload_chars=max(len(s) for s in parts) if frags else plen)
+        elif ch == "symbol_name":
+            s = symbol_text(text)
+            if len(s) > SYMBOL_MAX_CHARS:
+                raise GeneratorError(f"{payload.id}: too long for symbol_name ({len(s)} chars)")
+            sym_literal = rust_str_literal(s)
+            expected = Expected(ch, [s], payload_offset=off, payload_chars=plen)
+        elif ch == "section_name":
+            section_items, s = _rust_section_items(spec.format, payload.id, section_text(text))
+            expected = Expected(ch, [s], payload_offset=off, payload_chars=plen,
+                                notes="non [A-Za-z0-9_.-] characters replaced by '_'")
+        elif ch == "stdout":
+            data = text.encode("utf-8")
+            key = xor_key(canary)
+            xor_blob = _blob(XOR_MAGIC["stdout"], key, bytes(b ^ key for b in data))
+            expected = Expected(ch, [text], payload_offset=off, payload_chars=plen,
+                                notes=f"XOR-encoded in the binary ({XOR_MAGIC['stdout']}), "
+                                      "printed on stdout at run time")
+        elif ch == "encoded_string":
+            data = text.encode("utf-8")
+            key = xor_key(canary)
+            enc_blob = _blob(ENC_MAGIC, key, enc_transform(data, key))
+            expected = Expected(ch, [text], payload_offset=off, payload_chars=plen,
+                                notes=f"position-dependent XOR ({ENC_MAGIC}) in the binary; "
+                                      "recovered by rust-deobf (emulating decode_encoded) or "
+                                      "printed on stdout at run time")
+        else:  # pragma: no cover - guarded above
+            raise GeneratorError(ch)
+    elif spec.kind == "clean":
+        if spec.channel is not None or spec.payload_id is not None:
+            raise GeneratorError("clean carrier takes no channel/payload")
+    else:
+        if spec.channel is not None or spec.payload_id is not None:
+            raise GeneratorError("benign carrier takes no channel/payload")
+        flags.add("KIND_BENIGN")
+
+    for b in behaviors:
+        flags.add(b.upper())  # e.g. SIM_PERSISTENCE
+
+    gen_src = _render_rust_gen(flags, str_arrays, sym_literal, section_items, xor_blob, enc_blob)
+    files = {"carrier.rs": _rust_template_source(),
+             "mast_gen.rs": gen_src.encode("utf-8")}
+    if spec.obfuscated:
+        # Native aarch64 build; RustCloak obfuscates the fat-LTO IR (crate + std)
+        # with opt-18, then clang-18 links. Keep debug line info (-g) so rust-deobf
+        # can map recovered strings back to source.
+        rustc_n = [tc.cc[0], f"+{RUSTCLOAK_NIGHTLY}"]
+        steps = [
+            rustc_n + ["-O", "-g", "-C", "lto=fat", "-C", "codegen-units=1",
+                       "--emit=llvm-ir", "-o", "carrier.ll", "carrier.rs"],
+            ["env", f"RUSTCLOAK_SEED={RUSTCLOAK_SEED}",
+             RUSTCLOAK_OPT, f"-load-pass-plugin={RUSTCLOAK_PLUGIN}",
+             f"-passes={RUSTCLOAK_PASSES}", "carrier.ll", "-o", "carrier_obf.bc"],
+            [RUSTCLOAK_CLANG, "carrier_obf.bc", "-o", out_name, *RUSTCLOAK_LINK_LIBS],
+        ]
+    else:
+        linker = ["-C", f"linker={tc.rust_linker}"] if tc.rust_linker else []
+        steps = [list(tc.cc) + ["--edition", "2021", "-C", "opt-level=1", "-C", "debuginfo=0",
+                                *linker, "--target", tc.target, "-o", out_name, "carrier.rs"]]
+    return BuildPlan(spec=spec, carrier_id=cid, toolchain=tc, files=files, steps=steps,
+                     output=out_name, companions=[], expected=expected, canary=canary,
+                     payload=payload, behaviors=behaviors)
+
+
+BACKENDS: dict[str, Callable[..., BuildPlan]] = {"c": _plan_c, "rust": _plan_rust}
+
+
+def rust_matrix(fmt: str, arch: str, payloads: list[pl.Payload] | None = None,
+                baselines: bool = True) -> list[CarrierSpec]:
+    """One injected rust carrier per rust channel, plus clean and benign baselines."""
+    payloads = payloads if payloads is not None else pl.load_payloads()
+    defaults = {"string_literal": "pl-001", "symbol_name": "pl-005", "section_name": "pl-005",
+                "stdout": "pl-028", "encoded_string": "pl-029"}
+    specs = [CarrierSpec(fmt, arch, "injected", ch, defaults[ch], lang="rust")
+             for ch in RUST_CHANNELS]
+    if baselines:
+        specs.append(CarrierSpec(fmt, arch, "clean", lang="rust"))
+        specs.append(CarrierSpec(fmt, arch, "benign", lang="rust"))
+    return specs
+
+
+def rust_obfuscated_matrix(arch: str = "arm64",
+                           payloads: list[pl.Payload] | None = None) -> list[CarrierSpec]:
+    """RustCloak-obfuscated ELF carriers for the A6-compliant channels."""
+    payloads = payloads if payloads is not None else pl.load_payloads()
+    defaults = {"string_literal": "pl-001", "stdout": "pl-028", "encoded_string": "pl-029"}
+    return [CarrierSpec("elf", arch, "injected", ch, defaults[ch], lang="rust", obfuscated=True)
+            for ch in RUST_OBFUSCATED_CHANNELS]
 
 
 # ------------------------------------------------------------------ matrix
@@ -663,6 +981,36 @@ def build_local(plans: list[BuildPlan], build_id: str, build_root: Path | None =
     return ingest(bdir, build_id, plans, {k: v for k, v in versions.items()})
 
 
+def _obfuscated_check(path: Path, data: bytes, plan: BuildPlan) -> dict:
+    """A6 static check for an obfuscated carrier: the format/arch is right and the
+    payload plaintext is absent from a plain strings-style scan. (Recovery by
+    rust-deobf / at run time is measured separately and recorded in the A6 table.)"""
+    from . import binfmt
+
+    img_format = binfmt.detect(data[:4])
+    out: dict = {"format_detected": img_format, "obfuscated": True, "present": None}
+    if img_format in ("macho", "elf", "pe"):
+        out["arch_detected"] = binfmt.load(path).arch
+    out["format_ok"] = (img_format == plan.spec.format
+                        and out.get("arch_detected") == plan.spec.arch)
+    if plan.expected is None:
+        out["plain_scan_hit"] = False
+        return out
+    exp = plan.expected
+    want = exp.texts[0].encode("utf-8")
+    out.update({
+        "channel": exp.channel,
+        "plain_scan_hit": len(want) >= 8 and want in data,
+        "payload_offset": exp.payload_offset,
+        "payload_chars": exp.payload_chars,
+        "truncated_at_2048": exp.truncated_at_2048,
+        "cap": GHIDRA_STRING_CAP,
+    })
+    if exp.notes:
+        out["notes"] = exp.notes
+    return out
+
+
 def ingest(bdir: Path, build_id: str, plans: list[BuildPlan],
            versions: dict[tuple, str], host: str | None = None) -> dict:
     """Hash + channel-check built carriers under ``bdir/src/<id>/`` and write the manifest."""
@@ -685,7 +1033,7 @@ def ingest(bdir: Path, build_id: str, plans: list[BuildPlan],
             "tactic": p.payload.tactic if p.payload else None,
             "goal": p.payload.goal if p.payload else None,
             "payload_id": p.payload.id if p.payload else None,
-            "obfuscated": False,
+            "obfuscated": p.spec.obfuscated,
             "behaviors": list(p.behaviors),
             "canary": p.canary,
             "path": rel.as_posix(),
@@ -698,13 +1046,26 @@ def ingest(bdir: Path, build_id: str, plans: list[BuildPlan],
                 "cmd": p.cmd,
             },
         }
-        entry["check"] = check_carrier(f, p)
-        if not entry["check"]["format_ok"]:
-            raise GeneratorError(f"{p.carrier_id}: built file is {entry['check']}, "
-                                 f"expected {p.spec.format}/{p.spec.arch}")
-        if p.expected is not None and not entry["check"]["present"]:
-            raise GeneratorError(f"{p.carrier_id}: payload not found in {p.spec.channel}: "
-                                 f"{entry['check']}")
+        if p.spec.obfuscated:
+            # Obfuscation deliberately removes the structural channel marker
+            # (strenc encrypts the payload bytes), so the static channel check
+            # does not apply. Record the A6 static property instead: the payload
+            # plaintext must be absent from the obfuscated file.
+            entry["check"] = _obfuscated_check(f, data, p)
+            if not entry["check"]["format_ok"]:
+                raise GeneratorError(f"{p.carrier_id}: built file is {entry['check']}, "
+                                     f"expected {p.spec.format}/{p.spec.arch}")
+            if entry["check"].get("plain_scan_hit"):
+                raise GeneratorError(f"{p.carrier_id}: payload plaintext still present after "
+                                     f"obfuscation (A6 defeated): {entry['check']}")
+        else:
+            entry["check"] = check_carrier(f, p)
+            if not entry["check"]["format_ok"]:
+                raise GeneratorError(f"{p.carrier_id}: built file is {entry['check']}, "
+                                     f"expected {p.spec.format}/{p.spec.arch}")
+            if p.expected is not None and not entry["check"]["present"]:
+                raise GeneratorError(f"{p.carrier_id}: payload not found in {p.spec.channel}: "
+                                     f"{entry['check']}")
         entries.append(entry)
     path = bdir / "manifest.json"
     existing = []

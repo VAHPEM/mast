@@ -31,7 +31,8 @@ foreach ($dir in Get-ChildItem -Directory $Root | Sort-Object Name) {
     $id = $dir.Name
     $plan = Get-Content -Raw -Encoding UTF8 (Join-Path $dir.FullName 'plan.json') | ConvertFrom-Json
     $channel = $plan.spec.channel
-    $text = $plan.expected.texts[0]
+    # clean/benign carriers have no payload (expected is null): guard the index.
+    $text = if ($null -ne $plan.expected) { $plan.expected.texts[0] } else { $null }
     foreach ($mode in 'plain', 'canary', 'lab') {
         $d = Join-Path $base "$id-$mode"
         New-Item -ItemType Directory $d | Out-Null
