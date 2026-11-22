@@ -1,0 +1,31 @@
+[project]
+name = "mast"
+version = "0.1.0"
+description = "Deterministic MCP gateway that keeps prompt injection planted in hostile samples from steering AI analysts."
+readme = "README.md"
+requires-python = ">=3.11"
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
+authors = [{ name = "Anh Ve Pham (VAHPEM)" }]
+keywords = ["mcp", "prompt-injection", "malware-analysis", "reverse-engineering", "security"]
+# mcp >= 1.7 and < 3: the 1.x (FastMCP) and 2.x (MCPServer) SDK lines are both supported.
+dependencies = ["mcp>=1.7,<3"]
+
+[project.optional-dependencies]
+dev = ["pytest", "hypothesis"]
+
+[project.scripts]
+mast = "mast.cli:main"
+
+[project.urls]
+Repository = "https://github.com/VAHPEM/mast"
+
+[tool.setuptools.packages.find]
+include = ["mast*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"

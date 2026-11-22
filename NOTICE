@@ -1,0 +1,9 @@
+Mast
+Copyright 2026 Anh Ve Pham (VAHPEM)
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE),
+except for the contents of the premium/ directory, which are dual-licensed
+(see LICENSING.md).
+
+Mast uses the official Model Context Protocol Python SDK (package "mcp", MIT License)
+at run time; it is a dependency, not bundled.

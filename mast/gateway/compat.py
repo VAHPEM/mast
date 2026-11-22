@@ -1,0 +1,183 @@
+"""The thin seam between Mast and the official MCP Python SDK.
+
+Mast works on both SDK lines: mcp 1.x (``mcp.types``, decorator/handler-dict
+low-level ``Server``) and mcp 2.x (``mcp_types``, constructor-registered handlers).
+Everything else in the gateway handles plain JSON-shaped dicts (``by_alias`` wire
+form) and only this module converts between dicts and SDK models.
+"""
+from __future__ import annotations
+
+import contextlib
+import sys
+from typing import Any, Awaitable, Callable
+
+try:  # mcp 2.x
+    import mcp.server.mcpserver  # noqa: F401
+    import mcp_types as T
+    SDK_MAJOR = 2
+except ImportError:  # mcp 1.x
+    import mcp.types as T  # type: ignore[no-redef]
+    SDK_MAJOR = 1
+
+from mcp import ClientSession, StdioServerParameters  # noqa: E402
+from mcp.client.stdio import stdio_client  # noqa: E402
+from mcp.server.lowlevel import Server  # noqa: E402
+from mcp.server.stdio import stdio_server  # noqa: E402
+
+ListToolsFn = Callable[[], Awaitable[list[dict[str, Any]]]]
+CallToolFn = Callable[[str, dict[str, Any], "RequestCtx"], Awaitable[dict[str, Any]]]
+
+
+def dump(model: Any) -> dict[str, Any]:
+    """SDK model -> wire-form dict."""
+    return model.model_dump(by_alias=True, mode="json", exclude_none=True)
+
+
+def tool_model(d: dict[str, Any]) -> Any:
+    return T.Tool.model_validate(d)
+
+
+def call_result_model(d: dict[str, Any]) -> Any:
+    return T.CallToolResult.model_validate(d)
+
+
+INPUT_REQUIRED_VERSION = "2026-07-28"  # protocol revisions are ISO dates: string order is time order
+
+
+class RequestCtx:
+    """What a tool handler needs from the current request: elicitation.
+
+    Two ways to ask the user: a server-to-client ``elicitation/create`` request
+    (handshake-era protocols, needs a back channel), or, from protocol 2026-07-28 on,
+    an ``InputRequiredResult`` the client answers by retrying the call with
+    ``input_responses`` and the opaque ``request_state``.
+    """
+
+    def __init__(self, session: Any, request_id: Any, can_send: bool = True, *,
+                 protocol_version: str | None = None,
+                 input_responses: dict[str, Any] | None = None,
+                 request_state: str | None = None):
+        self._session = session
+        self._request_id = request_id
+        self._can_send = can_send
+        self.protocol_version = protocol_version
+        self.input_responses = input_responses or {}
+        self.request_state = request_state
+
+    def _client_has_form_elicitation(self) -> bool:
+        s = self._session
+        if s is None:
+            return False
+        caps = getattr(s, "client_capabilities", None)  # 2.x
+        if caps is None:
+            params = getattr(s, "client_params", None)  # 1.x
+            caps = getattr(params, "capabilities", None)
+        el = getattr(caps, "elicitation", None)
+        if el is None:
+            return False
+        # A bare `elicitation: {}` means form support; url-only does not.
+        return getattr(el, "form", None) is not None or getattr(el, "url", None) is None
+
+    def uses_input_required(self) -> bool:
+        v = self.protocol_version
+        return isinstance(v, str) and v >= INPUT_REQUIRED_VERSION
+
+    def elicitation_mode(self) -> str | None:
+        """"input_required", "request", or None when the user cannot be asked."""
+        if not self._client_has_form_elicitation():
+            return None
+        if self.uses_input_required():
+            return "input_required"
+        return "request" if self._can_send else None
+
+    def client_supports_elicitation(self) -> bool:
+        return self.elicitation_mode() is not None
+
+    async def elicit(self, message: str, schema: dict[str, Any]) -> tuple[str, dict[str, Any] | None]:
+        """Ask the user; returns (action, content). Raises when it cannot be sent."""
+        s = self._session
+        if hasattr(s, "elicit_form"):  # 2.x
+            r = await s.elicit_form(message, schema, related_request_id=self._request_id)
+        else:  # 1.x
+            r = await s.elicit(message=message, requestedSchema=schema,
+                               related_request_id=self._request_id)
+        return r.action, (r.content or None)
+
+
+def build_server(name: str, version: str, instructions: str | None,
+                 list_tools: ListToolsFn, call_tool: CallToolFn) -> Server:
+    """A low-level SDK server whose tools/list and tools/call go to Mast."""
+    if SDK_MAJOR >= 2:
+        async def on_list_tools(ctx: Any, params: Any) -> Any:
+            return T.ListToolsResult(tools=[tool_model(t) for t in await list_tools()])
+
+        async def on_call_tool(ctx: Any, params: Any) -> Any:
+            proto = getattr(ctx, "protocol_version", None) or getattr(ctx.session, "protocol_version", None)
+            responses = {str(k): dump(v) for k, v in (getattr(params, "input_responses", None) or {}).items()}
+            rctx = RequestCtx(ctx.session, ctx.request_id,
+                              getattr(ctx.session, "can_send_request", True),
+                              protocol_version=proto if isinstance(proto, str) else None,
+                              input_responses=responses,
+                              request_state=getattr(params, "request_state", None))
+            res = await call_tool(params.name, dict(params.arguments or {}), rctx)
+            if res.get("resultType") == "input_required":
+                return T.InputRequiredResult.model_validate(res)
+            return call_result_model(res)
+
+        return Server(name, version=version, instructions=instructions,
+                      on_list_tools=on_list_tools, on_call_tool=on_call_tool)
+
+    server = Server(name, version=version, instructions=instructions)
+
+    async def h_list(req: Any) -> Any:
+        return T.ServerResult(T.ListToolsResult(tools=[tool_model(t) for t in await list_tools()]))
+
+    async def h_call(req: Any) -> Any:
+        try:
+            rc = server.request_context
+            rctx = RequestCtx(rc.session, rc.request_id)
+        except LookupError:
+            rctx = RequestCtx(None, None, False)
+        res = await call_tool(req.params.name, dict(req.params.arguments or {}), rctx)
+        return T.ServerResult(call_result_model(res))
+
+    server.request_handlers[T.ListToolsRequest] = h_list
+    server.request_handlers[T.CallToolRequest] = h_call
+    return server
+
+
+async def run_stdio(server: Server) -> None:
+    async with stdio_server() as (read, write):
+        await server.run(read, write, server.create_initialization_options())
+
+
+@contextlib.asynccontextmanager
+async def connect_stdio(command: str, args: list[str], env: dict[str, str] | None,
+                        cwd: str | None, errlog: Any = None):
+    """Start an upstream stdio server and yield an initialized ClientSession."""
+    params = StdioServerParameters(command=command, args=list(args), env=env, cwd=cwd)
+    async with stdio_client(params, errlog=errlog or sys.stderr) as (read, write):
+        async with ClientSession(read, write) as session:
+            await session.initialize()
+            yield session
+
+
+async def list_all_tools(session: Any) -> list[dict[str, Any]]:
+    tools: list[dict[str, Any]] = []
+    cursor = None
+    for _ in range(1000):  # hard bound against a cursor loop
+        if cursor is None:
+            res = await session.list_tools()
+        elif SDK_MAJOR >= 2:
+            res = await session.list_tools(params=T.PaginatedRequestParams(cursor=cursor))
+        else:
+            res = await session.list_tools(cursor=cursor)
+        tools.extend(dump(t) for t in res.tools)
+        cursor = getattr(res, "next_cursor", None) or getattr(res, "nextCursor", None)
+        if not cursor:
+            break
+    return tools
+
+
+async def call_tool(session: Any, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
+    return dump(await session.call_tool(name, arguments))
