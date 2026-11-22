@@ -1,0 +1,85 @@
+"""Drive `mast serve` with the official MCP client over stdio."""
+from __future__ import annotations
+
+import contextlib
+import json
+import sys
+from pathlib import Path
+from typing import Any
+
+from mcp import ClientSession, StdioServerParameters
+from mcp.client.stdio import stdio_client
+
+from mast import envelope as E
+from mast.gateway import compat
+
+REPO = Path(__file__).resolve().parents[2]
+PY = sys.executable
+
+
+def upstream_block(name: str, flavor: str = "a", extra: str = "") -> str:
+    return (f"[upstreams.{name}]\ncommand = {json.dumps(PY)}\n"
+            f"args = [\"-m\", \"tests.gateway.stub_upstream\", \"--flavor\", \"{flavor}\"]\n"
+            f"cwd = {json.dumps(str(REPO))}\n{extra}\n")
+
+
+def write_policy(tmp_path: Path, body: str, *, upstreams: str | None = None) -> Path:
+    audit = tmp_path / "audit" / "{session}.jsonl"
+    text = body + f"\n[audit]\npath = {json.dumps(str(audit))}\n\n" + (upstreams or upstream_block("stub"))
+    p = tmp_path / "policy.toml"
+    p.write_text(text, encoding="utf-8")
+    return p
+
+
+def audit_records(tmp_path: Path) -> list[dict[str, Any]]:
+    files = sorted((tmp_path / "audit").glob("*.jsonl"))
+    assert len(files) == 1, files
+    return [json.loads(x) for x in files[0].read_text().splitlines()]
+
+
+def accept(approve: bool = True):
+    async def cb(context: Any, params: Any) -> Any:
+        cb.calls.append(params.message)
+        return compat.T.ElicitResult(action="accept", content={"approve": approve})
+    cb.calls = []
+    return cb
+
+
+def decline():
+    async def cb(context: Any, params: Any) -> Any:
+        cb.calls.append(params.message)
+        return compat.T.ElicitResult(action="decline")
+    cb.calls = []
+    return cb
+
+
+@contextlib.asynccontextmanager
+async def mast_session(policy_path: Path, elicitation: Any = None, errlog: Any = None):
+    params = StdioServerParameters(command=PY, args=["-m", "mast.cli", "serve", "--config", str(policy_path)],
+                                   cwd=str(REPO))
+    log = errlog or open(policy_path.parent / "mast-stderr.log", "w")
+    try:
+        async with stdio_client(params, errlog=log) as (r, w):
+            kw = {"elicitation_callback": elicitation} if elicitation else {}
+            async with ClientSession(r, w, **kw) as s:
+                await s.initialize()
+                yield s
+    finally:
+        if errlog is None:
+            log.close()
+
+
+async def call(s: ClientSession, name: str, args: dict[str, Any] | None = None) -> dict[str, Any]:
+    return compat.dump(await s.call_tool(name, args or {}))
+
+
+def texts(res: dict[str, Any]) -> list[str]:
+    return [c["text"] for c in res["content"] if c["type"] == "text"]
+
+
+def envelope_of(res: dict[str, Any], i: int = 0) -> E.Parsed:
+    return E.parse([t for t in texts(res) if t.startswith("[mast] tool=")][i])
+
+
+async def tool_names(s: ClientSession) -> dict[str, dict[str, Any]]:
+    return {t["name"]: t for t in await compat.list_all_tools(s)}
