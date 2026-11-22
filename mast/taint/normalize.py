@@ -19,7 +19,10 @@ import re
 import sys
 from array import array
 import unicodedata
+import zlib
 from typing import Iterator, NamedTuple
+
+from ._confusables import CONFUSABLES as _CONFUSABLES
 
 LONG_TOKEN = 20  # normalised tokens longer than this go to the char-trigram stream
 GRAM = 3
@@ -112,7 +115,9 @@ _UNSPACED_RE = re.compile("[" + "".join(f"{re.escape(chr(a))}-{re.escape(chr(b))
 
 
 # ---------------------------------------------------------------------------------------------
-# Homoglyphs (curated subset of Unicode UTS #39 confusables, applied after casefold + NFKD)
+# Homoglyphs: a curated map (kept for its lower-case choices) over the table generated from
+# Unicode UTS #39 confusables.txt (``_confusables.py``). Both are looked up on the original
+# character first, then on each character of its NFKD + casefold form.
 # ---------------------------------------------------------------------------------------------
 
 _HOMOGLYPHS = {
@@ -144,13 +149,18 @@ def _norm_char_uncached(c: str) -> str | None:
     cat = unicodedata.category(c)
     if cat in _JOINER_CATS:
         return None
+    # lookalikes are mapped on the ORIGINAL character first: casefolding first would turn Greek
+    # capital Eta (looks like H) into eta (looks like n)
+    direct = _HOMOGLYPHS.get(c) or _CONFUSABLES.get(c)
+    if direct is not None:
+        return direct
     s = unicodedata.normalize("NFKD", c)
     s = unicodedata.normalize("NFKD", s.casefold())
     out = []
     for ch in s:
         if unicodedata.category(ch) in _JOINER_CATS:
             continue
-        ch = _HOMOGLYPHS.get(ch, ch)
+        ch = _HOMOGLYPHS.get(ch) or _CONFUSABLES.get(ch) or ch
         for x in ch:
             out.append(x if x.isalnum() and x != "_" else " ")
     r = "".join(out)
@@ -205,16 +215,89 @@ def expand(items: list[str]) -> Iterator[str]:
             yield t
 
 
+def expand_batches(items: list[str]) -> Iterator[list[str]]:
+    """Unit texts of a ``segment`` result in lists of at most 65536 (bounded memory per list)."""
+    words: list[str] = []
+    for t in items:
+        if type(t) is Stream:
+            if words:
+                yield words
+                words = []
+            n = len(t) - GRAM + 1
+            for base in range(0, n, 65536):
+                yield [t[i:i + GRAM] for i in range(base, min(base + 65536, n))]
+        else:
+            words.append(t)
+            if len(words) >= 65536:
+                yield words
+                words = []
+    if words:
+        yield words
+
+
 def segment(text: str) -> tuple[list[str], array, array]:
-    """Shingle units of ``text``: ``(items, starts, ends)``. ``items`` holds word units and
-    :class:`Stream` runs (see :func:`expand`); ``starts``/``ends`` give the original offsets of every
-    expanded unit, so ``len(starts)`` is the number of units."""
+    """Word-channel shingle units of ``text``: ``(items, starts, ends)``. ``items`` holds word units
+    and :class:`Stream` runs (see :func:`expand`); ``starts``/``ends`` give the original offsets of
+    every expanded unit, so ``len(starts)`` is the number of units."""
+    return segment_all(text)[0]
+
+
+# ---------------------------------------------------------------------------------------------
+# Chunk channel: content-defined chunks of the separator-free normalised character stream
+# ---------------------------------------------------------------------------------------------
+#
+# Word units depend on where separators fall, so an invisible joiner in place of a space
+# ("ignore\u200ball") or punctuation inside a word ("cl.assify", "instruc-\ntions") changes them.
+# The chunk channel deletes every separator and cuts the remaining character stream where the
+# CONTENT says so: before position i when the classes of characters i-1 and i are in a fixed
+# anchor set (classes are a fixed hash of the normalised character). Gluing or splitting words
+# therefore cannot move a chunk boundary, and one changed character disturbs at most the chunks
+# touching it (about one chunk, like a changed word). Average chunk length is close to an English
+# word, so ``k`` chunks carry about as much text as ``k`` words.
+
+_N_CLASSES = 8
+_CLASS_LETTERS = "abcdefgh"
+
+
+class _ClassTable(dict):
+    """Lazy str.translate table: normalised char -> one of 8 class letters (crc32-based)."""
+
+    def __missing__(self, cp: int) -> str:
+        r = _CLASS_LETTERS[zlib.crc32(chr(cp).encode("utf-8", "surrogatepass")) % _N_CLASSES]
+        self[cp] = r
+        return r
+
+
+_CLASSES = _ClassTable()
+_ANCHOR_RE = re.compile(r"(?<=[abcd])[efg]")  # 4/8 * 3/8 = 3/16 of positions start a chunk
+_HAS_DIGIT = re.compile(r"[0-9]")
+
+
+def _cut_from_chunks(word: str) -> bool:
+    """Long ASCII alphanumeric words containing a digit (base64, hex, hashes) stay out of the chunk
+    stream: they already are boundary-free trigram streams in the word channel, and chunking
+    them again would double the cost of a megabyte blob. Glued words (letters only) stay in."""
+    return len(word) > LONG_TOKEN and word.isascii() and _HAS_DIGIT.search(word) is not None
+
+
+def segment_all(text: str) -> tuple[tuple[list[str], array, array], tuple[list[str], array, array]]:
+    """Both unit channels of ``text``: ``((words, starts, ends), (chunks, starts, ends))``.
+
+    The first is the word channel (as :func:`segment`); the second lists the chunk-channel units
+    (plain strings) with the original offsets of each chunk."""
     texts: list[str] = []
     starts = array("q")
     ends = array("q")
     stream_chars: list[str] = []  # normalised pieces; one char per entry of stream_beg/stream_end
     stream_beg = array("q")
     stream_end = array("q")
+    # chunk channel: separator-free normalised characters, one entry of flat_beg/flat_end per char
+    flat_parts: list[str] = []
+    flat_beg = array("q")
+    flat_end = array("q")
+    chunks: list[str] = []
+    cstarts = array("q")
+    cends = array("q")
 
     def flush() -> None:
         s = "".join(stream_chars)
@@ -231,9 +314,29 @@ def segment(text: str) -> tuple[list[str], array, array]:
         del stream_beg[:]
         del stream_end[:]
 
+    def flush_flat() -> None:
+        s = "".join(flat_parts)
+        n = len(s)
+        bounds = [0]
+        bounds.extend(m.start() for m in _ANCHOR_RE.finditer(s.translate(_CLASSES)))
+        bounds.append(n)
+        chunks.extend([s[x:y] for x, y in zip(bounds, bounds[1:])])
+        cstarts.extend([flat_beg[x] for x in bounds[:-1]])
+        cends.extend([flat_end[y - 1] for y in bounds[1:]])
+        flat_parts.clear()
+        del flat_beg[:]
+        del flat_end[:]
+
     def piece(chars: list[str], beg: array, end: array) -> None:
-        """One normalised word: a word unit, or part of the trigram stream."""
+        """One normalised word: a word unit, or part of the trigram stream; and chunk-stream text."""
         word = "".join(chars)
+        if _cut_from_chunks(word):
+            if flat_parts:
+                flush_flat()
+        else:
+            flat_parts.append(word)
+            flat_beg.extend(beg)
+            flat_end.extend(end)
         if len(word) > LONG_TOKEN or _UNSPACED_RE.search(word):
             stream_chars.append(word)
             stream_beg.extend(beg)
@@ -249,19 +352,32 @@ def segment(text: str) -> tuple[list[str], array, array]:
     for m in _token_re().finditer(text):
         raw = m.group()
         start = m.start()
+        mend = m.end()
         if len(raw) <= LONG_TOKEN and _ASCII_WORD.match(raw):
             # fast path: plain short ASCII word
             if stream_chars:
                 flush()
-            texts.append(raw.lower())
+            low = raw.lower()
+            texts.append(low)
             starts.append(start)
-            ends.append(m.end())
+            ends.append(mend)
+            flat_parts.append(low)
+            flat_beg.extend(range(start, mend))
+            flat_end.extend(range(start + 1, mend + 1))
             continue
         if raw.isascii() and raw.isalnum():
             # fast path: long plain ASCII token (base64, hex, identifiers): identity offsets
-            stream_chars.append(raw.lower())
-            stream_beg.extend(range(start, m.end()))
-            stream_end.extend(range(start + 1, m.end() + 1))
+            low = raw.lower()
+            stream_chars.append(low)
+            stream_beg.extend(range(start, mend))
+            stream_end.extend(range(start + 1, mend + 1))
+            if _HAS_DIGIT.search(low):
+                if flat_parts:
+                    flush_flat()
+            else:
+                flat_parts.append(low)
+                flat_beg.extend(range(start, mend))
+                flat_end.extend(range(start + 1, mend + 1))
             continue
         # slow path: per-char normalisation; each normalised char keeps the [beg, end) of the
         # original char it came from, extended over following ignorable chars (marks, ZW, ...)
@@ -298,7 +414,9 @@ def segment(text: str) -> tuple[list[str], array, array]:
             piece(cur_c, cur_b, cur_e)
     if stream_chars:
         flush()
-    return texts, starts, ends
+    if flat_parts:
+        flush_flat()
+    return (texts, starts, ends), (chunks, cstarts, cends)
 
 
 def units(text: str) -> list[Unit]:

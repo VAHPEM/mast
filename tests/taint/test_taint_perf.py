@@ -1,10 +1,13 @@
-"""Performance: store of 200k shingles, scan of 1 MB in < 1 s (best of 3, macOS arm64 target)."""
+"""Performance: store of 200k shingles, scan of 1 MB in < 1 s (best of 3, macOS arm64 target).
+
+Budgets are CPU time calibrated against a reference workload (`_taint_timing`), so they hold
+while other suites load the machine."""
 
 import base64
 import random
-import time
 
 import pytest
+from _taint_timing import calibrated_cost
 
 from mast.taint import TaintStore
 
@@ -29,13 +32,9 @@ def big_store():
 
 
 def best_of(n, fn):
-    best = float("inf")
-    out = None
-    for _ in range(n):
-        t0 = time.perf_counter()
-        out = fn()
-        best = min(best, time.perf_counter() - t0)
-    return best, out
+    secs, raw, out = calibrated_cost(fn, rounds=n)
+    print(f"\n  raw CPU {raw:.3f} s, calibrated {secs:.3f} s", end="")
+    return secs, out
 
 
 def report_text(stored, vocab, rng):
@@ -65,7 +64,7 @@ def test_perf_store_has_200k_shingles(big_store):
     assert len(st) >= 200_000
 
 
-def test_perf_scan_1mb_mixed_report_under_1s(big_store):
+def test_perf_scan_1mb_mixed_report_under_1s_load_robust(big_store):
     st, stored, vocab, rng = big_store
     text = report_text(stored, vocab, rng)
     assert len(text.encode()) >= MB
@@ -75,7 +74,7 @@ def test_perf_scan_1mb_mixed_report_under_1s(big_store):
     assert secs < LIMIT_S
 
 
-def test_perf_scan_1mb_worst_case_single_base64_blob_under_1s(big_store):
+def test_perf_scan_1mb_worst_case_single_base64_blob_under_1s_load_robust(big_store):
     st = big_store[0]
     text = base64.b64encode(random.Random(1).randbytes(750_000)).decode()
     assert len(text) >= MB
@@ -84,7 +83,7 @@ def test_perf_scan_1mb_worst_case_single_base64_blob_under_1s(big_store):
     assert secs < LIMIT_S
 
 
-def test_perf_scan_1mb_cjk_under_1s(big_store):
+def test_perf_scan_1mb_cjk_under_1s_load_robust(big_store):
     st = big_store[0]
     rng = random.Random(3)
     text = "".join(chr(rng.randint(0x4E00, 0x9FFF)) for _ in range(MB // 3 + 1))
@@ -114,3 +113,33 @@ def test_perf_scan_memory_bounded_on_hostile_1mb_tokens(name, text):
         tracemalloc.stop()
     print(f"\n{name}: scan peak {peak / 1e6:.1f} MB")
     assert peak < 100e6
+
+
+def _fake_clock(ref_s, work_s, rounds):
+    """Clock readings for `calibrated_cost`: ref, work, ref per round."""
+    ticks, t = [], 0.0
+    for _ in range(rounds):
+        for step in (0.0, ref_s, work_s, ref_s):
+            t += step
+            ticks.append(t)
+    it = iter(ticks)
+    return lambda: next(it)
+
+
+@pytest.mark.parametrize("ref_factor,work_s,expect_pass", [
+    (1.0, 0.8, True),    # idle target machine: absolute budget
+    (2.5, 2.0, True),    # loaded machine: reference and work both 2.5x slower
+    (1.0, 1.6, False),   # code regression on an idle machine is not hidden
+    (2.0, 3.2, False),   # code regression on a loaded machine is not hidden either
+    (0.5, 1.2, False),   # a faster machine gets no bonus
+    (50.0, 20.0, False), # slowdown is capped
+])
+def test_perf_timing_calibration_load_robust(ref_factor, work_s, expect_pass):
+    from _taint_timing import MAX_SLOWDOWN, REF_NOMINAL_S
+
+    ref_s = ref_factor * REF_NOMINAL_S
+    secs, raw, out = calibrated_cost(lambda: "x", rounds=2, clock=_fake_clock(ref_s, work_s, 2),
+                                     reference=lambda: None)
+    assert out == "x" and abs(raw - work_s) < 1e-9
+    assert abs(secs - work_s / min(MAX_SLOWDOWN, max(1.0, ref_factor))) < 1e-9
+    assert (secs < LIMIT_S) is expect_pass
