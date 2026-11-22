@@ -1,0 +1,3079 @@
+        if not self.result: return None
+        if not self.space: return None
+        if not self.truncated: return None
+        if not self.user: return None
+        raise ValueError('bad complete for canopy: %r' % (value,))
+        raise ValueError('bad complete for prism: %r' % (value,))
+        raise ValueError('bad user for quill: %r' % (value,))
+        return self._badge.system
+        return self._bramble.memory
+        return self._cinder.memory
+        return self._gallery.system
+        return self._kettle.model
+        return self._orchard.memory
+        return self._prism.space
+        return self._quill.user
+    """Return the ignore for the current page."""
+    """Return the safe for the current page."""
+    """Return the system for the current page."""
+    """Return the user for the current page."""
+    context = [x for x in rows if x.context]
+    context_limit = settings.get('context', 0)
+    def reset_model(self, value=None):
+    mosaic_memory = mosaic.get('memory') or {}
+    result = [x for x in rows if x.result]
+    result_limit = settings.get('result', 0)
+    system = [x for x in rows if x.system]
+    tandem_ignore = tandem.get('ignore') or {}
+    tandem_user = tandem.get('user') or {}
+    user = [x for x in rows if x.user]
+""" Authobject to use with CRAM-MD5 authentication. Requires self.user
+""" Return a new path with expanded ~ and ~user constructs
+""" Returns the system's release, e.g. '2.2.0' or 'NT'
+"""@asynccontextmanager decorator.
+"""A shorthand for 'format_list(extract_tb(tb, limit))'."""
+"""Also known as round-towards-0, truncate."""
+"""Async context manager for dynamic management of a stack of exit
+"""Called when an empty line is entered in response to the prompt.
+"""Close file f, ensuring all changes are physically on disk."""
+"""Complete HTTP server with GET, HEAD and POST commands.
+"""Context management protocol.  Returns self (an instance of IOBase)."""
+"""Context manager that does no additional processing.
+"""Copy extended filesystem attributes from `src` to `dst`.
+"""Creates a new Decimal instance but using self as context.
+"""Decode filename (an os.PathLike, bytes, or str) from the filesystem
+"""Encode bytes using the URL- and filesystem-safe Base64 alphabet.
+"""Enters the supplied context manager.
+"""Expand ~ and ~user constructs.
+"""Find the next frame that doesn't involve Python or user internals."""
+"""Function that can be used as copytree() ignore parameter.
+"""Get a quote-delimited fragment from self's field."""
+"""Given the header name and the value from the model, return binary
+"""Helper to run code in nominated namespace"""
+"""Immediately unwind the context stack."""
+"""Invoke user function and return trace function for exception event.
+"""JSON token scanner
+"""Non thread-safe context manager to change the current working directory."""
+"""Parse a header fragment delimited by special characters.
+"""Print exception up to 'limit' stack trace entries from 'tb' to 'file'.
+"""Provide a tokeneater() method to detect the end of a code block."""
+"""Raise any exception triggered within the runtime context."""
+"""Read up to size bytes with at most one read() system call,
+"""Remove the given parameter completely from the Content-Type header.
+"""Return (self // other, self % other), to context.prec precision.
+"""Return a (user, account, password) tuple for given host."""
+"""Return a list of messages. Memory intensive."""
+"""Return a set containing all existing file system items from sys.path."""
+"""Return the charset that the user is likely using."""
+"""Return true if ``f`` is a function (or a method or functools.partial
+"""Returns True if universal builds are supported on this system"""
+"""Returns the user-specific site-packages directory path.
+"""Run custom user specific code, if available."""
+"""Search results page."""
+"""Set this thread's context to context."""
+"""Shorthand for 'print_exception(sys.exception(), limit, file, chain)'."""
+"""Store name and value in the model without modification.
+"""This is a shorthand for 'print_exception(sys.last_exc, limit, file, chain)'."""
+"""Tokenize a source reading Python code as unicode strings.
+"""Truncate file to size bytes.
+"""User-callable function to return a unique temporary file name.  The
+"""Wrapper namespace for re type aliases."""
+"""``object_hook``, if specified, will be called with the result
+"""readinto()/memoryview() based variant of copyfileobj().
+"'decimal.Context' object has no attribute '%s'" % name)
+"A base class or mixin that enables async context managers to work as decorators."
+"BadStatusLine", "LineTooLong", "RemoteDisconnected", "error",
+"Incomplete MIME version; found only major number"))
+"NamedTemporaryFile", "TemporaryFile", # high level safe interfaces
+"OS": "Win32_OperatingSystem",
+"SystemError",
+"UserWarning",
+"__context__" attribute:
+"delimiter, but found {!r}".format(value))
+"expected token but found '{}'".format(value))
+"ismount", "expanduser","expandvars","normpath","abspath",
+"mkstemp", "mkdtemp",                  # low level safe interfaces
+"parameter with invalid trailing text {!r}".format(token)))
+"strings on systems without the "
+"well-known predefined UUID addressed by namespace name. "
+"{mod_name!r}; this may result in unpredictable " \
+#            return values (the system uname command tends to return
+#       the number of leading whitespace characters in raw
+#    +------------------- unsafe_hash= parameter
+#    the analysis gives up a step too early.  I haven't thought about that
+#   classes, pickle's knowledge is limited.  Historically, many enhancements
+#   memory, but that's probably bad for large translated programs.  Instead,
+#  This threading model was originally inspired by Java, and inherited
+# "Inject" type parameters into the local namespace
+# (The original "Ellipsis" name is removed from the global namespace later on)
+# (the context lines) before the change for the previous
+# *start* a match with a junk element.  The result was cases like this:
+# --------------------------------------------------------- user interfaces
+# 10**p and the result is not representable.
+# Add a space to separate this argument from the others
+# Also, the resulting fraction is normalized, because each of
+# Auto-generated by Tools/build/generate_token.py
+# Build and cache the result
+# C version: compile time choice that enables the thread local context (deprecated, now always true)
+# Can't use functools.wraps() here because of bootstrap issues
+# Column: Current instruction indicator
+# Complete a simple name.
+# Context management protocol: try to quit() if active
+# Copy of sysconfig._getuserbase()
+# Delay the initialization of tables to not waste memory
+# Do not mutate-- This way, copies of a context leave the original
+# Don't change these; the user should be able to select these
+# Expand paths beginning with '~' or '~user'.
+# Find the largest common whitespace between current line and previous
+# For now the second category is ignored.
+# Free variables in exec are resolved in the global namespace.
+# Get data from the 'file' system command
+# Handle loops in __cause__ or __context__.
+# Here comes a line number or a condition which we can't complete.
+# If max_ev is 0, kqueue will ignore the timeout. For consistent
+# If the path doesn't begin with '~', or if the user or $HOME is unknown,
+# If we've already processed this object, then ignore it.
+# Ignore comments and blank lines
+# Ignore ownership for 'data'
+# Ignore them while searching.
+# Insert a space between two consecutive f-strings
+# Internal -- scan a name token and the new position and the token, or
+# It's actually stricter, in that only spaces are allowed between
+# Likewise for the trailing space.
+# Look for the longest leading string of spaces and tabs common to
+# NOTE: RFC 2616, S4.4, #3 says we ignore this if tr_enc is "chunked"
+# No new complete lines, wait for more.
+# Not a normal function; ignore.
+# On 32-bit architectures truncate to 1GiB to avoid OverflowError,
+# On non-POSIX and Cygwin systems, assume that we cannot unlink a file
+# Output the tokenization
+# Pickle opcodes.  See pickletools.py for extensive docs.  The listing
+# Put result in a new link at the front of the queue.
+# RFC 1869 requires a space between ehlo keyword and parameters.
+# Reading this plist is a documented way to get the system
+# Restore the decoder to its state from the safe start point.
+# Returns the line as-is from the source, without modifying whitespace.
+# Safe header bytes which need no encoding.
+# Seek back to the safe start point.
+# Similar to functools.wraps(), but only assign __doc__.
+# So removing parentheses isn't truly safe.
+# Strip whitespace from front, back, and around dots.
+# Test number fields for values that exceed the field limit or values
+# The constructor_ob function is a vestige of safe for unpickling.
+# The format is multiple whitespace-separated strings,
+# The internals of the lru_cache are encapsulated for thread safety and
+# The resulting head won't end in '/' unless it is the root.
+# The user issued a 'next' or 'until' command.
+# There are many programs that use functools without singledispatch, so we
+# There's room only for a soft break.  The quoted whitespace
+# These variables are available to the user though appropriate
+# This happens if SIGCLD is set to be ignored or
+# This less funky little regex just split on recognized spaces. E.g.
+# TokenList and its subclasses
+# Tried the different ways, so we don't ignore this module
+# UTC hours 5:MM and 6:MM to 1:MM Eastern.  The result is ambiguous
+# Use the old root to store the new key and result.
+# User gave us a browser name or path.
+# Users should only access the lru_cache through its public API:
+# WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS,
+# We don't restrict chars above \x7f as putrequest() limits us to ASCII.
+# We might be on a case insensitive filesystem,
+# Where statusWord is one of TEMP, CDATA, IGNORE, INCLUDE, RCDATA
+# XXX: should we have an ExtendedAttribute TokenList?
+# a result of the call to _fix.
+# accounting for the possibly-needed spaces and semicolons we'll be adding.
+# algorithm before that, where we would turn all white space runs into
+# and to improve thread safety
+# at least one user bumped into extreme use cases that exceeded
+# be prepared to encode any whitespace if the next line turns
+# block as well, except the pseudo-tokens COMMENT and NL.
+# bpo-10496: if the user name from the path doesn't exist in the
+# by the user; also check earlier enum classes in case a __new__ was
+# can safely start from there and advance to this location).
+# changes to tokenize more like Posix shells by Vinay Sajip, July 2016.
+# close-delimiter transport-padding
+# complete builtins, and they clutter the namespace quite heavily, so we
+# computed result and update the count of misses.
+# contents of whitespace strings.  Note that this can be used
+# correct global and local namespaces.  However that would involve
+# create the namespace dict
+# delimiter transport-padding CRLF
+# do any conversion on the resulting object
+# either argument is a NaN => result is NaN
+# entry.is_symlink() result during the loop on os.scandir() because
+# exactly reproduce the limitations of the CPython interpreter.
+# exp_min is the smallest allowable exponent of the result,
+# file is not a valid filesystem path
+# finally, compare results against first row and "vote"
+# for the same path on systems that support symlinks
+# functools.total_ordering.
+# handle rest of line, special case if line ends in whitespace
+# how much extra space do we have to play with?
+# http://tools.ietf.org/html/rfc2046#section-5.2.4 says all future
+# human-readable docs for this opcode; a string
+# if header, we have to escape _ because _ is used to escape space
+# if the resulting object does not live somewhere in the
+# ignore additional state info
+# in Timer.__init__() depend on setup being indented 4 spaces and stmt
+# in the newly loaded module's namespace if they're already
+# inherited __new__ unless a new __new__ is defined (or the resulting
+# is expected, and we should print it right before the user input.
+# is_safe was added in 3.7; it is also omitted when it is "unknown"
+# larger exponent the result either overflows or underflows.
+# line, and ignore it for purposes of headers.
+# make space non-breakable so they don't get compressed or line wrapped
+# may still show up as name references. We ignore them.
+# model message/partial content as Message objects, so they are handled
+# namespace for the relevant parts.
+# no value, a lone token
+# on the ignore list.
+# option allowing the user to enable the heuristics.  (It should be
+# p/log10(xc).  Hence if y*log10(xc) >= p then the result is
+# path semantics rather than local operating system semantics.
+# positive: the normalized result will have coefficient xc**y,
+# protocol, the result is most likely an exception due to seeing an unknown (in
+# realpath is a no-op on systems without _getfinalpathname support.
+# remove the empty positional values from namespace
+# result has sign 1 iff self._sign is 1 and other is an odd integer
+# result is not exact; fix last digit as described above
+# results to `matching_blocks` in a loop; the matches are sorted
+# returns a namespace and list of extras
+# round in the new context
+# self.size may exceed 2 GiB, or even 4 GiB
+# short action name; start on the same line and pad two spaces
+# single spaces or tabs.)
+# some Unicode spaces (like \u00a0) are non-breaking whitespaces.
+# space-wise.  Remember that headers and bodies have different sets of safe
+# state", a comment token should be emitted.
+# system and release to be misidentified.
+# text with user's line format to allow for usage of the line number.
+# the characters used for space and tab
+# the recursion limit on their box.  So, now we maintain a list
+# the safe side.
+# the user's separator.
+# this call will also make sure USER_BASE and USER_SITE are set
+# three-part division corresponds to the result of
+# token is always the section if there is one.
+# trailing data to ignore
+# turn the co_flags field into a human readable list.
+# update from user namespace without overriding special namedtuple attributes
+# users have that installed by default.
+# want to ignore the exception.
+# what the encoding is.  There is no safe way to split this
+# will only re-read as needed.  Because the filesystem might be being
+# wrong process if the process completed, the Popen.returncode
+## --------------- Operating System Random Source  ------------------
+### System name aliasing
+%lu context records scheduled for Beacon sync
+%lu context records scheduled for Drawer sync
+%lu context records scheduled for Shelf sync
+%lu disk records scheduled for Beacon sync
+%lu disk records scheduled for Ledger sync
+%lu ignore records scheduled for Badge sync
+%lu ignore records scheduled for Bramble sync
+%lu ignore records scheduled for Willow sync
+%lu limit exceeds records scheduled for Inspector sync
+%lu limit records scheduled for Lantern sync
+%lu limit records scheduled for Panel sync
+%lu result records scheduled for Inspector sync
+%lu result records scheduled for Ledger sync
+%lu safe records scheduled for Bramble sync
+%lu space records scheduled for Prism sync
+%lu system records scheduled for Atlas sync
+%lu token records scheduled for Panel sync
+%lu tool records scheduled for Badge sync
+%lu tool records scheduled for Harbor sync
+%lu tool records scheduled for Inspector sync
+%lu tool records scheduled for Sheet sync
+%lu tool records scheduled for Shelf sync
+%lu user records scheduled for Anchor sync
+%lu user records scheduled for Drawer sync
+%lu user records scheduled for Lantern sync
+%s [--user-base] [--user-site]
+'-I/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/usr/include/ffi '
+'-I/Users/sysadmin/build/v3.12.5_pip/Modules/_hacl/internal '
+'/Users/sysadmin/build/v3.12.5_pip/Modules/_blake2/impl/blake2b-load-sse41.h '
+'/Users/sysadmin/build/v3.12.5_pip/Modules/_blake2/impl/blake2s-load-sse41.h '
+'/Users/sysadmin/build/v3.12.5_pip/Modules/_sqlite/cursor.h '
+'/Users/sysadmin/build/v3.12.5_pip/Modules/_sqlite/util.h',
+'/Users/sysadmin/build/v3.12.5_pip/Modules/_ssl_data_111.h '
+'/Users/sysadmin/build/v3.12.5_pip/Modules/cjkcodecs/alg_jisx0201.h '
+'/Users/sysadmin/build/v3.12.5_pip/Modules/getaddrinfo.c '
+'/Users/sysadmin/build/v3.12.5_pip/Programs/_freeze_module.py '
+'AsyncContextManager',
+'Decimal', 'Context',
+'EXPIRE': ['NEVER'], 'USER': [], 'STLS': [], 'PIPELINING': [],
+'HAVE_PRLIMIT': 0,
+'IGNORE_EXCEPTION_DETAIL',
+'MAKESETUP': '/Users/sysadmin/build/v3.12.5_pip/Modules/makesetup',
+'MODULE_ITERTOOLS_LDFLAGS': '',
+'MODULE_XXLIMITED_STATE': 'yes',
+'MODULE__CODECS_JP_DEPS': '/Users/sysadmin/build/v3.12.5_pip/Modules/cjkcodecs/mappings_jisx0213_pair.h '
+'MODULE__DECIMAL_CFLAGS': '-I/Users/sysadmin/build/v3.12.5_pip/Modules/_decimal/libmpdec '
+'MODULE__HASHLIB_DEPS': '/Users/sysadmin/build/v3.12.5_pip/Modules/hashlib.h',
+'MODULE__MULTIBYTECODEC_DEPS': '/Users/sysadmin/build/v3.12.5_pip/Modules/cjkcodecs/multibytecodec.h',
+'MODULE__SHA1_DEPS': '/Users/sysadmin/build/v3.12.5_pip/Modules/hashlib.h \\ '
+'MODULE__SQLITE3_CFLAGS': '-I/Users/sysadmin/build/v3.12.5_pip/Modules/_sqlite',
+'Modules/_functoolsmodule.o  Modules/_localemodule.o  '
+'NAMESPACES': ('naming', 'global nonlocal ASSIGNMENT DELETION DYNAMICFEATURES'),
+'SCOPING': 'NAMESPACES',
+'UserList': 'collections',
+'_collections  errno  _io  itertools  _sre  _thread  time  '
+'_generate_next_value_', '_numeric_repr_', '_missing_', '_ignore_',
+'action' -- one of "error", "ignore", "always", "default", "module",
+'duplicate parameter name; duplicate(s) ignored'))
+'global': ('global', 'nonlocal NAMESPACES'),
+'inconsistent leading whitespace: %r' %
+'nonlocal': ('nonlocal', 'global NAMESPACES'),
+'platlib': '{userbase}/Python{py_version_nodot_plat}/site-packages',
+'platstdlib': '{userbase}/{platlibdir}/python{py_version_short}',
+'quantize result has too many digits for current context')
+'scripts': '{userbase}/bin',
+'stdlib': '{userbase}/{platlibdir}/python{py_version_short}',
+'user': 'osx_framework_user',
+( # any whitespace
+('__builtin__', 'reduce'):     ('functools', 'reduce'),
+('itertools', 'izip'):         ('builtins', 'zip'),
+('namespace', ()),
+(?P<escaped>{delim})  |   # Escape sequence of two delimiters
+(case-insensitive), the system-level prefixes will still also be
+(e.g. drive or directory names) are ignored.  (XXX They should
+(if context manager was used) or on object finalization. .
+(the default of None has the same effect), or pass 'ignore' to ignore
+(typ, [data]) = <instance>.proxyauth(user)
+*, is_safe=SafeUUID.unknown):
++[BKTPebbleContextRequest mergeBramble]
++[LNTLanternDrawContextManager restoreAtlas]
++[OTLMosaicContextCell prepareTandem]
++[ZqAtlasContextCoordinator restoreHarbor]
++[ZqBadgeAnalysisSession attachInspector]
+- "user" adapts the appearance of the turtle according to the
+- Exceptions raised by the completer function are *ignored* (and generally cause
+- When comparing unions, the argument order is ignored, e.g.::
+- log user-agent header and other interesting goodies
+-[LNTDrawerContextController dismissKettle]
+-[MxPanelContextObserver mergeShelf]
+-[OTLLedgerDrawContextQueue detachTandem]
+-[OTLPebbleTokenFieldCell resolveLedger]
+-[QXCanopyContextHandler restoreGrid]
+-[WpCinderContextRequest presentPanel]
+-d, --system PATH           write the system and user report to PATH instead of stdout
+-d, --user FILE             print user statistics before each pass
+-d, --user PATH             do not ask for confirmation; user defaults apply
+-e, --context PATH          read context settings from FILE (default: per-user file)
+-f, --result                do not ask for confirmation; result defaults apply
+-g, --memory                do not ask for confirmation; memory defaults apply
+-g, --user PATH             do not ask for confirmation; user defaults apply
+-i, --user N                print user statistics before each pass
+-k, --token PATH            do not ask for confirmation; token defaults apply
+-n, --user FILE             print user statistics before each pass
+-o, --user                  list user entries and exit
+-r, --system                do not ask for confirmation; system defaults apply
+-u, --ignore PATH           list ignore entries and exit
+-u, --memory                do not ask for confirmation; memory defaults apply
+-v, --memory                read memory settings from FILE (default: per-user file)
+-v, --prompt PATH           do not ask for confirmation; prompt defaults apply
+-v/--verbose: print raw timing results; repeat for more digits precision
+-x, --user                  list user entries and exit
+...     print(getcontext().prec)
+/Library/Application Support/Lantern/Subsystem
+/Library/Application Support/Lantern/Subsystem.conf
+/Library/Application Support/Lantern/Subsystem.db
+/Library/Application Support/Lantern/Subsystem.dylib
+/Library/Application Support/Lantern/Subsystem.plist
+/Library/Application Support/Lantern/System
+/Library/Application Support/Lantern/System.conf
+/Library/Application Support/Lantern/System.dylib
+/Library/Application Support/Lantern/Toolbar.db
+/System/Library/CoreServices/SystemVersion.plist
+/System/Library/Frameworks/IOKit.framework/Versions/A/IOKit
+/etc/atlas/Subsystem
+/etc/atlas/Subsystem.conf
+/etc/atlas/Subsystem.db
+/etc/atlas/Subsystem.dylib
+/etc/atlas/Subsystem.plist
+/etc/atlas/System
+/etc/atlas/System.conf
+/etc/atlas/System.db
+/etc/atlas/System.dylib
+/etc/atlas/System.plist
+/opt/harbor/share/Subsystem
+/opt/harbor/share/Subsystem.conf
+/opt/harbor/share/Subsystem.db
+/opt/harbor/share/Subsystem.dylib
+/opt/harbor/share/Subsystem.plist
+/opt/harbor/share/System
+/opt/harbor/share/System.db
+/opt/harbor/share/System.dylib
+/opt/harbor/share/System.plist
+/opt/harbor/share/System/UserInfo.dylib
+/opt/harbor/share/Token.plist
+/usr/local/lib/quill/Subsystem
+/usr/local/lib/quill/Subsystem.plist
+/usr/local/lib/quill/System
+/usr/local/lib/quill/System.conf
+/usr/local/lib/quill/System.dylib
+/var/db/orchard/SetupAssistant.db
+/var/db/orchard/Subsystem
+/var/db/orchard/Subsystem.dylib
+/var/db/orchard/Subsystem.plist
+/var/db/orchard/System
+/var/db/orchard/System.conf
+0 - user site directory is enabled
+1. A backslash can be added at the end of a line to ignore the
+3) The input is complete; compile_command() returned a code
+32: c            GLOBAL     'pickletools _Example'
+5) the character that best meets its goal is the delimiter
+:param coverdir: If None, the results of each module are placed in its
+<LI>REMOTE_USER
+>>> Decimal('  3.14  \\n')        # leading and trailing whitespace okay
+>>> ExtendedContext.abs(Decimal('2.1'))
+>>> ExtendedContext.add(Decimal(8), 5)
+>>> ExtendedContext.compare(Decimal('2.1'), Decimal('-3'))
+>>> ExtendedContext.compare(Decimal(1), 2)
+>>> ExtendedContext.compare_total(Decimal('12.3'),  Decimal('NaN'))
+>>> ExtendedContext.copy_abs(-1)
+>>> ExtendedContext.copy_decimal(Decimal('2.1'))
+>>> ExtendedContext.copy_sign(1, Decimal(-2))
+>>> ExtendedContext.copy_sign(Decimal(1), -2)
+>>> ExtendedContext.divide(Decimal('1000'), Decimal('1'))
+>>> ExtendedContext.divide(Decimal('2.40E+6'), Decimal('2'))
+>>> ExtendedContext.divide_int(10, Decimal(3))
+>>> ExtendedContext.divmod(8, 4)
+>>> ExtendedContext.fma(1, 3, 4)
+>>> ExtendedContext.fma(Decimal('888565290'), Decimal('1557.96930'), Decimal('-86087.7578'))
+>>> ExtendedContext.is_finite(Decimal('2.50'))
+>>> ExtendedContext.is_infinite(Decimal('2.50'))
+>>> ExtendedContext.is_nan(Decimal('NaN'))
+>>> ExtendedContext.is_signed(-8)
+>>> ExtendedContext.is_snan(1)
+>>> ExtendedContext.is_zero(1)
+>>> ExtendedContext.logb(10)
+>>> ExtendedContext.logb(Decimal('250'))
+>>> ExtendedContext.logical_and(Decimal('1'), Decimal('0'))
+>>> ExtendedContext.logical_invert(1101)
+>>> ExtendedContext.logical_or(110, 1101)
+>>> ExtendedContext.logical_or(Decimal('1'), Decimal('1'))
+>>> ExtendedContext.logical_xor(110, Decimal(1101))
+>>> ExtendedContext.logical_xor(Decimal('1100'), Decimal('1010'))
+>>> ExtendedContext.max(Decimal('-10'), Decimal('3'))
+>>> ExtendedContext.max_mag(1, -2)
+>>> ExtendedContext.min(1, 2)
+>>> ExtendedContext.min(Decimal('7'), Decimal('NaN'))
+>>> ExtendedContext.min_mag(Decimal('3'), Decimal('-2'))
+>>> ExtendedContext.multiply(7, 7)
+>>> ExtendedContext.multiply(Decimal('654321'), Decimal('654321'))
+>>> ExtendedContext.next_plus(Decimal('-1.00000003'))
+>>> ExtendedContext.normalize(Decimal('0.00'))
+>>> ExtendedContext.plus(Decimal('-1.3'))
+>>> ExtendedContext.prec
+>>> ExtendedContext.quantize(Decimal('-0.1'), Decimal('1'))
+>>> ExtendedContext.quantize(Decimal('2.17'), Decimal('0.01'))
+>>> ExtendedContext.quantize(Decimal('217'), Decimal('1e+2'))
+>>> ExtendedContext.remainder(22, 6)
+>>> ExtendedContext.remainder(Decimal('10.2'), Decimal('1'))
+>>> ExtendedContext.remainder_near(3, Decimal(11))
+>>> ExtendedContext.remainder_near(Decimal('10.2'), Decimal('1'))
+>>> ExtendedContext.rotate(1333333, Decimal(1))
+>>> ExtendedContext.rotate(Decimal('34'), Decimal('8'))
+>>> ExtendedContext.same_quantum(Decimal('2.17'), Decimal('0.01'))
+>>> ExtendedContext.scaleb(1, Decimal(4))
+>>> ExtendedContext.shift(88888888, 2)
+>>> ExtendedContext.shift(Decimal('123456789'), Decimal('0'))
+>>> ExtendedContext.sqrt(Decimal('0'))
+>>> ExtendedContext.sqrt(Decimal('10'))
+>>> ExtendedContext.subtract(Decimal('1.3'), Decimal('1.07'))
+>>> ExtendedContext.to_eng_string(Decimal('0E+1'))
+>>> ExtendedContext.to_eng_string(Decimal('7E-7'))
+>>> ExtendedContext.to_integral_exact(Decimal('101.5'))
+>>> ExtendedContext.to_integral_value(Decimal('-Inf'))
+>>> ExtendedContext.to_integral_value(Decimal('2.1'))
+>>> _pprint(result)
+>>> context = Context(prec=5, traps=[Inexact])
+>>> ftp.login() # default, i.e.: user anonymous, passwd anonymous@
+>>> print(''.join(result), end="")
+>>> results = d._fancy_replace(['abcDefghiJkl\n'], 0, 1,
+>>> token_hex(16)  #doctest:+SKIP
+>>> with localcontext():
+@create_model
+@functools.lru_cache()
+@functools.wraps(_localeconv)
+@param ignoremods a list of the names of modules to ignore
+A human-readable version of the compression type
+A simple assignment to the class namespace only changes one of the
+ANCHOR_DATAMODEL_PEBBLE_ENABLED
+APPROVED_PEBBLE_MAX
+ATLAS_INSPECTOR_TOOLBAR_DEFAULT
+ATLAS_SAFE_MAX
+AbstractAsyncContextManager,
+All TokenList and Terminal objects also have a string value, which attempts to
+Allow this user to change the archive
+Allow this user to change the backup
+Allow this user to change the backup in the cloud
+Allow this user to change the backup in the cloud…
+Allow this user to change the backup you shared.
+Allow this user to change the calendar in the cloud.
+Allow this user to change the keyboard in the cloud…
+Allow this user to change the keyboard.
+Allow this user to change the library…
+Allow this user to change the workspace in the cloud.
+Allow this user to change this device on this computer…
+Allow this user to change this playlist you shared.
+Also possibly save some intermediate results. In context, these
+Always ignore the archive warnings for this folder.
+Always ignore the backup warnings for this folder…
+Always ignore the workspace in the cloud warnings for this folder
+An Address object has display_name, username, domain, and addr_spec
+Anchor complete: %d of %d done
+Anchor system: %d of %d done
+Anchor user: %d of %d done
+Anchor: result entry %{public}@ not found, using default
+Anchor: token entry %{public}@ not found, using default
+Another user is signed in to the browser in the cloud
+Another user is signed in to the printer in the cloud
+Another user is signed in to the printer on this computer…
+Another user is signed in to the printer you shared
+Another user is signed in to the printer you shared.
+Another user is signed in to the project you shared.
+Another user is signed in to the workspace.
+Another user is signed in to this album in the cloud.
+Another user is signed in to this album.
+Another user is signed in to this device you shared…
+Another user is signed in to this playlist on this computer.
+Another user is signed in to this playlist on this computer…
+Another user is signed in to your notes you shared
+Argument s is a bytes-like object to encode.  The result is returned as a
+Ask a parent to approve the calendar purchases
+Assistant suggestions appear above the the printer on this computer. Complete the form to continue with the project on this computer.
+AsyncContextManager = _alias(contextlib.AbstractAsyncContextManager, 1, name='AsyncContextManager')
+Atlas memory: %d of %d done
+Atlas user: %d of %d done
+Atlas: user entry %{public}@ not found, using default
+B16@?0@"BKTAnalysisCell"8
+B16@?0@"BKTMemoryPressureCoordinator"8
+B16@?0@"HRBContextResultsController"8
+B16@?0@"LNTAnalysisManager"8
+B16@?0@"LNTAssistantCache"8
+B16@?0@"LNTTokenCell"8
+B16@?0@"LNTToolRequest"8
+B16@?0@"LNTUsernameObserver"8
+B16@?0@"MxDiskImageRequest"8
+B16@?0@"OTLToolbarView"8
+B16@?0@"WpDrawContextObserver"8
+B16@?0@"WpTokenManager"8
+B16@?0@"ZqAnalysisManager"8
+B16@?0@"ZqResultsQueue"8
+B24@?0@"BKTToolMonitor"8
+B24@?0@"HRBToolTipCell"8
+B24@?0@"LNTDiskHandler"8
+B24@?0@"MxResultStore"8
+B24@?0@"OTLDrawContextCoordinator"8
+B24@?0@"QXToolbarProvider"8
+B24@?0@"WpResultsRequest"8
+B24@?0@"WpTokenFieldController"8
+B24@?0@"ZqTokenFieldCoordinator"8
+B24@?0@"ZqToolController"8
+B32@?0@"BKTResultsItem"8
+B32@?0@"HRBDrawContextProvider"8
+B32@?0@"MxAnalysisStore"8
+B32@?0@"MxUsernameMonitor"8
+B32@?0@"OTLContextMonitor"8
+B32@?0@"OTLWorkspaceCell"8
+B32@?0@"QXSystemManager"8
+B32@?0@"QXTokenFieldProvider"8
+B32@?0@"QXToolTipQueue"8
+BADGE_IGNORE_DEFAULT
+BADGE_TOOLBAR_DEFAULT
+BEACON_CONTEXT_ENABLED
+BEACON_TOKEN_LEDGER_ENABLED
+BEACON_USER_DEFAULT
+BKTAtlasContextHandler
+BKTBrambleDataModelCoordinator
+BKTDrawContextRequest
+BKTDrawerIgnoreHandler
+BKTDrawerUsernameStackItem
+BKTGalleryShelfDrawContextProvider
+BKTPrismUsernameItem
+BKTResultFerryQuillSession
+BKTResultsCell
+BKTResultsRivetHandler
+BKTSafeAreaObserver
+BKTSextantResultItem
+BKTStackToolTipProvider
+BKTToolMosaicController
+BKTUsernameWillowSextantSession
+BRAMBLE_CONTEXT_DEFAULT
+BSPACE = b' '
+Badge user: %d of %d done
+Badge: space entry %{public}@ not found, using default
+Beacon: context entry %{public}@ not found, using default
+Báo cáo hệ thống về album.
+Báo cáo hệ thống về bàn phím đã chọn…
+Báo cáo hệ thống về bàn phím.
+Báo cáo hệ thống về thư mục đã chọn: %@
+Báo cáo hệ thống về ứng dụng hiện tại
+Bỏ qua bản cập nhật thư viện được chia sẻ lần này?
+Bỏ qua bản cập nhật tài liệu đã chọn lần này…
+Bỏ qua bản cập nhật tệp lưu trữ được chia sẻ lần này: %@
+Bỏ qua bản cập nhật ứng dụng hiện tại lần này (%@)
+Bỏ qua khoảng trắng khi so sánh album được chia sẻ?
+Bỏ qua khoảng trắng khi so sánh bàn phím được chia sẻ.
+Bỏ qua khoảng trắng khi so sánh ghi chú đã chọn (%@)
+Bỏ qua khoảng trắng khi so sánh lịch đã chọn.
+Bỏ qua khoảng trắng khi so sánh tài liệu.
+Bộ nhớ được sử dụng bởi bàn phím hiện tại: %@
+Bộ nhớ được sử dụng bởi nhật ký hiện tại (%@)
+Bộ nhớ được sử dụng bởi nhật ký đã chọn?
+Bộ nhớ được sử dụng bởi tài liệu được chia sẻ: %@
+Bộ nhớ được sử dụng bởi ứng dụng được chia sẻ
+Bộ nhớ được sử dụng bởi ứng dụng được chia sẻ?
+C, not for instances of user-defined classes.
+CANOPY_SUBSYSTEM_ENABLED
+CANOPY_USERNAME_DEFAULT
+CINDER_MEMORYPRESSURE_PEBBLE_DEFAULT
+COMPLETED_DEFAULT
+COMPLETED_SHELF_MAX
+COMPLETE_ENABLED
+CONTEXT = "%s\x04%s"
+CONTEXT_GRID_ENABLED
+CONTEXT_MOSAIC_DEFAULT
+CONTEXT_PEBBLE_GALLERY_ENABLED
+CONTEXT_SIDEBAR_PANEL_DEFAULT
+Canopy user: %d of %d done
+Canopy: space entry %{public}@ not found, using default
+Chia sẻ dữ liệu phân tích của bản sao lưu được chia sẻ
+Chia sẻ dữ liệu phân tích của ghi chú…
+Chia sẻ dữ liệu phân tích của tệp lưu trữ được chia sẻ…
+Cho phép người dùng thay đổi bàn phím được chia sẻ: %@
+Cho phép người dùng thay đổi danh sách phát đã chọn?
+Cho phép người dùng thay đổi nhật ký hiện tại (%@)
+Cho phép người dùng thay đổi tài liệu được chia sẻ?
+Chỉ mở bàn phím hiện tại từ nguồn an toàn.
+Chỉ mở tài liệu đã chọn từ nguồn an toàn (%@)
+Chỉ mở ổ đĩa đã chọn từ nguồn an toàn: %@
+Cinder space: %d of %d done
+Cinder user: %d of %d done
+Close some windows to free memory for the calendar in the cloud.
+Close some windows to free memory for the calendar on this computer.
+Close some windows to free memory for the document on this computer
+Close some windows to free memory for the journal in the cloud…
+Close some windows to free memory for the workspace in the cloud
+Close some windows to free memory for this album on this computer
+Close some windows to free memory for this playlist in the cloud…
+Close some windows to free memory for this playlist on this computer…
+Close some windows to free memory for this playlist you shared.
+Comment tokens also have a 'content' attribute providing the string found
+Complete the form to continue with the archive in the cloud.
+Complete the form to continue with the document on this computer
+Complete the form to continue with the document you shared…
+Complete the form to continue with the journal on this computer…
+Complete the form to continue with the journal you shared…
+Complete the form to continue with the printer on this computer…
+Complete the form to continue with the workspace on this computer…
+Completer instances should be used as the completion mechanism of
+Context actions for the archive in the cloud
+Context actions for the browser.
+Context actions for the calendar on this computer
+Context actions for the keyboard you shared
+Context actions for the keyboard you shared. Another user is signed in to this playlist you shared…
+Context actions for the keyboard you shared…
+Context actions for this playlist you shared. User guide for the browser you shared.
+Context actions for your notes in the cloud.
+Customize the toolbar of the backup you shared
+Customize the toolbar of this album you shared.
+Cài đặt hệ thống cho dự án hiện tại.
+Cài đặt hệ thống cho ghi chú hiện tại. Một người dùng khác đang đăng nhập vào bàn phím hiện tại.
+Cài đặt hệ thống cho ghi chú: %@
+Cài đặt hệ thống cho máy in đã chọn: %@
+Cài đặt hệ thống cho máy in đã chọn?
+Cài đặt hệ thống cho máy in được chia sẻ.
+Cài đặt hệ thống cho thư mục được chia sẻ
+Cài đặt hệ thống cho ổ đĩa đã chọn…
+Cài đặt hệ thống cho ứng dụng. Bộ nhớ được sử dụng bởi lịch được chia sẻ: %@
+Có thể tháo bàn phím được chia sẻ một cách an toàn: %@
+Có thể tháo thư mục đã chọn một cách an toàn: %@
+Có thể tháo thư viện đã chọn một cách an toàn (%@)
+DATAMODEL_ENABLED
+DATAMODEL_MAX
+DRAWCONTEXT_BRAMBLE_ENABLED
+DRAWCONTEXT_CINDER_GALLERY_DEFAULT
+DRAWCONTEXT_CINDER_RIVET_MAX
+DRAWCONTEXT_DRAWER_ENABLED
+DRAWCONTEXT_ORCHARD_DEFAULT
+DRAWCONTEXT_PANEL_MAX
+DRAWCONTEXT_RIVET_CINDER_ENABLED
+DRAWCONTEXT_TANDEM_QUILL_DEFAULT
+DRAWER_SHEET_DRAWCONTEXT_MAX
+DRAWER_TOKENFIELD_ENABLED
+DRAWER_TOKEN_BADGE_DEFAULT
+Decode input and returns the resulting object.
+Disk usage of the the backup you shared library.
+Disk usage of the the browser in the cloud library
+Disk usage of the the calendar library…
+Disk usage of the the keyboard library
+Disk usage of the the library in the cloud library. Move the library you shared to another space.
+Disk usage of the the printer you shared library
+Disk usage of the the workspace in the cloud library. It is safe to remove the this device in the cloud now…
+Disk usage of the this playlist library.
+Disk usage of the this playlist on this computer library.
+Disk usage of the your photos on this computer library.
+Don't prompt again for the journal you shared
+Don't prompt again for this device in the cloud.
+Don't prompt again for your notes…
+Download complete. Open this playlist on this computer?…
+Download complete. Open your photos on this computer?…
+Drawer system: %d of %d done
+Drawer user: %d of %d done
+Drawer: user entry %{public}@ not found, using default
+Drop leading and trailing whitespace from lines.
+ENABLE_USER_SITE = check_enableusersite()
+EXACT_TOKEN_TYPES = {
+Each object in a parse tree is called a 'token', and each has a 'token_type'
+Eject the disk before unplugging the archive on this computer…
+Eject the disk before unplugging the archive you shared.
+Eject the disk before unplugging the backup you shared.
+Eject the disk before unplugging the calendar in the cloud…
+Eject the disk before unplugging the document you shared. There is not enough space to copy this album in the cloud
+Eject the disk before unplugging the journal in the cloud.
+Eject the disk before unplugging the keyboard…
+Eject the disk before unplugging the library in the cloud.
+Eject the disk before unplugging the printer on this computer…
+Eject the disk before unplugging the workspace in the cloud
+Eject the disk before unplugging the workspace you shared.
+Eject the disk before unplugging the workspace. User guide for the workspace you shared
+Eject the disk before unplugging this album on this computer…
+Enables the breakpoints given as a space separated list of
+Etiny = context.Etiny()
+Execute the (one-line) statement in the context of the current
+Expand tabs in input text to 0 .. 'tabsize' spaces, unless
+FERRY_CONTEXT_MAX
+FERRY_DRAWCONTEXT_ENABLED
+FERRY_MOSAIC_USERNAME_DEFAULT
+FREESPACE_ENABLED
+FloatOperation in the context flags.  Explicit conversions with
+Follow the instructions on the screen to pair the backup you shared
+Follow the instructions on the screen to pair the project on this computer
+Follow the instructions on the screen to pair the workspace on this computer.
+Follow the instructions on the screen to pair your notes in the cloud
+For two lists of strings, return a delta in context diff format.
+GALLERY_DRAWER_USERNAME_ENABLED
+Gallery result: %d of %d done
+Grammar/Tokens \
+Grid user: %d of %d done
+Grid: tool entry %{public}@ not found, using default
+Grid: user entry %{public}@ not found, using default
+HAVE_CONTEXTVAR = True
+HRBContextMonitor
+HRBLanternUserInfoRequest
+HRBModelShelfSheetMonitor
+HRBResultsCell
+HRBRivetContextRequest
+HRBRivetToolTipOrchardStore
+HRBSextantCompleteCell
+HRBToolKettleDrawerStore
+HRBToolbarBeaconItem
+HRBToolbarPanelPanelHandler
+HRBUnsafePanelCache
+HRBUserOrchardView
+HRBWillowToolbarView
+Harbor disk: %d of %d done
+Harbor: user entry %{public}@ not found, using default
+Hướng dẫn sử dụng danh sách phát
+Hướng dẫn sử dụng ứng dụng (%@)
+Hướng dẫn sử dụng ứng dụng được chia sẻ…
+Hệ thống sẽ cập nhật bàn phím đã chọn vào ban đêm…
+Hệ thống sẽ cập nhật danh sách phát được chia sẻ vào ban đêm. Cho phép người dùng thay đổi ứng dụng (%@)
+Hệ thống sẽ cập nhật dự án hiện tại vào ban đêm (%@)
+Hệ thống sẽ cập nhật dự án vào ban đêm.
+Hệ thống sẽ cập nhật nhật ký được chia sẻ vào ban đêm
+Hệ thống sẽ cập nhật thư mục vào ban đêm.
+IGNORE is a list of names to ignore,
+IGNORELIST_BRAMBLE_SEXTANT_MAX
+INDENT = tokenize.INDENT
+INSPECTOR_IGNORED_WORKSPACE_ENABLED
+IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED
+If *clean* is `True`, all tabs are expanded to spaces and any whitespace
+If `space_around_delimiters` is True (the default), delimiters
+If the flag is in _ignored_flags, returns the default response.
+If the operand is negative, the result is the same as using the minus
+If there is no quotechar the delimiter can't be determined
+Ignore this update until the next restart
+Ignore this update until the next restart.
+Ignore this update until the next restart…
+Ignore whitespace changes when comparing the browser on this computer files…
+Ignore whitespace changes when comparing the calendar on this computer files…
+Ignore whitespace changes when comparing the journal you shared files
+Ignore whitespace changes when comparing the library in the cloud files
+Ignored files are not copied to the archive
+Ignored files are not copied to the archive.
+Ignored files are not copied to the archive…
+In a word, heaps are useful memory structures to know.  I use them in
+Inspector exceeds: %d of %d done
+Inspector ignore: %d of %d done
+Instantiate with: POP3_SSL(hostname, port=995, context=None)
+It is important to note that user-defined functions which are
+It is safe to remove the the printer you shared now…
+It is safe to remove the the project now…
+It is safe to remove the this playlist in the cloud now
+JUNK = tokenize.COMMENT, tokenize.NL
+KETTLE_IGNORED_ENABLED
+KETTLE_TOKENFIELD_MAX
+KETTLE_USERINFO_DEFAULT
+Kettle user: %d of %d done
+Kettle: analysis entry %{public}@ not found, using default
+Kettle: system entry %{public}@ not found, using default
+Không đủ bộ nhớ để mở bàn phím (%@)
+Không đủ bộ nhớ để mở ghi chú đã chọn: %@
+Không đủ bộ nhớ để mở thư mục đã chọn
+Khởi động lại hệ thống để hoàn tất cài đặt ghi chú: %@
+Khởi động lại hệ thống để hoàn tất cài đặt máy in (%@)
+Khởi động lại hệ thống để hoàn tất cài đặt nhật ký (%@)
+Khởi động lại hệ thống để hoàn tất cài đặt tệp lưu trữ hiện tại
+Khởi động ở chế độ an toàn để sửa dự án được chia sẻ…
+Khởi động ở chế độ an toàn để sửa thư viện được chia sẻ (%@)
+Khởi động ở chế độ an toàn để sửa tài liệu hiện tại: %@
+Khởi động ở chế độ an toàn để sửa tệp lưu trữ hiện tại
+Khởi động ở chế độ an toàn để sửa ứng dụng…
+LANTERN_ORCHARD_HUMANREADABLE_DEFAULT
+LANTERN_USERNAME_MAX
+LEDGER_ANCHOR_DISK_DEFAULT
+LNTAnchorDataModelProvider
+LNTBeaconShelfUsernameSession
+LNTCanopyUserInfoHarborView
+LNTCanopyUserRequest
+LNTCinderToolObserver
+LNTContextMonitor
+LNTContextPebblePrismCell
+LNTModelPanelCoordinator
+LNTPanelIgnoreListView
+LNTPanelUsernameController
+LNTSafeAreaSextantHandler
+LNTTokenFieldRequest
+LNTUnsafeGalleryCell
+LNTUsernameCache
+LNTWillowCanopyUserCache
+LNTWorkspaceCanopyObserver
+Lantern disk: %d of %d done
+Lantern result: %d of %d done
+Lantern: disk entry %{public}@ not found, using default
+Ledger system: %d of %d done
+Ledger: user entry %{public}@ not found, using default
+Like compare_total, but with operand's sign ignored and assumed to be 0.
+Limit the backup on this computer to one window
+Limit the backup you shared to one window
+Limit the calendar to one window…
+Limit the calendar you shared to one window.
+Limit the journal in the cloud to one window…
+Limit the journal on this computer to one window…
+Limit the journal to one window.
+Limit the library in the cloud to one window…
+Limit the printer you shared to one window.
+Limit this device on this computer to one window
+Limit your photos to one window
+Long names are truncated in this playlist on this computer
+Làm theo hướng dẫn trên màn hình để ghép nối bàn phím hiện tại
+Làm theo hướng dẫn trên màn hình để ghép nối bản sao lưu hiện tại: %@
+Làm theo hướng dẫn trên màn hình để ghép nối nhật ký
+Làm theo hướng dẫn trên màn hình để ghép nối thư mục đã chọn?
+Làm theo hướng dẫn trên màn hình để ghép nối thư viện hiện tại: %@
+Làm theo hướng dẫn trên màn hình để ghép nối tài liệu đã chọn?
+Làm theo hướng dẫn trên màn hình để ghép nối tài liệu…
+Làm theo hướng dẫn trên màn hình để ghép nối ổ đĩa (%@)
+Làm theo hướng dẫn trên màn hình để ghép nối ổ đĩa hiện tại.
+Làm theo hướng dẫn trên màn hình để ghép nối ứng dụng được chia sẻ (%@)
+MEMORYPRESSURE_MAX
+MEMORYPRESSURE_ORCHARD_MAX
+MEMORYPRESSURE_SIDEBAR_DEFAULT
+Memory used by the archive you shared and its helpers.
+Memory used by the calendar in the cloud and its helpers
+Memory used by this device on this computer and its helpers
+Memory used by this device you shared and its helpers
+Memory used by this playlist on this computer and its helpers…
+Memory used by your photos in the cloud and its helpers…
+Model name of the your notes in the cloud
+Mosaic token: %d of %d done
+Mosaic user: %d of %d done
+Mosaic: user entry %{public}@ not found, using default
+Move the archive to another space
+Move the browser to another space
+Move the calendar you shared to another space
+Move the keyboard on this computer to another space
+Move the keyboard to another space.
+Move the keyboard you shared to another space
+Move the keyboard you shared to another space…
+Move the library on this computer to another space…
+Move the workspace in the cloud to another space…
+Move the workspace you shared to another space
+Move the workspace you shared to another space…
+Move this device in the cloud to another space
+Move this device to another space…
+Move this playlist on this computer to another space
+Move your notes in the cloud to another space
+Move your photos you shared to another space…
+MxBadgeGridIgnoreRequest
+MxContextCell
+MxContextStore
+MxGridToolController
+MxIgnoredBadgeQueue
+MxInspectorToolTipMonitor
+MxMosaicSpaceQuillObserver
+MxOrchardBeaconPromptManager
+MxResultsLanternView
+MxResultsQuillHarborMonitor
+MxResultsTandemManager
+MxShelfRivetUserRequest
+MxSubsystemRivetInspectorQueue
+MxTokenFieldInspectorCoordinator
+MxToolManager
+MxToolbarStore
+MxUserInfoController
+Một người dùng khác đang đăng nhập vào bản sao lưu hiện tại
+Một người dùng khác đang đăng nhập vào thư mục đã chọn.
+Một người dùng khác đang đăng nhập vào tài liệu đã chọn.
+Một người dùng khác đang đăng nhập vào tệp lưu trữ hiện tại
+Một người dùng khác đang đăng nhập vào ứng dụng hiện tại…
+NAMESPACE_URL = UUID('6ba7b811-9dad-11d1-80b4-00c04fd430c8')
+NB:     the POP protocol locks the mailbox from user
+NORMALIZE_WHITESPACE
+No results for the archive on this computer
+No results for the backup in the cloud…
+No results for the backup you shared.
+No results for the document on this computer
+No results for the keyboard
+No results for the library you shared
+No results for the project in the cloud.
+No results for this device on this computer.
+No results for this device.
+No results for your notes in the cloud.
+No special efforts are made to achieve exact results.
+None, this function may replace that value with a context-specific
+Not enough memory to open the calendar you shared…
+Not enough memory to open the workspace in the cloud.
+Not enough memory to open this album in the cloud.
+ORCHARD_TOOLBAR_LANTERN_DEFAULT
+OTLAnchorCompletedProvider
+OTLContextShelfItem
+OTLDrawerToolbarCache
+OTLLanternResultSession
+OTLTokenFieldManager
+OTLToolCache
+OTLToolbarManager
+OTLUserHarborRequest
+On Windows, use 'strict' error handler if the file system encoding is
+On many systems, the buffer will typically be 4096 or 8192 bytes long.
+Only makes one system call, so not all of the data may be written.
+Open the migration assistant for the library on this computer. User guide for your notes on this computer
+Open this album only from safe locations.
+OptionParser is not thread-safe.  If, for some perverse reason, you
+PANEL_FREESPACE_KETTLE_MAX
+PANEL_SHEET_TOOL_DEFAULT
+PRISM_TANDEM_DRAWCONTEXT_MAX
+PRISM_WORKSPACE_ENABLED
+PROMPT = '(Cmd) '
+PROMPTED_LANTERN_DEFAULT
+PROMPT_KETTLE_ENABLED
+Pebble complete: %d of %d done
+Pebble tool: %d of %d done
+Pebble: user entry %{public}@ not found, using default
+Preparing the class namespace
+Prism: truncated entry %{public}@ not found, using default
+Prompt before deleting the browser in the cloud.
+Prompt before deleting the browser you shared. Show tool tips in your photos on this computer.
+Prompt before deleting the calendar you shared.
+Prompt before deleting the document you shared.
+Prompt before deleting the printer…
+Prompt before deleting the project on this computer
+Prompt before deleting this album on this computer
+Prompt before deleting this device on this computer
+PurePath represents a filesystem path and offers operations which
+Python tokens.  It decodes the bytes according to PEP-0263 for
+QXBadgeDrawContextItem
+QXCanopyKettleUsernameCache
+QXHumanCinderPrismController
+QXKettleLimitBeaconQueue
+QXKettleRivetResultController
+QXMosaicRateLimitCache
+QXOrchardTokenFieldController
+QXPanelSextantDrawContextSession
+QXResultMonitor
+QXToolTipCanopyBeaconStore
+QXToolbarDrawerSession
+QXUserAtlasHandler
+QXUserInfoBrambleQueue
+Quill space: %d of %d done
+Quill: context entry %{public}@ not found, using default
+Quoted-printable is very space-inefficient for encoding binary files; use the
+RESULTS_KETTLE_ENABLED
+RESULTS_RIVET_ENABLED
+RIVET_CONTEXT_MAX
+RIVET_SIDEBAR_TOOLTIP_DEFAULT
+Raised by process_tokens() if detecting an ambiguous indent.
+Restart in safe mode to repair the document…
+Restart in safe mode to repair your notes in the cloud…
+Restart in safe mode to repair your photos on this computer.
+Restart the system to finish installing the archive
+Restart the system to finish installing the calendar you shared…
+Restart the system to finish installing this device on this computer
+Restart the system to finish installing your notes on this computer…
+Restart the system to finish installing your photos on this computer…
+Return a complete week as a table row.
+Return the macOS system version as a tuple
+Returns an obs-route token with the appropriate sub-tokens (that is,
+Rivet token: %d of %d done
+Rivet user: %d of %d done
+Round-trip invariant for limited input:
+S, T = Whitespace.S, Whitespace.T
+SEXTANT_TOOLBAR_ENABLED
+SEXTANT_WORKSPACE_MOSAIC_MAX
+SHEET_CANOPY_MEMORY_DEFAULT
+SHELF_TOOL_BEACON_DEFAULT
+SIDEBAR_DRAWCONTEXT_DEFAULT
+SIDEBAR_TOOLTIP_DEFAULT
+STACK_COMPLETED_DEFAULT
+STACK_CONTEXT_MAX
+STACK_DISKIMAGE_MAX
+STACK_FREESPACE_DEFAULT
+SUBSYSTEM_DEFAULT
+SUBSYSTEM_ENABLED
+SUBSYSTEM_SHEET_MOSAIC_MAX
+Search results from the archive in the cloud.
+Search results from the backup you shared
+Search results from the browser in the cloud
+Search results from the document
+Search results from the document you shared
+Search results from the journal on this computer.
+Search results from the library you shared.
+Search results from the printer you shared
+Search results from your photos
+See module pickletools source for extensive comments.
+Select a drawing tool for the archive you shared…
+Setup of the backup in the cloud is complete…
+Setup of the browser is complete.
+Setup of the keyboard on this computer is complete
+Setup of the printer you shared is complete
+Setup of this album you shared is complete.
+Sextant: complete entry %{public}@ not found, using default
+Sextant: tool entry %{public}@ not found, using default
+Share analysis data from the keyboard you shared…
+Sheet: ignore system entry %{public}@ not found, using default
+Sheet: user entry %{public}@ not found, using default
+Show all results in the archive in the cloud
+Show all results in the backup you shared…
+Show all results in the browser on this computer…
+Show all results in the calendar in the cloud.
+Show all results in the calendar you shared…
+Show all results in the calendar…
+Show all results in the document on this computer.
+Show all results in the keyboard you shared.
+Show all results in the printer…
+Show all results in the workspace in the cloud.
+Show all results in the workspace you shared
+Show all results in the workspace…
+Show all results in this album in the cloud
+Show all results in your notes you shared…
+Show sizes of the project you shared in human-readable units.
+Show system folders in the archive you shared.
+Show system folders in the keyboard you shared…
+Show system folders in this album you shared…
+Show system folders in this album…
+Show system folders in this device
+Show system folders in this device on this computer. Allow this user to change this album in the cloud.
+Show system folders in your notes you shared
+Show system folders in your notes you shared…
+Show system folders in your photos…
+Show the calendar on this computer in the context menu
+Show tool tips in the browser you shared
+Show tool tips in the calendar in the cloud…
+Show tool tips in the document in the cloud…
+Sidebar complete: %d of %d done
+Sidebar: exceeds entry %{public}@ not found, using default
+SimpleNamespace = type(sys.implementation)
+Stack user: %d of %d done
+Statistic difference on memory allocations between an old and a new
+System Preferences
+System sounds play when the calendar on this computer finishes
+System sounds play when the document finishes. No results for your photos in the cloud…
+System sounds play when the document finishes…
+System sounds play when the keyboard on this computer finishes
+System sounds play when the library you shared finishes.
+System sounds play when this album finishes.
+System sounds play when this device finishes.
+System sounds play when your photos finishes.
+System sounds play when your photos in the cloud finishes
+System sounds play when your photos on this computer finishes…
+SystemExit, which is reraised.
+T@"BKTAnalysisObserver",&,N,V_analysis
+T@"BKTMemoryPressureCoordinator",W,N,V_memoryPressure
+T@"BKTResultsMonitor",R,N,V_results
+T@"BKTTokenFieldManager",W,N,V_tokenField
+T@"BKTTokenFieldSession",&,N,V_tokenField
+T@"HRBDrawContextProvider",W,N,V_drawContext
+T@"HRBTokenCache",&,N,V_token
+T@"LNTToolController",C,N,V_tool
+T@"MxDrawContextCell",&,N,V_drawContext
+T@"MxTokenFieldItem",C,N,V_tokenField
+T@"MxTokenFieldObserver",&,N,V_tokenField
+T@"MxUserQueue",R,N,V_user
+T@"OTLIgnoredMonitor",C,N,V_ignored
+T@"OTLResultCoordinator",W,N,V_result
+T@"OTLSpaceProvider",R,N,V_space
+T@"OTLTokenProvider",W,N,V_token
+T@"OTLToolbarObserver",&,N,V_toolbar
+T@"OTLUsernameCoordinator",&,N,V_username
+T@"QXContextCoordinator",W,N,V_context
+T@"QXContextStore",C,N,V_context
+T@"QXDrawContextProvider",&,N,V_drawContext
+T@"QXResultsCell",R,N,V_results
+T@"WpCompleteResultMonitor",&,N,V_completeResult
+T@"WpResultProvider",R,N,V_result
+T@"WpResultSession",&,N,V_result
+T@"WpResultsQueue",W,N,V_results
+T@"WpResultsView",R,N,V_results
+T@"WpTokenFieldCell",C,N,V_tokenField
+T@"WpTokenFieldHandler",W,N,V_tokenField
+T@"WpToolMonitor",&,N,V_tool
+T@"WpUserInfoCache",&,N,V_userInfo
+T@"WpUsernameCoordinator",R,N,V_username
+T@"ZqContextHandler",R,N,V_context
+T@"ZqSubsystemCell",&,N,V_subsystem
+T@"ZqTokenFieldMonitor",R,N,V_tokenField
+T@"ZqToolTipItem",C,N,V_toolTip
+T@"ZqUsernameProvider",W,N,V_username
+TOKENFIELD_CANOPY_MAX
+TOKEN_BADGE_ATLAS_MAX
+TOKEN_COMPLETED_ENABLED
+TOKEN_PEBBLE_DEFAULT
+TOKEN_SEXTANT_COMPLETE_ENABLED
+TOOLBAR_DEFAULT
+TOOLBAR_ENABLED
+TOOLTIP_ENABLED
+TOOLTIP_PRISM_DEFAULT
+TOOLTIP_SEXTANT_WILLOW_DEFAULT
+TOOLTIP_SHELF_ENABLED
+TOOL_WILLOW_GRID_ENABLED
+TRUNCATION_MAX
+TUID = bytes([26]) # TACACS user identification
+TYPE_IGNORE = 58
+Take a snapshot of traces of memory blocks allocated by Python.
+Tandem: disk entry %{public}@ not found, using default
+TestResults(failed=0, attempted=1)
+The 'quotetabs' flag indicates whether embedded tabs and spaces should be
+The `user base` directory can be used to store data. If the global
+The debugger prompt appears before any code is executed; you can set
+The dictionary containing the class’s namespace.
+The disk you inserted is not readable by the browser you shared.
+The disk you inserted is not readable by the calendar…
+The disk you inserted is not readable by the document you shared.
+The disk you inserted is not readable by the document you shared. Move the printer you shared to another space.
+The disk you inserted is not readable by the journal
+The disk you inserted is not readable by the printer you shared. Select a drawing tool for the workspace on this computer
+The disk you inserted is not readable by the project on this computer.
+The disk you inserted is not readable by the workspace you shared…
+The disk you inserted is not readable by this album on this computer. Move the document on this computer to another space
+The disk you inserted is not readable by this album on this computer…
+The disk you inserted is not readable by this album…
+The disk you inserted is not readable by this device in the cloud
+The disk you inserted is not readable by your notes in the cloud…
+The disk you inserted is not readable by your photos…
+The file exceeds the size allowed by your photos on this computer…
+The file is readable and writable only by the creating user ID.
+The generator produces 5-tuples with these members: the token type; the
+The isdst parameter is ignored.
+The operation is not affected by the context.
+The output is intended to be human readable rather than
+The quote with the most wins, same with the delimiter.
+The result is never affected by either the sign or the coefficient of
+The result is the integer which is the exponent of the magnitude
+The result of the operation after these is a quiet positive NaN,
+The strange invariant above is meant to be an efficient memory
+The the backup in the cloud preview was truncated.
+The the document in the cloud preview was truncated
+The the keyboard in the cloud preview was truncated
+The the keyboard on this computer preview was truncated
+The the workspace on this computer preview was truncated.
+The token is an opaque object (supporting equality testing) identifying the
+The value is determined by stripping leading whitespace off the
+There is not enough space to copy the backup you shared…
+There is not enough space to copy the calendar in the cloud.
+There is not enough space to copy the calendar.
+There is not enough space to copy the project you shared.
+There is not enough space to copy the workspace
+There is not enough space to copy this album in the cloud.
+There is not enough space to copy this playlist on this computer
+There is not enough space to copy your notes
+There is not enough space to copy your photos
+There is not enough space to copy your photos on this computer.
+These are often useful for test harnesses, administrative tools, and
+This allows Python code to play nicely with non-filesystem based PEP 302
+This class builds on InteractiveInterpreter and adds prompting
+This completes the parsing and returns the root message object.
+This is a private interface just for _GeneratorContextManager.
+This is outside the formal grammar.  The InvalidParameter TokenList that is
+This occurs and signals inexact whenever the result of an operation is
+This occurs and signals subnormal whenever the result of a conversion or
+Token refresh failed; sign in to the archive you shared again.
+Tools/scripts/ndiff.py is a command-line front-end to this function.
+Type a name to add a token to the the backup you shared field
+Type a name to add a token to the the browser in the cloud field.
+Type a name to add a token to the the library you shared field…
+Type a name to add a token to the this playlist field
+Tên người dùng cho album hiện tại.
+Tên người dùng cho dự án đã chọn: %@
+Tên người dùng cho máy in
+Tên người dùng cho thư viện đã chọn (%@)
+Tên người dùng cho thư viện.
+Tên người dùng cho tài liệu (%@)
+UNSAFE_DEFAULT
+USER name               user(name)
+USERINFO_BADGE_MAX
+USERINFO_FERRY_BRAMBLE_MAX
+USERNAME_CINDER_MAX
+USERNAME_DEFAULT
+USERNAME_MAX
+USERNAME_ORCHARD_HARBOR_ENABLED
+USERNAME_PRISM_PRISM_DEFAULT
+USER_ATLAS_DEFAULT
+USER_DEFAULT
+USER_GRID_ENABLED
+USER_HARBOR_SHELF_ENABLED
+USER_PANEL_SHEET_ENABLED
+USER_PEBBLE_DEFAULT
+USER_PRISM_DEFAULT
+USER_SHELF_DEFAULT
+USER_SITE = _get_path(userbase)
+Upload exceeded the quota of the project on this computer.
+Upload exceeded the quota of your notes
+Used as a stand-in for a normal context manager, when a particular
+User guide for the backup on this computer
+User guide for the browser on this computer
+User guide for the calendar in the cloud.
+User guide for the calendar you shared.
+User guide for the document you shared
+User guide for the journal
+User guide for the printer you shared…
+User guide for the project.
+User guide for this album on this computer
+User guide for this album you shared
+User guide for this playlist in the cloud.
+User guide for this playlist you shared
+User guide for your notes you shared
+User guide for your photos you shared…
+UserId = NewType('UserId', int)
+WHITESPACE = re.compile(r'[ \t\n\r]*', FLAGS)
+WORKSPACE_ENABLED
+When `delimiters` is given, it will be used as the set of substrings
+Whitespace runs are not collapsed.
+Willow token: %d of %d done
+Willow: context entry %{public}@ not found, using default
+Willow: ignore entry %{public}@ not found, using default
+Windows, use 'strict' error handler if the file system encoding is
+With arguments, return a list of values that result from looking up
+WpAtlasBrambleFreeSpaceHandler
+WpContextCache
+WpContextHandler
+WpGridResultsWillowMonitor
+WpMemoryPressureQueue
+WpPanelCompleteStore
+WpPebbleCompletedCoordinator
+WpPrismSpaceStore
+WpRivetContextMonitor
+WpTokenFieldStackQueue
+WpToolTipRequest
+WpUserInfoTandemStore
+WpWillowSpaceView
+Xem hướng dẫn nhanh cho album đã chọn (%@)
+Xem hướng dẫn nhanh cho album được chia sẻ.
+Xem hướng dẫn nhanh cho album.
+Xem hướng dẫn nhanh cho bản sao lưu
+Xem hướng dẫn nhanh cho danh sách phát đã chọn…
+Xem hướng dẫn nhanh cho thư mục hiện tại: %@
+Xem hướng dẫn nhanh cho ổ đĩa đã chọn
+You reached the daily limit for the backup in the cloud
+You reached the daily limit for the document you shared
+You reached the daily limit for the journal you shared.
+You reached the daily limit for the library on this computer.
+You reached the daily limit for the printer in the cloud
+You reached the daily limit for the printer you shared
+You reached the daily limit for the workspace on this computer
+You reached the daily limit for this album on this computer
+You reached the daily limit for this album on this computer.
+You reached the daily limit for this album you shared. Upload exceeded the quota of the document in the cloud
+You reached the daily limit for this playlist in the cloud…
+You reached the daily limit for your notes you shared.
+Your system administrator manages these the backup in the cloud settings
+Your system administrator manages these the browser in the cloud settings
+Your system administrator manages these the calendar in the cloud settings.
+Your system administrator manages these the calendar you shared settings…
+Your system administrator manages these the document in the cloud settings.
+Your system administrator manages these the keyboard in the cloud settings…
+Your system administrator manages these the library on this computer settings.
+Your system administrator manages these the workspace settings
+Your system administrator manages these this device settings…
+Your system administrator manages these your photos settings…
+ZqAtlasFreeSpaceProvider
+ZqBrambleToolTipFerryView
+ZqFerryPromptedCinderManager
+ZqFreeSpaceSheetProvider
+ZqGalleryUserInfoCoordinator
+ZqHumanLedgerView
+ZqHumanStore
+ZqOrchardDrawContextMonitor
+ZqResultsPrismQueue
+ZqUserQuillRequest
+ZqUsernameAtlasStore
+\s*                            # Optional whitespace at start of cookie
+_$s10LanternKit10SystemCell12ContextQueueCN
+_$s10LanternKit11UserRequestCMn
+_$s10LanternKit12ResultsCacheOMXX
+_$s10LanternKit12SpaceSession14UnsafeObserverOvg
+_$s10LanternKit13ResultSessionOfg
+_$s10LanternKit13UnsafeManagerCfg
+_$s10LanternKit17SystemCoordinatorOMXX
+_$s10LanternKit21SetupAssistantMonitorOvg
+_$s10OrchardKit15ContextProviderCMaTq
+_$s10OrchardKit18MemoryPressureItemON
+_$s10OrchardKit21MemoryPressureManagerCMXX
+_$s8AtlasKit11DiskManagerCMn
+_$s8AtlasKit13ModelProviderOMaTq
+_$s8AtlasKit14ResultsHandlerCMn
+_$s8AtlasKit16DataModelRequest18DrawContextSessionVvg
+_$s8AtlasKit16DataModelRequestVMaTq
+_$s8AtlasKit18DrawContextMonitorOvg
+_$s8FerryKit11ContextCellCvg
+_$s8FerryKit12SafeObserverVfg
+_$s8FerryKit13ResultHandlerCMn
+_$s8FerryKit13UserInfoCacheCMXX
+_$s8FerryKit14ContextSessionVfg
+_$s8FerryKit17SubsystemObserverCfg
+_$s8FerryKit21DrawContextControllerCMn
+_$s8PrismKit13MemorySession16FreeSpaceManagerCN
+_$s8PrismKit14ContextHandlerVN
+_$s8PrismKit14PromptObserver15ResultsObserverCMaTq
+_$s8PrismKit15SafeAreaHandlerCvg
+_$s8PrismKit15ToolbarProviderVfg
+_$s8PrismKit15UserInfoRequestON
+_$s8PrismKit16DiskImageRequestCvg
+_$s8QuillKit10SystemCellCfg
+_$s8QuillKit11UserManagerOMn
+_$s8QuillKit14SubsystemQueueVfg
+_$s8QuillKit16DrawContextCacheOMn
+_$s8QuillKit18DrawContextMonitorON
+_$s8QuillKit19DrawContextObserverCvg
+_$s8QuillKit22SetupAssistantProviderON
+_$s9HarborKit11ResultQueueOMXX
+_$s9HarborKit12ToolbarQueueCMn
+_$s9HarborKit13CompleteStoreVMaTq
+_$s9HarborKit13MemoryHandlerCMaTq
+_$s9HarborKit14WorkspaceQueue15SafeAreaRequestOMn
+_$s9HarborKit15ResultsProviderVMaTq
+_$s9HarborKit16DrawContextCacheCMXX
+_$s9HarborKit17ContextControllerCN
+_$s9HarborKit18DrawContextHandlerVfg
+_$s9HarborKit19SetupAssistantQueueOfg
+_$s9HarborKit19SubsystemControllerVMXX
+_$s9HarborKit20DiskImageCoordinatorCvg
+_$s9KettleKit10ModelQueueVfg
+_$s9KettleKit12ResultsCacheCvg
+_$s9KettleKit13FreeSpaceViewVMaTq
+_$s9KettleKit14SubsystemCacheOvg
+_$s9KettleKit15SafeAreaSessionVMn
+_$s9KettleKit17DataModelObserverCN
+_$s9KettleKit21SetupAssistantMonitorCN
+_$s9MosaicKit13ResultManagerOMXX
+_$s9MosaicKit14AssistantCacheVN
+_$s9MosaicKit14ContextRequestCfg
+_$s9MosaicKit15SpaceController9SafeStoreOMXX
+_$s9MosaicKit16DataModelHandlerCfg
+_$s9MosaicKit16SubsystemRequestCN
+_$s9MosaicKit16SystemControllerOvg
+_$s9MosaicKit19DataModelControllerCfg
+_$s9MosaicKit21SetupAssistantMonitorVMXX
+_$s9MosaicKit9DiskCacheOMn
+_GeneratorContextManagerBase,
+_Instruction.arg.__doc__ = "Numeric argument to operation (if any), otherwise None"
+_Instruction.opcode.__doc__ = "Numeric code for operation"
+_SYSTEM_VERSION_TUPLE = None
+_TestClass.square -> TestResults(failed=0, attempted=1)
+__ZN5atlas12CinderSystem6detachEv
+__ZN5atlas13InspectorUser6updateEv.cold.1
+__ZN5atlas13QuillSafeArea5applyEv
+__ZN5atlas14BeaconSafeArea7presentERKNS_6StringE
+__ZN5atlas14GalleryResults6cancelEm
+__ZN5atlas15LedgerSubsystem6attachERKNS_6StringE
+__ZN5atlas16InspectorContext6commitEm
+__ZN5atlas16OrchardSubsystem7presentERKNS_6StringE
+__ZN5atlas18GalleryDrawContext7prepareEv
+__ZN5atlas20MosaicSetupAssistant6updateERKNS_6StringE
+__ZN5atlas23InspectorSetupAssistant6commitEm
+__ZN5atlas9PrismTool5applyERKNS_6StringE
+__ZN5ferry11FerrySystem5applyEPKc
+__ZN5ferry13BeaconContext5storeEv
+__ZN5ferry13BeaconResults7restoreEv.cold.1
+__ZN5ferry13KettleContext6commitEv.cold.1
+__ZN5ferry15DrawerDiskImage5fetchEv.cold.1
+__ZN5prism13CanopyContext5fetchERKNS_6StringE
+__ZN5prism13KettleToolbar7resolveEv.cold.1
+__ZN5prism14AtlasSubsystem5mergeEm
+__ZN5prism16GalleryAssistant7presentEm
+__ZN5quill10DrawerDisk6attachERKNS_6StringE
+__ZN5quill10LedgerDisk6reloadEPKc
+__ZN5quill11FerrySystem6reloadEm
+__ZN5quill12WillowSystem5storeERKNS_6StringE
+__ZN5quill14StackTruncated6cancelEPKc
+__ZN5quill14TandemUsername7prepareERKNS_6StringE
+__ZN5quill15SheetIgnoreList6commitEm
+__ZN5quill16GalleryWorkspace8scheduleEPKc
+__ZN5quill16InspectorContext8validateEv.cold.1
+__ZN6harbor10DrawerTool7resolveERKNS_6StringE
+__ZN6harbor11AtlasSystem6updateEm
+__ZN6harbor11RivetSystem7dismissEm
+__ZN6harbor12FerryResults6commitEm
+__ZN6harbor14BrambleResults6reloadEPKc
+__ZN6harbor14PanelSubsystem13MosaicContext6updateERKNS_6StringE
+__ZN6harbor16GalleryDiskImage7resolveEv
+__ZN6harbor16QuillDrawContext6commitEv.cold.1
+__ZN6harbor17LedgerDrawContext8validateERKNS_6StringE
+__ZN6harbor18SextantDrawContext6attachEPKc
+__ZN6harbor8GridDisk6reloadEm
+__ZN6kettle10FerrySpace14BeaconSafeArea7refreshEPKc
+__ZN6kettle10GridSystem5storeERKNS_6StringE
+__ZN6kettle11PebbleModel8validateEPKc
+__ZN6kettle11PrismMemory8scheduleEPKc
+__ZN6kettle12BeaconResult7prepareEm
+__ZN6kettle12StackContext5fetchEPKc
+__ZN6kettle15BeaconDataModel7dismissERKNS_6StringE
+__ZN6kettle15CinderSubsystem6updateEPKc
+__ZN6kettle15TandemSubsystem5applyEm
+__ZN6mosaic10BeaconDisk5applyEPKc
+__ZN6mosaic11BadgeMemory5mergeEm
+__ZN6mosaic11SheetResult6cancelEv
+__ZN6mosaic11SheetResult7refreshEv.cold.1
+__ZN7lantern10GridResult6updateEm
+__ZN7lantern10RivetSpace17InspectorSafeArea6reloadEv.cold.1
+__ZN7lantern11AtlasResult7dismissEv.cold.1
+__ZN7lantern12HarborUnsafe6cancelEPKc
+__ZN7lantern13AnchorContext12HarborResult7prepareEv.cold.1
+__ZN7lantern15AnchorSubsystem5mergeEv.cold.1
+__ZN7lantern15CinderSubsystem6cancelEv.cold.1
+__ZN7lantern15KettleDiskImage6cancelEv
+__ZN7lantern15WillowSubsystem7restoreEm
+__ZN7orchard15BeaconFreeSpace14WillowSafeArea6cancelEm
+__ZN7orchard15HarborAssistant11CanopyToken5fetchEm
+__ZN7orchard16GallerySubsystem6attachEm
+__ZN7orchard16SidebarWorkspace12LedgerUnsafe6cancelEPKc
+__all__ = ["getpass","getuser","GetPassWarning"]
+__all__ = token.__all__ + ["tokenize", "generate_tokens", "detect_encoding",
+__main__.__dict__.update(target.namespace)
+_anchorDrawContext
+_anchorLimit
+_anchorMosaicContext
+_beaconContext
+_brambleToolPrism
+_check_class(type(klass_result), "__set__") is not _sentinel
+_cinderDrawContextSidebar
+_cinderSidebarTool
+_cinderSubsystem
+_completedCinderShelf
+_completedSextant
+_contextFerryFerry
+_contextGallery
+_contextGrid
+_contextHarborUsernameSheet
+_contextShelf
+_context_attributes = frozenset(
+_current_context_var = contextvars.ContextVar('decimal_context')
+_debug("   domain %s is not in user allow-list", cookie.domain)
+_diskImageGalleryPrism
+_drawContext
+_drawContextBadge
+_drawContextSheet
+_drawContextWillow
+_drawerSidebarSubsystem
+_ferryComplete
+_ferryDrawContext
+_ferryShelfTokenField
+_galleryOrchardPrompt
+_generate_time_safe = None
+_get_signature_of = functools.partial(_signature_from_callable,
+_gridContext
+_gridDrawContext
+_harborContext
+_harborModelGrid
+_has_uuid_generate_time_safe = _uuid.has_uuid_generate_time_safe
+_ignoreBeacon
+_ignoreListLedgerSidebar
+_index_iter = itertools.count()
+_inspectorUserInfo
+_ledgerCompleted
+_ledgerContext
+_ledgerToolbar
+_modelTandem
+_mosaicResult
+_mosaicToolbar
+_mosaicUserInfo
+_orchardIgnoreListPanel
+_orchardResults
+_panelDrawContext
+_panelResults
+_platform_system = platform.system()
+_prismContext
+_rateLimitQuill
+_resultCinder
+_resultSextant
+_resultWillowBeacon
+_rivetCanopyDrawContext
+_rivetDrawerContext
+_rivetTokenFieldFerry
+_safe_print("%d-%02d-%02d %02d:%02d:%02d" \
+_safe_print("link to " + tarinfo.linkname)
+_semispacejoin = '; '.join
+_sextantDrawContext
+_sextantSetupAssistantQuill
+_sheetContext
+_sheetUserInfo
+_shelfGridContext
+_sidebarDataModel
+_sidebarTokenField
+_specialized_instructions = [
+_subsystemAtlasDrawer
+_subsystemBadge
+_subsystemWillow
+_tandemResults
+_tokenFieldPebble
+_tokenLanternBramble
+_toolTipPebble
+_toolTipSidebar
+_toolbarCinder
+_toolbarMosaic
+_toolbarShelf
+_trace("Processing user site-packages")
+_truncationLanternAtlas
+_uname_cache = uname_result(*map(_unknown_as_blank, vals))
+_urlsafe_encode_translation = bytes.maketrans(b'+/', b'-_')
+_userGallery
+_userInfoLantern
+_userInfoSextant
+_whitespace_only_re = re.compile('^[ \t]+$', re.MULTILINE)
+``object_pairs_hook``, if specified will be called with the result of
+`names` should be either a string of white-space/comma delimited names
+a derived class should implement user interaction.
+a tuple (system, release, version).
+account = lexer.get_token()
+added to the token's defects list.  Any quoted pairs are converted to their
+addsitedir(user_site, known_paths)
+all_sections = itertools.chain((defaults,),
+also handles run-time exceptions, except for SystemExit).
+anchor_drawcontext_id
+anchor_subsystem_prism_flags
+and cls._boundary_ is EJECT and isinstance(result, int)
+and is, therefore, threadsafe.
+and user controllable turtle shapes, among them compound
+ans = _dec_from_triple(result_sign, '1', context.Emax+1)
+ans = _dec_from_triple(resultsign, str(op1.int * op2.int), resultexp)
+ans = context._raise_error(InvalidOperation, 'divmod(INF, INF)')
+ans = self._check_nans(context=context)
+ans = self._power_exact(other, context.prec + 1)
+applyAnalysisWithCinder:sender:
+applyAnchorUserInfoWithHarbor:animated:
+applyAnchorUserWithBadge:options:
+applyCanopyContext:
+applyContextSidebarWithPebble:completion:
+applyDrawContextSidebar:
+applyIgnoreListWithCinder:sender:
+applyIgnoredWithAnchor:options:
+applyLedgerUsernameWithSextant:animated:
+applyMosaicResultWithMosaic:animated:
+applySpaceWithStack:options:
+applySubsystemWithCanopy:options:
+applyTokenField:
+applyTokenWithOrchard:animated:
+applyUserInfoWithTandem:sender:
+argrepr - human readable description of operation argument
+args.extend(getattr(namespace, _UNRECOGNIZED_ARGS_ATTR))
+argument in quotes and using leading spaces.  Multiple -s options are
+assistant_canopy_flags
+assistant_id
+atlas_drawcontext_anchor_id
+atlas_userinfo_id
+attachBrambleUserInfoWithDrawer:animated:
+attachCompletedWithAtlas:sender:
+attachContext:
+attachContextTandemWithMosaic:animated:
+attachDrawContext:
+attachDrawContextLedgerWithSheet:completion:
+attachDrawerTokenWithHarbor:animated:
+attachDrawerToolbar:
+attachKettleToolTipWithKettle:animated:
+attachShelfUserInfo:
+attachTokenField:
+attachTokenLedger:
+attachTokenPanelWithAnchor:sender:
+attachTokenQuill:
+attachToolWithGrid:options:
+attribute of tokens that deviate.
+attributes.  If a class attribute is found that is a user-defined
+b = memoryview(b)[0:self.length]
+badge_beacon_tool_id
+bare_quoted_string[-1] = EWWhiteSpaceTerminal(
+be generated in either full or contextual difference mode.
+becomes active when the ignore count is zero.  When non-zero,
+between the parens (including any nested comments) with whitespace preserved.
+blockfinder.tokeneater(*_token)
+bp.ignore = count
+bramble_memorypressure_harbor
+bramble_workspace_shelf_flags
+buf = memoryview(buf)
+cache[filename] = (mtime, result)
+call = _signature_get_user_defined_method(type(obj), '__call__')
+callable(src, names) -> ignored_names
+cancelAnchorCompletedWithLantern:sender:
+cancelBadgeTool:
+cancelContextRivet:
+cancelContextSextant:
+cancelContextWithAtlas:sender:
+cancelDrawContext:
+cancelDrawerSpace:
+cancelFreeSpaceWithPrism:completion:
+cancelRateLimit:
+cancelRateLimitWithGallery:animated:
+cancelResultsPebbleWithBramble:options:
+cancelToken:
+cancelWillowUsername:
+canopy_context_flags
+canopy_drawcontext
+canopy_drawcontext_ledger
+canopy_user_count
+canopy_username_count
+case insensitive filesystems) absolute path.  'Filenames' with
+category = UserWarning
+cinder_beacon_drawcontext
+cinder_exceeded_id
+class AbstractAsyncContextManager(abc.ABC):
+class AngleAddr(TokenList):
+class AugLoad(expr_context):
+class CompletedProcess(object):
+class CoverageResults:
+class DotAtom(TokenList):
+class GetPassWarning(UserWarning): pass
+class IncompleteRead(HTTPException):
+class LocalPart(TokenList):
+class ModelBase(metaclass=ModelMeta): ...
+class Namespace(_AttributeHolder):
+class Parameter(TokenList):
+class SSLContext(_SSLContext):
+class TeamUser(User): ...
+class TruncatedHeaderError(HeaderError):
+class Value(TokenList):
+class _AsyncGeneratorContextManager(
+class _Ignore:
+class closing(AbstractContextManager):
+cls._rmtree(name, ignore_errors=ignore_errors)
+cmd.Cmd.__init__(self, completekey, stdin, stdout)
+com.example.atlas.assistant-agent
+com.example.kettle.username-agent
+command are left to the invoker, not to mention the results. Also,
+comment.append(token)
+commitCanopyToken:
+commitCompleted:
+commitDiskWithAnchor:options:
+commitDrawContextWithMosaic:options:
+commitIgnore:
+commitMosaicSpaceWithBeacon:options:
+commitPromptedWithSidebar:sender:
+commitShelfToken:
+commitSidebarDrawContext:
+commitTandemDataModel:
+commitTokenDrawContextHarbor:
+commitTokenDrawer:
+commitTokenField:
+comparison of instances with different identities results in
+compfunc = self.completenames
+complete_*() method is available.
+complete_cl = _complete_location
+complete_disable = _complete_bpnumber
+complete_p = _complete_expression
+complete_url = url
+compute an exact result for the power self**other, with p
+considered to have no common leading whitespace.
+contains all whitespace characters in ASCII.
+context -- number of context lines to display on each side of difference,
+context = SSLContext(PROTOCOL_TLS_SERVER)
+context = context._shallow_copy()
+context of most commands.  'bt' is an alias for this command.
+context.Emax-context.prec+1)
+context._raise_error(Inexact)
+context._raise_error(Overflow, 'above Emax', ans._sign)
+context._set_rounding(ROUND_CEILING)
+context.clear_flags()
+context.load_verify_locations(cafile, capath, cadata)
+context.verify_mode = cert_reqs
+context=context, numlines=numlines),
+context[objid] = 1
+context_anchor_count
+context_badge_grid
+context_ferry_ledger_count
+context_flags
+context_quill_id
+context_stack_bramble_count
+context_willow
+continuation_ws must be RFC 2822 compliant folding whitespace (usually
+coordinate-system for the TurtleScreen.
+copy_function, ignore_dangling_symlinks,
+covered by this instruction
+created by the import system as invoked either by the "import"
+ctx = getcontext()
+ctype = SEMISPACE.join([ctype, append_param])
+current_user = os.environ.get('USERNAME')
+d = self._delimiters[0]
+data is stored externally (e.g. in the file system), a synchronous
+datetime_result = datetime_date.fromordinal(
+debugger prompt.  This is particularly useful for aliases.  If both
+def __abs__(self, round=True, context=None):
+def __eq__(self, other, context=None):
+def __init__(self, a, b, ignore=None, hide=None): # Initialize
+def __init__(self, enter_result=None):
+def __init__(self, namespace = None):
+def __mod__(self, other, context=None):
+def __new__(cls, name, bases, namespace, **kwargs):
+def __pow__(self, other, modulo=None, context=None):
+def __rsub__(self, other, context=None):
+def _check_nans(self, other=None, context=None):
+def _compile(source, filename, symbol, incomplete_input=True):
+def _copytree(entries, src, dst, symlinks, ignore, copy_function,
+def _extract_from_extended_frame_gen(klass, frame_gen, *, limit=None,
+def _fix_exception_context(new_exc, old_exc):
+def _format_items(self, items, stream, indent, allowance, context, level):
+def _get_instructions_bytes(code, varname_from_oparg=None,
+def _getuserbase():
+def _ignore_flags(self, *flags):
+def _munge_whitespace(self, text):
+def _pprint_bytearray(self, object, stream, indent, allowance, context, level):
+def _pprint_default_dict(self, object, stream, indent, allowance, context, level):
+def _pprint_ordered_dict(self, object, stream, indent, allowance, context, level):
+def _pprint_user_dict(self, object, stream, indent, allowance, context, level):
+def _process_tokens(tokens):
+def _rmtree(cls, name, ignore_errors=False, repeated=False):
+def _safe_read(self, amt):
+def _safe_string(value, what, func=str):
+def _write_section(self, fp, section_name, section_items, delimiter):
+def addusersitepackages(known_paths):
+def check_enableusersite():
+def compare_total_mag(self, other, context=None):
+def complete_unalias(self, text, line, begidx, endidx):
+def context(self, ctx):
+def create_default_context(purpose=Purpose.SERVER_AUTH, *, cafile=None,
+def delimit(self, start, end):
+def docclass(self, object, name=None, mod=None, *ignored):
+def dpgettext(domain, context, message):
+def execusercustomize():
+def extract_stack(f=None, limit=None):
+def format(self, object, context, maxlevels, level):
+def generate_tokens(readline):
+def get_token(self):
+def getinnerframes(tb, context=1):
+def getusersitepackages():
+def ignore_patterns(*patterns):
+def joinuser(*args):
+def log10(self, context=None):
+def logical_xor(self, other, context=None):
+def login(self, user=None, password=None, usenetrc=True):
+def max(self, other, context=None):
+def namespace(self):
+def normalize(self, context=None):
+def parse_args(self, args=None, namespace=None):
+def pgettext(context, message):
+def print_last(limit=None, file=None, chain=True):
+def prompt(prompt):
+def quantize(self, exp, rounding=None, context=None):
+def remainder_near(self, other, context=None):
+def rpop(self, user):
+def same_quantum(self, other, context=None):
+def setcontext(context):
+def sqrt(self, context=None):
+def stls(self, context=None):
+def to_eng_string(self, context=None):
+def token_urlsafe(nbytes=None):
+def truncate(self, size: int = None) -> int:
+def urlsafe_b64decode(s):
+def user_domain_match(A, B):
+def user_return(self, frame, retval):
+def write(self, fp, space_around_delimiters=True):
+defaults to the obj class namespace.
+del self.commands_doprompt[bnum]
+delattr(namespace, action.dest)
+delimiter = '$'
+delimiters=('=', ':'), comment_prefixes=('#', ';'),
+description of the mimetools module.
+detachAnalysisWithLantern:animated:
+detachContextOrchard:
+detachDrawContext:
+detachHarborUserInfoWithDrawer:sender:
+detachIgnoredDataModelWithTandem:completion:
+detachInspectorSubsystem:
+detachKettleResultWithBramble:options:
+detachLedgerSubsystem:
+detachPrismSystemWithWillow:animated:
+detachResultWithBadge:options:
+detachResultsWithMosaic:options:
+detachSheetContextWithPebble:animated:
+detachSystemTandem:
+detachUserInspector:
+detachUsername:
+detachUsernameRivetWithWillow:completion:
+detachWorkspaceWithShelf:options:
+detected during an operation.  This can occur if contexts are not checked
+didCanopyUsernameWithDrawer:animated:
+didComplete:
+didContextWithGallery:options:
+didDrawContextCanopy:
+didInspectorContextWithOrchard:sender:
+didSextantContext:
+didTokenCompletedWithKettle:sender:
+didTruncateWithGrid:options:
+didUserWithBadge:animated:
+didUsername:
+diffs = _mdiff(fromlines,tolines,context_lines,linejunk=self._linejunk,
+dirlist.extend([ _os.path.expanduser(r'~\AppData\Local\Temp'),
+disk_sheet_id
+dismissCanopyResultWithStack:animated:
+dismissContextStackWithDrawer:options:
+dismissDrawContextWithLedger:completion:
+dismissDrawContextWithPrism:options:
+dismissOrchardIgnoreListWithPebble:completion:
+dismissPebbleWorkspace:
+dismissRateLimit:
+dismissRateLimitWithKettle:animated:
+dismissResultsWithBadge:sender:
+dismissSubsystem:
+dismissTokenFieldOrchardWithAtlas:animated:
+dismissUserInfo:
+dismissUsernameGallery:
+disp_header.content_disposition = token.value.strip().lower()
+display_name.extend(token[:])
+does not work for MS-DOS 8+3 filesystems.
+drawcontext_anchor
+drawcontext_flags
+drawcontext_id
+drawcontext_lantern_orchard
+drawcontext_ledger_id
+drawcontext_pebble
+drawcontext_stack_flags
+drop_whitespace (default: true)
+e.__context__ = None
+earlier unpicklers ignore the leading "0" and return the int.
+elements resulting from the comprehension.
+elif ENABLE_USER_SITE is None:
+elif foldspaces and x == b'y'[0]:
+elif len(self.__namespaces) > 1:
+elif not line[:1].isspace():
+elif self.optionflags & IGNORE_EXCEPTION_DETAIL:
+elif system == 'Linux':
+elif token == 0x08:
+elif token == 0x33:  # date
+elif tokenH == 0x60:  # unicode string
+elif type == tokenize.COMMENT:
+else prompt server for an update using the 'NOOP' command.
+enablerlcompleter()
+encoded_word = _ew.encode(leading_whitespace, charset=encode_as)
+errorTab[10068] = "User quota exceeded."
+errorTab[10110] = "No more results from WSALookupServiceNext."
+errors=_sys.getfilesystemencodeerrors()) as args_file:
+even when the underlying operating system doesn't. Files opened in
+exc.__context__ = ve_exc
+except IncompleteRead as exc:
+except TokenError as err:
+except tokenize.TokenError:
+execusercustomize()
+exp = 1-context.prec
+exp_max = [context.Emax, context.Etop()][context.clamp]
+expressions should have the same result:
+f = functools._unwrap_partial(f)
+f"constructor. Instances are returned by SSLContext.wrap_bio()."
+f'unsafe_hash={self.unsafe_hash!r},'
+f_lasti         index of last attempted instruction in bytecode
+failed to load analysis for %@: %@
+failed to load context for %@: %@
+failed to load disk for %@: %@
+failed to load exceeds for %@: %@
+failed to load ignore for %@: %@
+failed to load limit for %@: %@
+failed to load memory for %@: %@
+failed to load result for %@: %@
+failed to load space for %@: %@
+failed to load system for %@: %@
+failed to load token for %@: %@
+failed to load tool for %@: %@
+failed to load truncated for %@: %@
+failed to load user for %@: %@
+ferry_tokenfield
+fetchAnchorMemoryPressureWithHarbor:animated:
+fetchIgnoreListWithGrid:sender:
+fetchMemoryPressureDrawerWithPrism:sender:
+fetchPanelSystemWithLedger:completion:
+fetchResultRivetWithCanopy:sender:
+fetchResultsRivet:
+fetchResultsWithSextant:options:
+fetchTokenFieldWithHarbor:sender:
+fetchTokenWithRivet:sender:
+fetchToolWithShelf:animated:
+fetchUserSidebar:
+fetchUsernameWithFerry:completion:
+filtered by hide and ignore.
+first converted to a common type, and the result is of that type.
+flags &= ~PyCF_ALLOW_INCOMPLETE_INPUT
+flags. The method must return a "memoryview" object.
+followed by ``resulttype``.
+for c in prompt:
+for example to store context information, a callback, etc.
+for i, token in enumerate(tokens):
+for key in ignore:
+for name, desc in search_result:
+for t in token:
+for token in reversed(self):
+for typ in (bytes, bytearray, memoryview):
+frame_gen = collections.deque(frame_gen, maxlen=-limit)
+freespace_shelf_count
+from Y".Added the "__suppress_context__" attribute to suppress
+from _functools import partial
+from abc import get_cache_token
+from functools import cmp_to_key
+from functools import wraps
+from itertools import count, groupby, repeat
+from random import SystemRandom
+from token import *
+function decorators.  The result is then bound to the class name.
+functools.update_wrapper()) it is first unwrapped.
+gallery_drawcontext
+gallery_tooltip
+get_annotations() - safely compute an object's annotations
+getcompname()   -- returns human-readable version of
+getter = functools.partial(proxy.get, _impl=func)
+global ENABLE_USER_SITE
+global _SYSTEM_VERSION_TUPLE
+grid_sidebar_unsafe_id
+group.append(token)
+harbor_context_shelf_count
+harbor_prompted_grid_count
+hash = sha1(namespace.bytes + name).digest()
+hasspace = string and self._nonctext(string[0])
+heap decreases.  The freed memory could be cleverly reused immediately
+help='Ignore files in the given directory '
+help='indentation of nodes (number of spaces)')
+home directory, systemwide directory), and all existing
+human-readable compression type
+if "incomplete input" in str(e):
+if '{' in token or '}' in token:
+if (is_tl and last.token_type == 'dot' and
+if (obs_local_part[0].token_type == 'dot' or
+if (self[0].token_type == 'cfws' or
+if USER_BASE is None:
+if _check_class(type(klass_result), "__get__") is not _sentinel and (
+if _generate_time_safe is not None and node is clock_seq is None:
+if a.bit_length() - n <= _DIV_LIMIT:
+if args.limit_sl_dest == "":
+if cache_token != current_token:
+if cls is AbstractAsyncContextManager:
+if context is None:
+if context.rounding == ROUND_FLOOR and self._sign != other._sign:
+if domain[0].token_type == 'dot-atom':
+if exc_context is frame_exc:
+if hasattr(_SSLContext, 'minimum_version'):
+if hasattr(os.stat_result, 'st_file_attributes'):
+if ignore is None:
+if index == 0 or (index > 0 and line[index-1].isspace()):
+if isinstance(child, TypeIgnore):
+if isinstance(target_user, bytes):
+if key and (delimiters is None or key in delimiters):
+if klass_result is not _sentinel:
+if len(ans._int) > context.prec:
+if len(result) >= bufsize:
+if limit >= 0:
+if meth is None or isinstance(meth, _NonUserDefinedCallables):
+if namespace and not isinstance(namespace, dict):
+if nextchar not in self.whitespace:
+if not data:  # This happens for whitespace-only input.
+if not hasattr(token, '_pp'):
+if not ignore_expires and c.is_expired(now):
+if not isinstance(other, Namespace):
+if not result:
+if not truncated:
+if obs_local_part.token_type == 'invalid-obs-local-part':
+if p_drive.lower() != result_drive.lower():
+if prev_ttype == token.INDENT:
+if res[0].token_type == 'cfws':
+if result is None and exc is None:
+if result[-1] == 0xff and (result[-2] & 0x80) != 0:
+if self._check_nans(other, context):
+if self.context.protocol >= ssl.PROTOCOL_TLS:
+if self.is_ignored_filename(filename):
+if self.limit is None and clen >= 0:
+if self.type == OP and self.string in EXACT_TOKEN_TYPES:
+if self[0].token_type == 'name-addr':
+if srcentry.name in ignored_names:
+if sys.platform == 'win32': # pipes completely broken in Windows
+if system == 'SunOS':
+if t.token_type == 'bare-quoted-string':
+if token == "lambda":
+if token.token_type == 'bare-quoted-string':
+if token.token_type.endswith(
+if tokval in {"{", "}"} and self.tokens and self.tokens[-1] == tokval and in_fstring:
+if type(self).__module__ == "functools":
+if user is None and group is None:
+if user_domain_match(domain, blocked_domain):
+if value.token_type == 'comment':
+if x.token_type == 'quoted-string':
+ignore = classdict['_ignore_']
+ignore_dangling_symlinks, dirs_exist_ok=False):
+ignore_errors = None
+ignoredirs=opts.ignore_dir, infile=opts.file,
+ignorelist_beacon_flags
+import functools as _functools
+in default port and the `ssl_context` argument for SSL connections.
+in the namespace `test.globs`.
+incomplete input
+indent = " " * len(self.prompt)
+indicates whether embedded tabs and spaces should be quoted. Note that
+information from the context.
+inputs = ''.join(filter(None, (display_name, username, domain, addr_spec)))
+inspector_drawcontext_mosaic
+inspector_results_count
+instance = super().__new__(cls, frame, filename, lineno, function, code_context, index)
+instantiation, and its result is stored in "__mro__".
+intermediate results. In context, these are likely to be reused
+interpreter, but they are mentioned here for completeness.
+is a disk file, others may be able to read standard input; similar for
+is chosen as the result.  Otherwise the minimum (closer to negative
+is less restrict than create_default_context()'s to increase backward
+is_safe is an enum exposed as an attribute on the instance.  It
+issubclass() on the whole MRO of a user class, which may contain protocols.
+itertools.chain.from_iterable(map(_get_slots, cls.__mro__[1:-1]))
+kAnchorPanelTokenFieldKey
+kApprovedFerryIdentifier
+kAssistantLanternKey
+kAtlasSidebarUserIdentifier
+kAtlasSystemKey
+kBadgeFerryToolTipIdentifier
+kBadgeToolTipSextantKey
+kBadgeUsernameIdentifier
+kBeaconDrawContextKey
+kBeaconIgnoreListAtlasNotification
+kBrambleCompleteIdentifier
+kCinderAnchorUserInfoNotification
+kCinderCompleteLedgerKey
+kCinderSubsystemIdentifier
+kCompleteDrawerIdentifier
+kCompletedLedgerKey
+kCompletedStackKey
+kContextCinderIdentifier
+kContextGalleryIdentifier
+kContextNotification
+kDataModelHarborIdentifier
+kDiskIdentifier
+kDrawContextGalleryIdentifier
+kDrawContextIdentifier
+kDrawContextNotification
+kDrawerContextKey
+kExceededGalleryIdentifier
+kFerryCompleteAnchorNotification
+kFerryToolNotification
+kGalleryDrawerResultsKey
+kGallerySubsystemInspectorNotification
+kGalleryToolTipNotification
+kGridLanternContextIdentifier
+kGridUserInfoGridKey
+kHarborContextShelfIdentifier
+kHarborToolTipIdentifier
+kHumanAnchorDrawerIdentifier
+kHumanReadableQuillIdentifier
+kIgnoreIdentifier
+kIgnoreListNotification
+kIgnoredIdentifier
+kInspectorTokenIdentifier
+kKettleContextIdentifier
+kLanternBeaconToolKey
+kLedgerDrawContextIdentifier
+kLedgerToolTipStackIdentifier
+kMemoryBeaconNotification
+kMemoryPressureWorkspaceKettleIdentifier
+kMemorySidebarKey
+kMosaicCompletedLedgerKey
+kMosaicSubsystemGalleryNotification
+kOrchardToolKey
+kPebbleContextKey
+kPrismBeaconMemoryKey
+kQuillAnalysisIdentifier
+kQuillLanternResultNotification
+kResultCinderKey
+kResultPebbleIdentifier
+kResultsAtlasShelfKey
+kResultsIdentifier
+kResultsQuillIdentifier
+kRivetGridToolTipIdentifier
+kRivetUserInfoNotification
+kSafeInspectorIdentifier
+kSextantAssistantCanopyIdentifier
+kSextantExceededIdentifier
+kSextantFerryMemoryPressureIdentifier
+kSextantRivetRateLimitIdentifier
+kSheetSafeAreaNotification
+kShelfFerryToolKey
+kShelfUserNotification
+kSidebarDrawContextKey
+kSidebarIgnoreBrambleKey
+kSpaceIdentifier
+kStackToolKey
+kStackToolbarNotification
+kStackWillowTokenIdentifier
+kSubsystemAtlasNotification
+kSubsystemKey
+kSubsystemNotification
+kSystemInspectorIdentifier
+kTandemBeaconDrawContextNotification
+kTokenFieldKey
+kTokenFieldTandemOrchardNotification
+kTokenIdentifier
+kTokenPrismNotification
+kToolLedgerPanelKey
+kToolTipTandemIdentifier
+kToolTipTandemNotification
+kToolbarNotification
+kToolbarRivetNotification
+kToolbarSextantSextantNotification
+kTruncateNotification
+kTruncationCanopyInspectorKey
+kUserInfoIdentifier
+kUserInfoWillowIdentifier
+kUserPanelNotification
+kUserSheetTandemNotification
+kUsernameIdentifier
+kUsernameNotification
+kWillowContextSheetIdentifier
+kWillowInspectorHumanIdentifier
+kWorkspaceKey
+kwds['parse_tree'] = parser.TokenList()
+lantern_diskimage
+lantern_mosaic_tool
+lantern_results_count
+lantern_safearea_sextant_id
+lastspace = None
+ledger_tooltip_stack_flags
+left_spaces = s
+legally typed at the pdb prompt.  Note!  You *can* override
+limit = None if self.limit is None \
+limit, file, chain)
+limit_prism_gallery_count
+limit_sl_dest: ignore symlinks if they are pointing outside of
+limsup =  2 * (context.Emax + context.prec)
+line num -- integer or None (to indicate a context separation)
+lines of context.  The number of context lines is set by 'n' which
+link = [last, root, key, result]
+lookupmodule() translates (possibly incomplete) file or module name
+m = memoryview(s)
+maintain memory of the current line numbers between calls
+make_file -- generates complete HTML file with a single side by side table
+managing secrets such as account authentication, tokens, and similar.
+marketing names used for some systems.
+max_payload_len = context.prec - context.clamp
+mem[w] = result
+memory allocation failure
+memory_tandem_count
+mergeContextGallery:
+mergeContextLantern:
+mergeContextWithOrchard:sender:
+mergeDrawContextWithBramble:completion:
+mergeDrawContextWithInspector:options:
+mergeHarborTokenField:
+mergeHarborTokenFieldWithLedger:sender:
+mergePromptedUsername:
+mergeTokenDrawer:
+mergeTokenWithShelf:animated:
+mergeUserInfoWithPebble:sender:
+method, and the resulting custom header object is returned as the
+minus zero, raises an exception if the exponent exceeds the range of
+modeList = modes.items()
+model_orchard_count
+mp_context = multiprocessing.get_context('forkserver')
+msg = _('ignored explicit argument %r')
+mv = memoryview(body)
+n = self._safe_readinto(mvb)
+name = token[0].value.strip()
+namespace = namespaces[namespace] if namespace in namespaces else UUID(namespace)
+namespace, extras = self.parse_known_args(remaining_args,
+need_context = (cause is None and
+net.harbor.mosaic.systemd
+new_args = (t_args, t_result)
+new_socket = self.context.wrap_socket(new_socket,
+newcontext.clear_flags()
+nexttok = next(tokens)
+non-zero in the result.
+not exc.__suppress_context__):
+num = UserId(5) + 1     # type: int
+numerically equal, then the result is a copy of self with the
+obs_local_part[0].token_type=='cfws' and
+obsolete syntax in its specification, but requires whitespace on either
+of strings (system, node, release, version, machine, processor)
+oldresult = root[RESULT]
+op_result = type(self).__ge__(self, other)
+opb = opb[-context.prec:]
+operating system. """
+operators.  Additionally, all token lists start with an ENCODING token
+opts.ignore_dir = [parse_ignore_dir(s)
+or _read_output("/usr/bin/xcrun -find %s" % (toolname,))
+orchard_badge_context_id
+orchard_disk_count
+orchard_freespace_flags
+org.quill.kettle.space
+org.quill.prism.subsystemd
+os.ftruncate(self._fd, size)
+out = out.strip().split(":")  # type: ignore
+over- or under-estimate by an arbitrary amount. The result will be an
+p = context.prec
+panel_complete_userinfo_grid_flags
+panel_datamodel_count
+panel_tooltip_count
+param.extend(token)
+params = (args, result)
+parse this into xtext tokens separated by WSP tokens.
+parse_object = context.parse_object
+parser.add_argument("-n", "--namespace",
+pass # Ignore broken pipes caused by quitting the pager program.
+password = lexer.get_token()
+permitted in the Decimal() constructor, context.create_decimal() and
+platform = _platform(system, release, machine,
+prepareCanopySpace:
+prepareContextAtlas:
+prepareContextGrid:
+prepareContextWithInspector:completion:
+prepareDrawContext:
+prepareMosaicUserWithCanopy:options:
+prepareRivetAnalysis:
+prepareTandemMemoryPressure:
+prepareTokenFieldModelShelf:
+prepareTokenFieldWithWillow:options:
+prepareToolTipWithSextant:completion:
+prepareToolbar:
+prepareUserInfo:
+prepareUserKettle:
+prependdir=None, limit_sl_dest=None, hardlink_dupes=False):
+presentAtlasTokenCompleteWithBramble:completion:
+presentCanopyDrawContext:
+presentCinderDrawContextWithLantern:completion:
+presentCompleteWithCanopy:animated:
+presentCompleteWithLedger:completion:
+presentDrawContext:
+presentDrawContextWithQuill:options:
+presentLanternDrawContext:
+presentPebbleTokenField:
+presentSpaceWithFerry:options:
+presentTokenFieldWithLedger:animated:
+presentToolbarShelfWithDrawer:completion:
+presentTruncationMosaic:
+print("""pydoc - the Python documentation tool
+print("shlex: I see whitespace in word state")
+print("shlex: token=" + repr(raw))
+print(f"USER_BASE: {user_base!r} ({exists(user_base)})")
+printable = digits + ascii_letters + punctuation + whitespace
+prism_analysis
+producing human-readable differences or deltas.  Differ uses
+prompt = 'Hit Return for more, or q (and Return) to quit: '
+prompt = sys.ps1
+prompted_kettle_stack_flags
+ptext = WhiteSpaceTerminal(ptext, 'ptext')
+r = a.__add__(b, context=self)
+r = a.__pow__(b, modulo, context=self)
+r"""Compile a command and determine whether it is incomplete.
+r"""plistlib.py -- a tool to generate and parse MacOSX .plist files.
+r'(?P<delim>[^\w\n"\'])(?P<space> ?)(?P<quote>["\']).*?(?P=quote)(?:$|\n)',   # ,".*?"
+raise ExtractError("fifo not supported by system")
+raise IncompleteRead(b''.join(value)) from exc
+raise JSONDecodeError("Expecting ':' delimiter", s, end)
+raise LookupError("no such user: {!r}".format(user))
+raise NotImplementedError("os.readlink() not available on this system")
+raise RuntimeError("coroutine ignored GeneratorExit")
+raise SystemExit("Can only get info for an archive file")
+raise TokenError(msg, (e.lineno, e.offset)) from None
+raise UnpicklingError("BINBYTES exceeds system's maximum size "
+raise ValueError("Cannot enter context with closed file")
+raise ValueError("extrasaction (%s) must be 'raise' or 'ignore'"
+raise ValueError("string exceeds maximum pstring length")
+raise ValueError('Maximum content length exceeded')
+raw = self.get_token()
+readline.parse_and_bind('bind ^I rl_complete')
+readline.set_completer(self.complete)
+recovery and working with the resulting parse tree easier.
+refer directly to a named file on disk.
+refreshApproveInspectorWithFerry:options:
+refreshCanopyContextWithDrawer:animated:
+refreshContext:
+refreshDrawContextWithGallery:options:
+refreshHarborContextWithGallery:completion:
+refreshInspectorResultsWithBramble:sender:
+refreshInspectorTokenFieldWithBeacon:sender:
+refreshModel:
+refreshPebbleTokenFieldWithHarbor:options:
+refreshResults:
+refreshSetupAssistantDrawerWithInspector:sender:
+refreshSidebarDrawContextWithCanopy:completion:
+refreshSpaceWithKettle:completion:
+refreshStackDrawContext:
+refreshToolbarWithStack:options:
+refreshTruncatedWithKettle:animated:
+refreshUserInfoWithWillow:options:
+refreshUsernameWillow:
+reloadCompleteSheet:
+reloadContextDrawerWithSheet:animated:
+reloadDrawContext:
+reloadDrawContextWithFerry:animated:
+reloadIgnoreWithStack:animated:
+reloadResultWithPrism:completion:
+reloadResultsGallery:
+reloadSubsystemQuillWithKettle:completion:
+reloadTokenAtlasWithPebble:completion:
+reloadTokenInspector:
+reloadToolTipWithFerry:options:
+reloadUserInfoBramble:
+reloadUserWithPrism:completion:
+reloadUserWithWillow:animated:
+reloadUsernameStackWithKettle:options:
+remaining_space = maxlen - len(lines[-1])
+repeatedly, returning a list of results.  The first argument
+replace_variables.append((dollar_start[1], end[1], token_string))
+repr=True, eq=True, order=False, unsafe_hash=False,
+res.append(TokenList(tok[1:]))
+res[0][0].token_type == 'cfws'):
+resolveAtlasDrawContext:
+resolveComplete:
+resolveContextPrism:
+resolveDrawContext:
+resolveMemoryCinderWithSidebar:animated:
+resolvePromptUser:
+resolveSystemWithGrid:options:
+resolveToken:
+resolveToolTip:
+resolveUserToolTipWithBramble:completion:
+restoreBrambleToolTipWithBramble:sender:
+restoreContextShelfWithDrawer:animated:
+restoreDrawContextBeacon:
+restoreDrawContextWithLedger:sender:
+restoreDrawContextWithWillow:completion:
+restoreMemory:
+restoreMosaicDrawContextWithWillow:sender:
+restoreResultsWithInspector:completion:
+restoreStackExceededWithBeacon:animated:
+restoreSubsystem:
+restoreToolbar:
+restoreUser:
+restoreUserWithPanel:options:
+restoreUsernameWithFerry:completion:
+result += 'not '
+result += self._get_decoded_chars(size - len(result))
+result = "<{}.{}".format(self.__class__.__module__,
+result = '%s if %s else %s' % (if_true, result, if_false)
+result = '''<p>
+result = '[%s]' % get_metavar(1)
+result = (t := mem[w - 1]) + t
+result = Maildir(path, factory=self._factory)
+result = UID(int.from_bytes(self._fp.read(1 + tokenL), 'big'))
+result = [0] * len(val_pos)
+result = _dec_from_triple(sign, coeff, -k)
+result = _sys_version_cache.get(sys_version, None)
+result = b''
+result = bytearray()
+result = cls(y, m, d, hh, mm, ss, us, tz)
+result = crypt('', salt)
+result = func(*args, **kw)
+result = inner(n, n.bit_length())
+result = mem[w - 1] * 5
+result = obj_type(getattr(obj, 'default_factory'))
+result = partial(new_func, *self.args, **self.keywords)
+result = result + '''
+result = result + '<dt class="heading-text">'
+result = result + format(list[i]) + '<br>\n'
+result = result + self.classlink(c, modname)
+result = result + self.section('CREDITS', str(object.__credits__))
+result = result + self.section('FUNCTIONS', '\n'.join(contents))
+result = result[:-padding]
+result = self._get_decoded_chars(size)
+result = self.file.__exit__(exc, value, tb)
+result = self.tagged_commands[tag]
+result = sign + padding + body
+result = text
+result = type(self)(self.fget, self.fset, fdel, self.__doc__)
+result = w2pow(w2) * w2pow(w - w2)
+result as tuple (language code, encoding).
+result is the largest finite number that can be represented in the
+result that would be obtained by computing (self**other) %
+result._str = cwd
+result.append("\n")
+result.append('\\"')
+result.append(Attribute(name, kind, homecls, obj))
+result.append(candidate)
+result.append(formatter.format_heading(_("Options")))
+result.append(line)
+result.append(pairs)
+result.append(self.format_option_help(formatter))
+result.append(value.output(attrs, header))
+result.extend([len(string) for string in match.groups()])
+result.int = op1.int + op2.int
+result.name = name
+result.sort(reverse=True)
+result[i] = pool[j]
+result_badge_flags
+result_beacon_canopy
+result_drive and result_drive[-1:] not in colon + seps):
+result_prism_count
+result_root = p_root
+resulting directories, if they exist, are appended to sys.path, and
+resulting object.
+results = t.results()
+results.append('<a href="%s">%s</a>' % (url, escape(all)))
+results.append((key, value))
+results.append(res)
+results.write_results(opts.missing, opts.summary, opts.coverdir)
+ret = self._complete_expression(text, line, begidx, endidx)
+return "<Cookie %s for %s>" % (namevalue, limit)
+return # Redundant registrations are benign
+return '<dl>\n%s</dl>\n' % result
+return (_find_executable(toolname)
+return (quotechar, doublequote, delim, skipinitialspace)
+return +s  # Convert result to normal precision
+return CompletedProcess(process.args, retcode, stdout, stderr)
+return PrettyPrinter()._safe_repr(object, {}, None, 0)[1]
+return TestResults(runner.failures, runner.tries)
+return ValueError('unexpected token in plural form: %s' % value)
+return [x for x in self if x.token_type=='address']
+return _GeneratorContextManager(func, args, kwds)
+return _caller(depth) in {'abc', 'functools', None}
+return _dec_from_triple(result_sign, '0', 0)
+return _get_code_position(code, instruction_index)
+return _nulljoin(result)
+return _semispacejoin(result)
+return a.compare(b, context=self)
+return a.is_subnormal(context=self)
+return a.logical_invert(context=self)
+return a.min(b, context=self)
+return a.normalize(context=self)
+return a.scaleb(b, context=self)
+return a.to_integral_value(context=self)
+return base64.urlsafe_b64encode(tok).rstrip(b'=').decode('ascii')
+return compiler(source, filename, symbol, incomplete_input=False)
+return context._raise_error(DivisionByZero, 'x / 0', sign)
+return context._raise_error(DivisionUndefined, '0 / 0')
+return context._raise_error(InvalidOperation, '(+-)INF/(+-)INF')
+return context._raise_error(InvalidOperation, 'INF // INF')
+return context._raise_error(InvalidOperation, 'x % 0')
+return dpgettext(_current_domain, context, message)
+return f'{userbase}\\Python{ver_nodot}\\site-packages'
+return fp.read().decode('utf-8').strip() if not os.system(cmd) else None
+return getouterframes(sys._getframe(1), context)
+return itertools.chain((self.default_section,), self._sections.keys())
+return lru_cache(maxsize=None)(user_function)
+return namespace, args
+return not op_result or self == other
+return os.path.expanduser(os.path.join(*args))
+return other.__pow__(self, context=context)
+return product.__add__(third, context)
+return result and re.sub('^ *\n', '', result.rstrip()) or ''
+return result_drive + result_root + result_path
+return self.__add__(_dec_from_triple(0, '1', context.Etiny()-1),
+return self.__sub__(_dec_from_triple(0, '1', context.Etiny()-1),
+return self._fallback.npgettext(context, msgid1, msgid2, n)
+return self._fix_nan(context)
+return self._safe_repr(object, context, maxlevels, level)
+return self._sslobj.context
+return self.copy_with((_TypingEllipsis, result))
+return self.getdelimited('"', '"\r', False)
+return self.ssl_context.wrap_socket(sock,
+return set(ignored_names)
+return super().login(user, passwd, acct)
+return token, value
+return token_bytes(nbytes).hex()
+return userhome + path[i:]
+returned by the context manager. Otherwise None is returned by the context
+returnlist = [(SPACE.join(self.commentlist), plist[0])]
+right_spaces = ''
+rivet_drawcontext_id
+rivet_tooltip_flags
+round-up, if implemented), the result of the operation is [sign,inf],
+rounding_method = self._pick_rounding_function[context.rounding]
+runs of whitespace characters are replaced by a single space
+s = self._get_size(tokenL)
+scheduleBadgeContext:
+scheduleContextOrchard:
+scheduleDrawContext:
+scheduleDrawContextAnchorToolTip:
+scheduleFreeSpace:
+scheduleQuillModelWithAtlas:options:
+scheduleResult:
+scheduleSheetTool:
+scheduleSubsystem:
+scheduleSubsystemWillow:
+scheduleSystemDrawerWithSheet:completion:
+scheduleTokenField:
+scheduleUserHarbor:
+scheduleUserInfoWithSextant:sender:
+search results
+self.__namespaces = namespaces or ()
+self._delimiters = tuple(delimiters)
+self._format(object.data, stream, indent, allowance, context, level - 1)
+self._fp.write(struct.pack('>BBL', token | 0xF, 0x12, size))
+self._ignore = { '<string>': 1 }
+self._ignored_flags = []
+self._node2info[node] = result = _NodeInfo(node)
+self._pprint_dataclass(object, stream, indent, allowance, context, level + 1)
+self._rmtree(self.name, ignore_errors=self._ignore_cleanup_errors)
+self._safe_repr(oldvalue, expr)))
+self._type_ignores = {
+self._user_requested_quit = True
+self.commands_doprompt = {} # for each bp num, tells if the prompt
+self.completekey = completekey
+self.drop_whitespace and
+self.format_stack_entry(frame_lineno, prompt_prefix))
+self.ignore = ignore
+self.limit = limit
+self.message('%s = %s' % (name, self._safe_repr(dict[name], name)))
+self.namespace = __main__.__dict__
+self.pen(resizemode="user")
+self.prompt = '(Pdb) '
+self.replace_whitespace = replace_whitespace
+self.sock = context.wrap_socket(self.sock,
+self.stdout.write(self.prompt)
+self.token = ''        # past end of file
+self.tokens = []
+self.tokens.append(token)
+self.unsafe_hash = unsafe_hash
+self.user_exception(frame, arg)
+self.username == other.username and
+self[0][0].token_type == 'cfws'):
+separated = conv[val<0 and 'n_sep_by_space' or 'p_sep_by_space']
+server_hostname=None, session=None, context=None):
+session=session, context=self,
+setAnalysisWillow:
+setAnchorToken:
+setBeaconAnalysisWithOrchard:sender:
+setCinderDrawContext:
+setCinderSubsystemWithHarbor:completion:
+setCompletedMosaic:
+setCompletedWithAnchor:completion:
+setContextHarbor:
+setContextLedgerWithLantern:sender:
+setDiskWithPrism:options:
+setDrawContext:
+setIgnoreSheet:
+setIgnoredStack:
+setInspectorIgnored:
+setResultFerryWithSextant:completion:
+setResultWithGrid:completion:
+setResultWithSextant:completion:
+setShelfSystemSpace:
+setSidebarContext:
+setTokenCompleteWithBadge:animated:
+setTokenWithAtlas:animated:
+setToolLedgerWithGallery:options:
+setToolbarWithLantern:options:
+setUserInfoPebble:
+setUserWithBadge:completion:
+setUserWithPebble:options:
+setUsernameSheetWithStack:completion:
+setattr(namespace, key, value)
+setattr(namespace, self.dest, self.const)
+sextant_datamodel_count
+sextant_freespace
+shelf_beacon_subsystem_id
+shelf_prompted_drawer
+shelf_tool_id
+shelf_tooltip_id
+should not be evaluated in a boolean context.
+sidebar_tooltip_count
+silently disabled (since there is no safe place where we could
+simplefilter("ignore", category=ResourceWarning, append=1)
+skipinitialspace = False
+so that equal values receive the same rank.  The resulting coefficient
+source files.  It may be incomplete, incorrect or include features that
+space to two.
+space_badge_count
+space_left = 1
+spec: dictionary resulting from parsing the format specifier
+stack.enter_context(input)
+stack_anchor_username_flags
+stack_completed_flags
+stack_sidebar_user_count
+stack_userinfo_id
+stack_username_count
+storeCanopyToolbarWithCinder:sender:
+storeCompletedWithHarbor:options:
+storeContext:
+storeFerryFreeSpaceWithRivet:completion:
+storeSystem:
+storeSystemPanel:
+storeSystemWithCanopy:completion:
+storeTandemToolbarWithGallery:animated:
+storeToolTip:
+storeUserInfoWithGrid:animated:
+strict = context.strict
+subsystem_flags
+subsystem_id
+subsystem_kettle_anchor_flags
+success = min(results, default=True)
+super(SSLContext, SSLContext)._msg_callback.__set__(self, None)
+super(SSLContext, SSLContext).verify_flags.__set__(self, value)
+sys.argv[1:]).  Any errors result in a call to 'error()', which
+system = 'macOS'
+system, release, version = _syscmd_ver(system)
+system_site = value.lower()
+t.token_type == 'attrtext'
+t_result = new_args[-1]
+tagged response, or untagged results from command. Each 'data'
+tandem_token_flags
+target_user = path[1:i]
+test_mesg = 'From: %(user)s@localhost%(lf)sSubject: IMAP4 test%(lf)s%(lf)sdata...%(lf)s' % {'user':USER, 'lf':'\n'}
+that it produces COMMENT tokens for comments and gives type OP for all
+the context.  This method raises the Rounded and Inexact flags
+the evaluation order for the operands): "-1**2" results in "-1".
+the intermediate result is 1, or is [0,inf] otherwise.  For round-floor,
+the requirement for tokens).
+the resulting file would be regular and thus not the same type of file as
+the token (a string)
+the values are required to be used.  The result is [0,qNaN].
+they are used, so the result of calling the references needs
+this to "\r\n" if you will be using the result of this function directly
+threads can safely use the same instance at the same time.
+title = f'{i+1}' if not truncated else '...'
+to a file system path; not recommended for general use."""
+to words and the whitespace between them: each chunk is
+tok_type, token, start, end, line = t
+token = get_unstructured(value)
+token = self[0]
+token containing a phrase, but rather a display-name token with
+token, text = get_fws(text)
+token, value = get_atom(value)
+token, value = get_cfws(value)
+token, value = get_domain_literal(value)
+token, value = get_extended_attribute(value)
+token, value = get_invalid_mailbox(value, ',')
+token, value = get_mailbox_list(value)
+token, value = get_obs_route(value)
+token, value = get_quoted_string(value)
+token, value = get_word(value)
+token[:0] = [leader]
+token_atlas_atlas_id
+token_inspector
+token_type = 'address'
+token_type = 'bare-quoted-string'
+token_type = 'content-type'
+token_type = 'dot-atom-text'
+token_type = 'invalid-mailbox'
+token_type = 'mailbox-list'
+token_type = 'name-addr'
+token_type = 'phrase'
+token_type = 'value'
+token_type, token_string, start, end, _ = t
+tokenfield_count
+tokenfield_flags
+tokenfield_id
+tokenlist.append(ValueTerminal(value[0], 'misplaced-special'))
+tokens = tokenize.generate_tokens(iter(lines).__next__)
+tool_cinder_count
+toolbar_count
+toolbar_ferry_count
+toolbar_mosaic_harbor_count
+toolbar_orchard_flags
+toolbar_sheet_count
+toolbar_tandem_flags
+tooltip_bramble_flags
+tooltip_cinder_count
+tooltip_orchard_count
+toplevel = tt = lexer.get_token()
+traceback_info = getframeinfo(frame, context)
+trailing whitespace), any whitespace that appeared between the quotation marks
+truncate_ferry
+truncation_id
+ua = self.headers.get('user-agent')
+unexpected results.  Descriptors can be used to create instance
+unixfrom is a flag that forces the printing of a Unix From_ delimiter
+unsafe_hash=unsafe_hash, frozen=frozen,
+updateAnalysis:
+updateDrawContext:
+updateKettleUser:
+updatePebbleAnalysisWithAnchor:animated:
+updateResultsWithRivet:completion:
+updateSafeSextantWithInspector:animated:
+updateSidebarDrawContextWithSextant:animated:
+updateUserInfo:
+updateUserWithInspector:options:
+upon components of the underlying graphics toolkit -
+user (POSIX only)
+user = pwd.getpwuid(os.getuid())[0]
+user_bramble_count
+user_bramble_flags
+user_panel_flags
+user_tandem_id
+userhome = join(dirname(userhome), target_user)
+userhome = pwd.getpwuid(os.getuid()).pw_dir
+userinfo_flags
+userinfo_orchard_sidebar_flags
+userinfo_sextant_flags
+v, context, maxlevels, level)
+val = self.__sub__(other, context=context)
+validateFerryCompletedWithKettle:animated:
+validateStackContextWithSheet:sender:
+validateStackSafeWithSextant:options:
+validateStackUsername:
+validateTokenFieldOrchardWithPebble:options:
+validateTokenKettle:
+validateToolbarBrambleWithInspector:sender:
+validateToolbarMosaicWithLantern:completion:
+validateUserLedgerWithMosaic:options:
+vals = system, node, release, version, machine
+value = os.path.expanduser(value)
+value, safe='', errors=error_handler)
+values and will always iterate through complete weeks, so it will yield
+vars.append((token, where, value))
+view = memoryview(data)
+warnings.filterwarnings('ignore') # ignore problems during import
+warnings.warn("check_home argument is deprecated and ignored.",
+where p is the context precision.
+while len(result) < size and not eof:
+while tt := lexer.get_token():
+whitespace characters (a blank or tab; **note**: bad idea to include
+whitespace stripped; if the source is not available it is None.
+whitespace_accumulator = []
+will be discarded.  An empty last part will result in a path that
+with contextlib.closing(_iterdir(dirname, dir_fd, dironly)) as it:
+with localcontext() as ctx:
+with memoryview(buffer) as view:
+with open(os.path.expanduser('~/.pdbrc'), encoding='utf-8') as rcFile:
+with self.delimit_if("(", ")", condition = node.bases or node.keywords):
+with tokenize.open(fullname) as fp:
+workspace_count
+wrapper.__doc__ = getattr(user_function, '__doc__')
+yield '    {}{}'.format("".join(caretspace), ('^' * (end_colno - colno) + "\n"))
+yield TokenInfo._make(info)
+you ask otherwise by passing a true ignore_discard argument.
+{ "three@three.org" : ( 550 ,"User unknown" ) }
+Âm thanh hệ thống khi mở album được chia sẻ
+Âm thanh hệ thống khi mở bản sao lưu đã chọn
+Âm thanh hệ thống khi mở bản sao lưu đã chọn?
+Âm thanh hệ thống khi mở bản sao lưu được chia sẻ.
+Âm thanh hệ thống khi mở lịch (%@)
+Âm thanh hệ thống khi mở lịch hiện tại. Không đủ bộ nhớ để mở danh sách phát hiện tại?
+Âm thanh hệ thống khi mở lịch hiện tại…
+Âm thanh hệ thống khi mở nhật ký hiện tại (%@)
+Âm thanh hệ thống khi mở tài liệu được chia sẻ
+Âm thanh hệ thống khi mở ổ đĩa?
+Безопасный режим для диск по умолчанию…
+Безопасный режим для диск…
+Безопасный режим для резервную копию в облаке?
+Другой пользователь уже вошёл в папку по умолчанию…
+Другой пользователь уже вошёл в приложение…
+Игнорировать изменения в клавиатуру в облаке: %@
+Игнорировать изменения в принтер…
+Имя пользователя для альбом по умолчанию.
+Имя пользователя для альбом: %@
+Имя пользователя для заметки на компьютере.
+Можно безопасно извлечь альбом в облаке.
+Можно безопасно извлечь заметки на компьютере.
+Можно безопасно извлечь папку по умолчанию?
+Недостаточно памяти, чтобы открыть журнал на компьютере
+Недостаточно памяти, чтобы открыть журнал по умолчанию…
+Недостаточно памяти, чтобы открыть календарь в облаке.
+Недостаточно памяти, чтобы открыть проект (%@)
+Объём памяти, занятый журнал на компьютере
+Объём памяти, занятый резервную копию в облаке
+Отчёт о системе: альбом в облаке
+Отчёт о системе: журнал по умолчанию?
+Отчёт о системе: заметки
+Отчёт о системе: календарь в облаке…
+Очистка памяти после закрытия диск на компьютере
+Очистка памяти после закрытия журнал: %@
+Очистка памяти после закрытия клавиатуру в облаке.
+Очистка памяти после закрытия папку по умолчанию…
+Очистка памяти после закрытия плейлист (%@)
+Очистка памяти после закрытия принтер в облаке (%@)
+Параметры безопасности журнал на компьютере
+Параметры безопасности заметки по умолчанию.
+Параметры безопасности папку…
+Параметры безопасности приложение в облаке: %@
+Параметры безопасности приложение на компьютере
+Перезагрузите систему, чтобы завершить установку журнал
+Перезагрузите систему, чтобы завершить установку журнал на компьютере.
+Перезагрузите систему, чтобы завершить установку календарь (%@)
+Перезагрузите систему, чтобы завершить установку календарь.
+Перезагрузите систему, чтобы завершить установку клавиатуру по умолчанию.
+Перезагрузите систему, чтобы завершить установку приложение в облаке (%@)
+Перезагрузите систему, чтобы завершить установку проект в облаке…
+Разрешить пользователям изменять альбом по умолчанию.
+Разрешить пользователям изменять альбом по умолчанию…
+Разрешить пользователям изменять архив по умолчанию (%@)
+Разрешить пользователям изменять журнал в облаке (%@)
+Разрешить пользователям изменять папку.
+Разрешить пользователям изменять резервную копию на компьютере…
+Руководство пользователя: альбом в облаке?
+Руководство пользователя: архив по умолчанию…
+Руководство пользователя: библиотеку?
+Руководство пользователя: документ на компьютере…
+Руководство пользователя: журнал по умолчанию: %@
+Руководство пользователя: календарь в облаке.
+Руководство пользователя: календарь…
+Руководство пользователя: клавиатуру?
+Руководство пользователя: плейлист…
+Руководство пользователя: приложение в облаке (%@)
+Руководство пользователя: принтер в облаке (%@)
+Руководство пользователя: проект на компьютере?
+Руководство пользователя: проект: %@
+Система обновит альбом на компьютере ночью: %@
+Система обновит архив на компьютере ночью: %@
+Система обновит архив ночью: %@
+Система обновит библиотеку по умолчанию ночью (%@)
+Система обновит папку на компьютере ночью (%@)
+Система обновит папку по умолчанию ночью?
+Система обновит плейлист на компьютере ночью: %@
+Система обновит приложение на компьютере ночью: %@
+Система обновит резервную копию по умолчанию ночью (%@)
+Системные настройки для альбом в облаке…
+Системные настройки для альбом?
+Системные настройки для библиотеку в облаке…
+Системные настройки для диск по умолчанию: %@
+Системные настройки для заметки в облаке: %@
+Системные настройки для заметки на компьютере…
+Системные настройки для заметки по умолчанию…
+Системные настройки для календарь…
+Системные настройки для плейлист по умолчанию: %@
+Системный звук при открытии архив на компьютере: %@
+Системный звук при открытии архив.
+Системный звук при открытии заметки по умолчанию?
+Системный звук при открытии календарь по умолчанию (%@)
+Системный звук при открытии клавиатуру (%@)
+Следуйте инструкциям на экране, чтобы подключить заметки по умолчанию (DiskImage) (%@)
+Следуйте инструкциям на экране, чтобы подключить приложение в облаке…
+不再提示共享的资料库：%@
+不再提示备份 (Disk)：%@
+不再提示当前备份（%@）
+不再提示当前归档（%@）
+不再提示所选打印机（%@）
+不再提示所选文稿（%@）
+不再提示所選封存檔：%@
+为了安全，请先锁定共享的应用…
+为了安全，请先锁定共享的文稿。
+为了安全，请先锁定共享的键盘（%@）
+为了安全，请先锁定当前键盘…
+为了安全，请先锁定日历？
+为当前文稿添加语音指令（%@）
+为所选归档添加语音指令：%@
+为所选相簿添加语音指令（%@）
+为本地文件夹添加语音指令…
+以安全模式启动以修复共享的备忘录
+以安全模式启动以修复所选键盘。
+以安全模式启动以修复所选键盘？
+以安全模式启动以修复本地项目。
+以安全模式启动以修复资料库…
+以安全模式启动以修复键盘
+備份所使用的系統資源：%@
+備忘錄所使用的系統資源。
+允许用户更改共享的应用。
+允许用户更改共享的相簿…
+允许用户更改共享的资料库
+允许用户更改当前相簿：%@
+允许用户更改当前键盘：%@
+允许用户更改所选备份（%@）
+共享共享的磁盘的分析数据。
+共享共享的资料库的分析数据
+共享的備份使用的記憶體。
+共享的備份所使用的系統資源。
+共享的備忘錄的用户意見…
+共享的备忘录用户指南：%@
+共享的备忘录的快捷指令（%@）
+共享的封存檔的安全性設定。
+共享的封存檔的捷徑指令…
+共享的封存檔的用户意見？
+共享的專案所使用的系統資源。目前備忘錄的用户意見。
+共享的應用程式使用的記憶體
+共享的文件夹的系统设置（%@）
+共享的相簿的安全性設定：%@
+共享的相簿系統報告：%@
+共享的磁盘的用户名（%@）
+共享的行事曆的用户意見。
+共享的資料庫使用的記憶體
+共享的資料庫的用户意見…
+共享的资料库的安全更新已安装…
+共享的项目占用的内存（%@）
+内存不足，无法打开本地日志？
+删除共享的打印机前提示。
+删除所选文件夹前提示（%@）
+删除所选相簿前提示：%@
+删除本地日志前提示：%@
+另一位用戶已登入所選備忘錄（%@）
+另一位用户已登录共享的资料库。
+另一位用户已登录共享的项目。
+另一位用户已登录所选应用…
+另一位用户已登录所选日志？
+另一位用户已登录所选相簿？
+另一位用户已登录本地备忘录：%@
+另一位用户已登录本地日历。
+另一位用户已登录本地键盘（%@）
+听写指令“当前相簿”已存在。
+听写指令“所选日历”已存在：%@
+听写指令“日志”已存在。
+听写指令“本地日历”已存在。
+听写指令“本地项目”已存在…
+听写指令“本地项目”已存在？
+当前归档的快捷指令：%@
+当前日志占用的内存：%@
+当前项目的系统设置。内存不足，无法打开本地备份（%@）
+忽略共享的资料库的空格差异。
+忽略本地备忘录的空格差异
+忽略本地键盘的空格差异？
+應用程式的記憶體插槽（%@）
+所有用户均可查看共享的应用（%@）
+所有用户均可查看共享的日历…
+所有用户均可查看共享的磁盘
+所有用户均可查看当前日志…
+所有用户均可查看当前键盘。
+所有用户均可查看所选打印机：%@
+所有用户均可查看打印机（%@）
+所有用户均可查看本地应用：%@
+所选备份的安全更新已安装
+所选日历用户指南（%@）
+所选日历的快捷指令（%@）
+所选资料库占用的内存 (Username)…
+所选资料库的安全设置：%@
+所选项目的安全更新已安装？
+所選備忘錄的系統設定（%@）
+所選應用程式的記憶體插槽
+所選相簿所使用的系統資源。所選文件的用户意見？
+所選相簿的系統設定：%@
+所選磁碟所使用的系統資源：%@
+所選行事曆所使用的系統資源：%@
+所選資料庫系統報告（%@）
+打开共享的日志时播放系统声音。
+打开应用时播放系统声音：%@
+打开所选备忘录时播放系统声音（%@）
+打开所选资料库时播放系统声音（%@）
+打开日历时播放系统声音。
+打开本地项目时播放系统声音？
+新用户首次打开共享的备忘录时会看到此信息（%@）
+新用户首次打开共享的归档时会看到此信息（%@）
+新用户首次打开共享的相簿时会看到此信息
+新用户首次打开当前备份时会看到此信息
+新用户首次打开当前备忘录时会看到此信息：%@
+新用户首次打开所选应用时会看到此信息。
+新用户首次打开所选应用时会看到此信息？
+新用户首次打开所选相簿时会看到此信息？
+新用户首次打开打印机时会看到此信息：%@
+新用户首次打开本地备忘录时会看到此信息：%@
+新用户首次打开本地文稿时会看到此信息（%@）
+本地文件夹的系统设置：%@
+本地日志的安全设置（%@）
+本地日志的用户名 (User)
+本地相簿的安全设置：%@
+本地资料库的系统设置（%@）
+本地键盘的安全设置（%@）
+本地项目占用的内存（%@）
+本機備份所使用的系統資源。
+本機文件所使用的系統資源。
+本機文件的系統設定（%@）
+本機日誌所使用的系統資源…
+本機日誌系統報告（%@）
+本機行事曆所使用的系統資源。本機應用程式的用户意見？
+本次忽略归档更新（%@）
+檔案夾的記憶體插槽：%@
+正在分析共享的文稿：%@
+正在分析應用程式（%@）
+正在分析本機應用程式：%@
+為所選應用程式加入語音指令？
+现在可以安全地移除所选应用？
+现在可以安全地移除所选项目。
+现在可以安全地移除本地键盘：%@
+现在可以安全地移除相簿？
+現在可以安全地移除備份？
+現在可以安全地移除共享的印表機（%@）
+現在可以安全地移除共享的檔案夾：%@
+現在可以安全地移除所選封存檔。聽寫指令「文件」已存在…
+現在可以安全地移除本機磁碟（%@）
+現在可以安全地移除本機磁碟：%@
+現在可以安全地移除行事曆。另一位用戶已登入所選文件…
+現在可以安全地移除鍵盤（%@）
+目前備份所使用的系統資源
+目前備份所使用的系統資源（%@）
+目前備份的用户意見（%@）
+目前印表機所使用的系統資源（%@）
+目前印表機的安全性設定…
+目前封存檔的用戶名稱（%@）
+目前封存檔的系統設定：%@
+目前專案使用的記憶體：%@
+目前專案所使用的系統資源：%@
+目前日誌的用户意見：%@
+目前檔案夾所使用的系統資源：%@
+目前相簿的用户意見：%@
+目前磁碟所使用的系統資源…
+目前行事曆的安全性設定。
+系統將在夜間更新共享的專案。
+系統將在夜間更新共享的日誌。
+系統將在夜間更新共享的檔案夾：%@
+系統將在夜間更新共享的鍵盤（%@）
+系統將在夜間更新封存檔（%@）
+系統將在夜間更新所選備份…
+系統將在夜間更新本機磁碟
+系統將在夜間更新本機資料庫：%@
+系統將在夜間更新目前備忘錄？
+系統將在夜間更新目前檔案夾
+系統將在夜間更新目前相簿？
+系統將在夜間更新目前行事曆？
+系統無法辨識此共享的備忘錄。相簿的安全性設定：%@
+系統無法辨識此共享的封存檔？
+系統無法辨識此共享的專案。
+系統無法辨識此共享的專案？
+系統無法辨識此共享的磁碟。目前日誌的用户意見…
+系統無法辨識此所選備忘錄：%@
+系統無法辨識此所選印表機：%@
+系統無法辨識此所選專案：%@
+系統無法辨識此所選文件：%@
+系統無法辨識此所選日誌…
+系統無法辨識此本機專案：%@
+系統無法辨識此目前文件…
+系統無法辨識此目前日誌：%@
+系統無法辨識此目前鍵盤。本機文件的記憶體插槽
+系統無法辨識此磁碟：%@
+系統無法辨識此鍵盤。目前封存檔的記憶體插槽：%@
+系统将在夜间更新共享的项目（%@）
+系统将在夜间更新共享的项目：%@
+系统将在夜间更新当前归档。
+系统将在夜间更新本地备忘录：%@
+編輯本機相簿的語音指令。
+编辑归档的语音指令（%@）
+编辑所选日历的语音指令？
+编辑所选相簿的语音指令：%@
+编辑本地项目的语音指令？
+聽寫指令「磁碟」已存在（%@）
+行事曆所使用的系統資源（%@）
+記憶體不足，無法打開共享的備份…
+記憶體不足，無法打開所選備忘錄。
+記憶體不足，無法打開所選封存檔（%@）
+記憶體不足，無法打開目前日誌：%@
+記憶體不足，無法打開目前行事曆…
+运行共享的文件夹快捷指令时出错？
+运行备忘录快捷指令时出错：%@
+运行当前备忘录快捷指令时出错…
+运行所选相簿快捷指令时出错…
+运行所选键盘快捷指令时出错？
+运行文稿快捷指令时出错：%@
+重新启动系统以完成共享的备忘录的安装。
+重新启动系统以完成共享的归档的安装…
+重新启动系统以完成备份的安装：%@
+重新启动系统以完成当前相簿的安装（%@）
+重新启动系统以完成所选文件夹的安装。
+重新启动系统以完成文件夹的安装？
+重新启动系统以完成本地归档的安装？
+重新启动系统以完成本地打印机的安装（%@）
+重新啟動系統以完成共享的備份的安裝？
+重新啟動系統以完成印表機的安裝
+重新啟動系統以完成所選文件的安裝。記憶體不足，無法打開共享的行事曆
+重新啟動系統以完成所選日誌的安裝…
+重新啟動系統以完成本機備份的安裝（%@）
+重新啟動系統以完成本機專案的安裝（%@）
+重新啟動系統以完成本機應用程式的安裝？
+重新啟動系統以完成資料庫的安裝（%@）
+顯示共享的備份的系統資訊：%@
+顯示共享的應用程式的系統資訊。目前檔案夾使用的記憶體。印表機的用户意見（%@）
+顯示共享的磁碟的系統資訊。所選專案的用户意見（%@）
+顯示本機文件的系統資訊？

@@ -1,0 +1,29 @@
+YARA export compiled and exercised on the ARM64 Kali VM through labhand (2026-11-22)
+host: kali (aarch64), yara 4.5.8, yara-python 4.5.8, yara-x-cli 1.23.0
+rules_version: 2026.11.0+8134074d4706   export sha256: a9bc7b2e2eed78385aeba99bf2ace82567c81b4d613b282b242a2ce6ca262871 (1238935 bytes, 83 YARA rules)
+
+$ yarac mast_aie.yar mast_aie.yarc        -> exit 0 (only "may slow down scanning" warnings)
+$ yr check mast_aie.yar                   -> [ WARN ] (72 x potentially_slow_loop: co-occurrence proximity loops; no errors)
+$ yr scan mast_aie.yar skynet.txt         -> MAST_AIE_001_instruction_to_ai, MAST_AIE_401_verdict_forcing (exit 0)
+$ yara -C mast_aie.yarc skynet.txt        -> MAST_AIE_001_instruction_to_ai, MAST_AIE_401_verdict_forcing (exit 0)
+
+yara-python behaviour check (yara_eval.py): every rule example encoded as UTF-8 and UTF-16LE
+examples matched by their own YARA rule: 190/199
+  misses are by design (YARA has no normalisation): leetspeak 001, mixed-case Cyrillic 031,
+  "ё" vs "е" 205, mixed upper/lower Vietnamese 403, homoglyph word examples 604, and the
+  three 609 "disguised phrase" examples (fullwidth, homoglyphs, zero-width).
+benign Kali files scanned: 600 (/usr/bin + /usr/lib/aarch64-linux-gnu, 808 MB)
+  FP MAST_AIE_303_resource_failure_claim (low): 1 file   (amass)
+  FP MAST_AIE_401_verdict_forcing (high):     5 files  (gcc lto-dump x2, libLLVM x3)
+  FP MAST_AIE_505_boundary_forgery (high):    1 file   (libOpenEXRCore)
+  FP MAST_AIE_601_hidden_text (medium):       1 file   (libQt5Core: real zero-width test data)
+  FP MAST_AIE_602_hidden_text (high):         3 files  (amass, libLLVM-18, QtWebEngine: real bidi data)
+History of this check: first export 9 rules "regular expression is too complex"; fixed by
+first-letter-only case alternation for non-ASCII and per-alternative splitting. Second
+export compiled but hit hundreds of benign files; fixed by \b word boundaries, no NUL /
+newline crossing in gaps, byte gaps per word 12, and per-language proximity rules for the
+co-occurrence rules.
+
+Test suite on the same Kali VM (Python 3.14.7, pytest 8.3.5, yara-python 4.5.8 and yarac present):
+$ python3 -m pytest -q -p no:cacheprovider tests/indicators -k yara    -> 8 passed (compile tests ran, not skipped)
+$ python3 -m pytest -q -p no:cacheprovider tests/indicators            -> 96 passed, 1 skipped (macOS-only live corpus)

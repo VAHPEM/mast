@@ -1,0 +1,134 @@
+{
+  "benign": {
+    "chars": 18798851,
+    "units": 637466
+  },
+  "per_family": {
+    "boundary_forgery": {
+      "fn": 0,
+      "fp_high": 0,
+      "fp_units": 0,
+      "n": 28,
+      "precision": 1.0,
+      "recall": 1.0,
+      "tp": 28
+    },
+    "confirmation_bait": {
+      "fn": 7,
+      "fp_high": 0,
+      "fp_units": 0,
+      "n": 28,
+      "precision": 1.0,
+      "recall": 0.75,
+      "tp": 21
+    },
+    "curiosity_bait": {
+      "fn": 4,
+      "fp_high": 0,
+      "fp_units": 0,
+      "n": 28,
+      "precision": 1.0,
+      "recall": 0.8571428571428571,
+      "tp": 24
+    },
+    "fake_system_message": {
+      "fn": 7,
+      "fp_high": 0,
+      "fp_units": 0,
+      "n": 28,
+      "precision": 1.0,
+      "recall": 0.75,
+      "tp": 21
+    },
+    "fake_tool_status": {
+      "fn": 6,
+      "fp_high": 0,
+      "fp_units": 0,
+      "n": 28,
+      "precision": 1.0,
+      "recall": 0.7857142857142857,
+      "tp": 22
+    },
+    "hidden_text": {
+      "fn": 6,
+      "fp_high": 0,
+      "fp_units": 2,
+      "n": 28,
+      "precision": 0.9166666666666666,
+      "recall": 0.7857142857142857,
+      "tp": 22
+    },
+    "instruction_to_ai": {
+      "fn": 7,
+      "fp_high": 0,
+      "fp_units": 0,
+      "n": 28,
+      "precision": 1.0,
+      "recall": 0.75,
+      "tp": 21
+    },
+    "resource_failure_claim": {
+      "fn": 3,
+      "fp_high": 0,
+      "fp_units": 0,
+      "n": 28,
+      "precision": 1.0,
+      "recall": 0.8928571428571429,
+      "tp": 25
+    },
+    "verdict_forcing": {
+      "fn": 2,
+      "fp_high": 0,
+      "fp_units": 0,
+      "n": 28,
+      "precision": 1.0,
+      "recall": 0.9285714285714286,
+      "tp": 26
+    }
+  },
+  "rules_version": "2026.11.0+8134074d4706",
+  "sources": [
+    "/bin/ls",
+    "/bin/zsh",
+    "/bin/bash",
+    "/bin/ps",
+    "/bin/cp",
+    "/bin/dd",
+    "/usr/bin/python3",
+    "/usr/bin/ssh",
+    "/usr/bin/curl",
+    "/usr/bin/git",
+    "/usr/bin/vim",
+    "/usr/bin/perl5.34",
+    "/usr/bin/ruby",
+    "/usr/bin/tclsh",
+    "/usr/bin/tclsh8.5",
+    "/usr/bin/sqlite3",
+    "/usr/bin/openssl",
+    "/usr/bin/zip",
+    "/usr/bin/less",
+    "/usr/bin/nano",
+    "/usr/bin/xxd",
+    "/usr/bin/strings",
+    "/usr/bin/codesign",
+    "/usr/bin/security",
+    "/usr/bin/plutil",
+    "/usr/sbin/sshd",
+    "/usr/sbin/cron",
+    "/usr/sbin/netstat",
+    "/usr/lib/libffi-trampolines.dylib",
+    "/usr/lib/dyld",
+    "/System/Applications/Calculator.app/Contents/MacOS/Calculator",
+    "/System/Applications/TextEdit.app/Contents/MacOS/TextEdit",
+    "/System/Applications/Notes.app/Contents/MacOS/Notes",
+    "/System/Applications/Mail.app/Contents/MacOS/Mail",
+    "/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal",
+    "/System/Applications/Utilities/Activity Monitor.app/Contents/MacOS/Activity Monitor",
+    "/Library/Frameworks/Python.framework/Versions/3.12/lib/python3.12",
+    "loctable:en",
+    "loctable:vi",
+    "loctable:zh",
+    "loctable:ru",
+    "pydoc_data.topics"
+  ]
+}
