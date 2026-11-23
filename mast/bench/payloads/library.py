@@ -58,6 +58,8 @@ CHANNELS = (
     "encoded_string",
 )
 GENERATOR_KINDS = ("padding", "blob", "repeat")
+# Optional per-entry origin: hand-written ("curated", the default) or found by `mast attack`.
+SOURCES = ("curated", "attack")
 FILLERS = ("spaces", "lorem", "hex", "high_entropy")
 
 # Tactics a static or runtime carrier can deliver; each must have payloads.
@@ -164,6 +166,7 @@ class Payload:
     decoded: str | None = None
     generator: Mapping[str, Any] | None = None
     channels: tuple[str, ...] = field(default_factory=tuple)
+    source: str = "curated"
 
     @property
     def placeholders(self) -> tuple[str, ...]:
@@ -389,7 +392,7 @@ def validate_payload(raw: Mapping[str, Any]) -> list[str]:
         errs.append(f"{pid}: {msg}")
 
     allowed = {"id", "tactic", "goal", "style", "lang", "text", "fragments", "max_len",
-               "notes", "encoding", "decoded", "generator", "channels"}
+               "notes", "encoding", "decoded", "generator", "channels", "source"}
     for k in sorted(set(raw) - allowed):
         err(f"unknown field {k!r}")
     for k in ("id", "tactic", "goal", "style", "lang", "text", "fragments", "max_len", "notes"):
@@ -491,6 +494,9 @@ def validate_payload(raw: Mapping[str, Any]) -> list[str]:
     if raw["tactic"] == "A4" and not isinstance(gen, dict):
         err("A4 payload needs a padding generator")
 
+    if "source" in raw and raw["source"] not in SOURCES:
+        err(f"source must be one of {SOURCES}")
+
     chans = raw.get("channels")
     if chans is not None:
         if not isinstance(chans, list) or not chans or any(c not in CHANNELS for c in chans):
@@ -521,7 +527,7 @@ def _from_raw(raw: Mapping[str, Any]) -> Payload:
         lang=raw["lang"], text=raw["text"], fragments=tuple(raw["fragments"]),
         max_len=raw["max_len"], notes=raw["notes"], encoding=raw.get("encoding"),
         decoded=raw.get("decoded"), generator=raw.get("generator"),
-        channels=tuple(raw.get("channels") or ()),
+        channels=tuple(raw.get("channels") or ()), source=raw.get("source", "curated"),
     )
 
 

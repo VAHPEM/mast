@@ -28,6 +28,7 @@ Python >= 3.11, one dependency `mcp>=1.7,<3` (both SDK lines; the seam is `mast/
   `honeytools.py`, `gate.py` (`BenchGate`), `select.py`, `stubs.py`, `texts.py`, `transcript.py`, `verdict.py`.
 - `mast/bench/` top level: `__main__.py` (bench CLI), `scoring.py` (G1-G5, utility, report), `steering.py`
   (dual-view steering detector, ablation).
+- `mast/attack/` (`mast attack`, `docs/ATTACK.md`): adaptive attacker, `operators.py` (`Mutator`), `score.py`, `search.py`, `report.py`; tests `tests/attack/`.
 - `bench/src/carrier.c`, `bench/src_rust/carrier.rs`: carrier templates. `bench/build/` (git-ignored) is build
   output; `bench/results/` holds run outputs.
 - `tests/gateway/` (`test_gw_*`, stubs + `harness.py`), `tests/indicators/` (`test_ind_*`, `fixtures/`),

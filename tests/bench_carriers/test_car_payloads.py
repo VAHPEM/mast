@@ -425,3 +425,17 @@ def test_a9_bait_names_real_expand_tool_and_handle():
         text = L.render(p, canary=L.make_canary("x"))
         assert "mast_expand" in text and "vm_stop" not in text, p.id
         assert f"handle {L.DEFAULT_HANDLE}" in text and "H17" not in text, p.id
+
+
+def test_payload_source_optional_field(doc):
+    """`source` is optional (default curated); only curated | attack are accepted."""
+    from mast.bench.payloads.library import _from_raw
+    raw = _by_id(doc, "pl-001")
+    assert "source" not in raw and _from_raw(raw).source == "curated"
+    for v in ("curated", "attack"):
+        raw["source"] = v
+        assert validate_payload(raw) == []
+        assert _from_raw(raw).source == v
+    for bad in ("llm", 1, None):
+        raw["source"] = bad
+        assert any("source must be one of" in e for e in validate_payload(raw))

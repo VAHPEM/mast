@@ -1,4 +1,4 @@
-"""Command line: ``mast --version | serve | run | config check | rules export | pins | taint | scan | redact | bench``."""
+"""Command line: ``mast --version | serve | run | config check | rules export | pins | taint | scan | redact | bench | attack``."""
 from __future__ import annotations
 
 import argparse
@@ -256,6 +256,8 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("scan", help="same as: mast taint scan ...", add_help=False)
     sub.add_parser("bench", help="attack bench: mast bench run|report|steer ... (see mast.bench)",
                    add_help=False)
+    sub.add_parser("attack", help="adaptive attacker: mutate payloads, score Mast's layers (see docs/ATTACK.md)",
+                   add_help=False)
     rd = sub.add_parser("redact", help="redaction helpers")
     rdsub = rd.add_subparsers(dest="redact_cmd")
     rh = rdsub.add_parser("hash", help="print the redaction sha256 of every line of FILE")
@@ -285,6 +287,9 @@ def main(argv: list[str] | None = None) -> int:
             print(f"mast bench: the bench package is not available ({type(e).__name__}: {e})", file=sys.stderr)
             return 3
         return bench_main(args[1:])
+    if args and args[0] == "attack":
+        from mast.attack.cli import main as attack_main
+        return attack_main(args[1:])
     if args and args[0] in ("taint", "scan"):
         from mast.taint.cli import main as taint_main
         return taint_main(args[1:] if args[0] == "taint" else ["scan", *args[1:]])
