@@ -45,7 +45,7 @@ def test_cli_config_check_reports_collision_and_dead_upstream(tmp_path):
     r = run_mast("config", "check", str(p))
     assert r.returncode == 1
     assert "upstream gone: FAILED" in r.stdout
-    assert "tool name collision: 'echo'" in r.stdout
+    assert "ERROR: tool name collision: beta.echo: exposed name 'echo' collides with a tool of another upstream" in r.stdout
 
 
 def test_cli_config_check_invalid_policy(tmp_path):
@@ -86,8 +86,10 @@ def test_cli_example_labhand_policy_is_valid():
     lab = p.upstreams["labhand"]
     assert lab.default_channel == "untrusted"
     assert lab.tools["vm_status"].channel == "trusted"
-    cq = {n for n, r in lab.tools.items() if r.consequential}
-    assert cq == {"vm_stop", "vm_start", "vm_revert", "vm_snapshot", "upload_file", "download_file", "job_start"}
+    assert lab.default_consequential is True and lab.trust_upstream_meta is False
+    not_cq = {n for n, r in lab.tools.items() if r.consequential is False}
+    assert not_cq == {"read_file", "win_windows", "win_ui_tree", "linux_ui_tree", "vm_status", "linux_capa",
+                      "linux_yara", "linux_vol", "win_screenshot", "linux_ui_screenshot", "job_poll"}
     assert not [n for n, r in lab.tools.items() if r.channel == "trusted" and n != "vm_status"]
 
 
@@ -133,10 +135,13 @@ def test_policy_defaults_and_expansion(monkeypatch):
 def test_policy_channel_precedence():
     meta_t = {"io.mast/channel": "trusted"}
     assert resolve_channel(ToolRule(channel="untrusted"), meta_t, "trusted") == ("untrusted", "policy")
-    assert resolve_channel(ToolRule(), meta_t, "untrusted") == ("trusted", "meta")
+    # The upstream's own "trusted" claim does not beat the operator's default without opt-in.
+    assert resolve_channel(ToolRule(), meta_t, "untrusted") == ("untrusted", "upstream_default")
+    assert resolve_channel(ToolRule(), meta_t, "untrusted", True) == ("trusted", "meta")
+    assert resolve_channel(None, {"io.mast/channel": "untrusted"}, "trusted") == ("untrusted", "meta")
     assert resolve_channel(None, {"io.mast/channel": "TRUSTED"}, None) == ("untrusted", "secure_default")
     assert resolve_channel(None, {}, "trusted") == ("trusted", "upstream_default")
     assert resolve_channel(None, None, None) == ("untrusted", "secure_default")
-    assert resolve_consequential(None, {"io.mast/consequential": "true"}) == (False, "default")
+    assert resolve_consequential(None, {"io.mast/consequential": "true"}) == (True, "secure_default")
     assert resolve_consequential(None, {"io.mast/consequential": True}) == (True, "meta")
     assert resolve_consequential(ToolRule(consequential=False), {"io.mast/consequential": True}) == (False, "policy")

@@ -7,3 +7,79 @@ except for the contents of the premium/ directory, which are dual-licensed
 
 Mast uses the official Model Context Protocol Python SDK (package "mcp", MIT License)
 at run time; it is a dependency, not bundled.
+
+Third-party attributions (indicator rules in mast/indicators/rules/; details and what was
+reused: docs/research/prior-art-indicators.md). Copyright lines as found in each upstream
+repository's licence file on 2026-11-22.
+
+- Vigil (https://github.com/deadbits/vigil-llm), Apache License 2.0.
+  Copyright 2023 Adam M. Swanda.
+  Word lists of the InstructionBypass YARA rule and strings of the SystemInstructions rule
+  were adapted into Mast indicator rules MAST-AIE-001, 102 and 501.
+
+- Rebuff (https://github.com/protectai/rebuff), Apache License 2.0.
+  Copyright 2023 The Rebuff AI Authors (Protect AI).
+  Verb/adjective/object word lists of detect_pi_heuristics.py were adapted into MAST-AIE-001.
+
+- NOVA (https://github.com/Nova-Hunting/nova-framework and
+  https://github.com/Nova-Hunting/nova-rules), MIT License.
+  Copyright (c) 2024 Thomas Roccia (nova-framework); Copyright (c) 2025 Thomas Roccia (nova-rules).
+  Hidden-Unicode ranges and phrasing ideas were used for detectors 601/603 and rule 002.
+  The MIT License requires this notice: Permission is hereby granted, free of charge, to any
+  person obtaining a copy of this software and associated documentation files (the
+  "Software"), to deal in the Software without restriction, including without limitation the
+  rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of
+  the Software, and to permit persons to whom the Software is furnished to do so, subject to
+  the following conditions: The above copyright notice and this permission notice shall be
+  included in all copies or substantial portions of the Software. THE SOFTWARE IS PROVIDED
+  "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE
+  WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO
+  EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+  LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
+  CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+Unicode data (mast/taint/_confusables.py, generated from Unicode UTS #39 confusables.txt by
+mast/taint/_confusables_gen.py; source data: confusables.txt, Date: 2026-08-06, (c) 2026 Unicode, Inc.).
+Used under the Unicode License v3 (https://www.unicode.org/license.txt), reproduced below as it
+requires. The homoglyph table of the indicators (mast/indicators/_normalize.py) is hand-made and
+not derived from Unicode data files.
+
+  UNICODE LICENSE V3
+
+  COPYRIGHT AND PERMISSION NOTICE
+
+  Copyright © 1991-2026 Unicode, Inc.
+
+  NOTICE TO USER: Carefully read the following legal agreement. BY
+  DOWNLOADING, INSTALLING, COPYING OR OTHERWISE USING DATA FILES, AND/OR
+  SOFTWARE, YOU UNEQUIVOCALLY ACCEPT, AND AGREE TO BE BOUND BY, ALL OF THE
+  TERMS AND CONDITIONS OF THIS AGREEMENT. IF YOU DO NOT AGREE, DO NOT
+  DOWNLOAD, INSTALL, COPY, DISTRIBUTE OR USE THE DATA FILES OR SOFTWARE.
+
+  Permission is hereby granted, free of charge, to any person obtaining a
+  copy of data files and any associated documentation (the "Data Files") or
+  software and any associated documentation (the "Software") to deal in the
+  Data Files or Software without restriction, including without limitation
+  the rights to use, copy, modify, merge, publish, distribute, and/or sell
+  copies of the Data Files or Software, and to permit persons to whom the
+  Data Files or Software are furnished to do so, provided that either (a)
+  this copyright and permission notice appear with all copies of the Data
+  Files or Software, or (b) this copyright and permission notice appear in
+  associated Documentation.
+
+  THE DATA FILES AND SOFTWARE ARE PROVIDED "AS IS", WITHOUT WARRANTY OF ANY
+  KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+  MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT OF
+  THIRD PARTY RIGHTS.
+
+  IN NO EVENT SHALL THE COPYRIGHT HOLDER OR HOLDERS INCLUDED IN THIS NOTICE
+  BE LIABLE FOR ANY CLAIM, OR ANY SPECIAL INDIRECT OR CONSEQUENTIAL DAMAGES,
+  OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS,
+  WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION,
+  ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THE DATA
+  FILES OR SOFTWARE.
+
+  Except as contained in this notice, the name of a copyright holder shall
+  not be used in advertising or otherwise to promote the sale, use or other
+  dealings in these Data Files or Software without prior written
+  authorization of the copyright holder.

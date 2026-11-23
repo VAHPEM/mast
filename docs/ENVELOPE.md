@@ -49,10 +49,29 @@ Trusted notes Mast may add (each one line, starting with `[mast] `):
 - `[mast] eol=crlf`: the shown text used CRLF for every line break (see below);
 - `[mast] note indicators=unavailable: ...` (once per session), `[mast] note indicators scan_failed:<Type>`;
 - `[mast] budget <cap>=<value> reached: shown a-b of n chars`;
-- `[mast] quarantine handles=H3,H4 expand_with=mast_expand`, `[mast] remainder handle=H5 chars=n`;
+- `[mast] quarantine handles=H3,H4 expand_with=mast_expand` (or `expand=disabled
+  (budgets.expansions=0)` when the policy allows no expansion), `[mast] remainder handle=H5 chars=n`;
 - `[mast] note handles_evicted=H1,H2`, `[mast] note handle H5 stores only the first n of m chars`;
 - `[mast] structuredContent converted to JSON text`, `[mast] content type=<t> converted to JSON text`;
-- for `mast_expand`: `[mast] expand handle=H3 of call=c7 tool=<upstream.tool> expansions_left=n`.
+- for `mast_expand`: `[mast] expand handle=H3 of call=c7 tool=<upstream.tool> expansions_left=n`;
+- `[mast] session compromised: tripwire=<kind>:<name> at call=<id>`: a tripwire fired earlier in
+  this session (docs/TRIPWIRES.md). It is in the header of every later envelope; every other
+  later result (trusted tools, Mast's own messages) gets it as a leading text item;
+- `[mast] redacted lines=<n> by policy (redact.line_sha256)`: lines replaced by redaction markers;
+- `[mast] note pin=<changed|new> tool=<u.t>: ...`: the tool's definition differs from its pin
+  (`pinning = "warn"`);
+- `[mast] note pinning hidden_tools=<u.t>(changed),...` (when the set of hidden tools changes):
+  tools hidden by `pinning = "enforce"`;
+- `[mast] note disabled_tools=<name>,...` (when the set changes): tools disabled by a name
+  collision (POLICY.md);
+- `[mast] note upstream_error: the call failed; the upstream's error text is shown below as
+  untrusted data (it may echo the call's inputs)`: a **trusted** tool's call failed (see
+  "Trusted messages").
+
+Header, notes and boundary lines are charged to the budgets together with the block (POLICY.md,
+Budgets). Items of a result beyond `budgets.result_items`, or that no longer fit even as an
+empty envelope, are not enveloped; one trusted text item after the envelopes says
+`[mast] budget <cap>=<n> reached: N more content items withheld (M chars) tool=... call=...`.
 
 ## Escaping inside the block
 
@@ -75,6 +94,13 @@ Trusted notes Mast may add (each one line, starting with `[mast] `):
 | `⟦` (U+27E6) | `\u{27E6}` | content can never forge a quarantine handle line |
 | `\` followed by `u{` | `\u{005C}` | makes every `\u{..}` in the block an escape Mast wrote |
 
+**Redaction markers.** With `[redact] line_sha256` (POLICY.md, Redaction) a chosen line is
+replaced, before scanning and budgets, by the marker `⟦redacted sha256=<first 12 hex>⟧`, shown
+raw in the block (`│ ⟦redacted sha256=1a2b3c4d5e6f⟧`). Content can never produce a raw `⟦`, so the
+marker cannot be forged; a line's kept trailing CR is shown as `\u{000D}` after it. The header's
+`sha256`, `chars` and offsets describe the redacted text, and un-escaping the block reproduces
+the redacted text exactly (property-tested).
+
 Nothing is deleted: the analyst still sees the attack. Ordinary backslashes (Windows paths) are
 left alone. The exact set is `mast.envelope.ESCAPED_CODEPOINTS`.
 
@@ -85,11 +111,15 @@ fields, findings, notes, token and the un-escaped text.
 
 ## Other content types
 
-- **Images / audio** from untrusted tools: passed through, preceded by a trusted text item
+- **Images / audio** from untrusted tools: validated (allow-listed mime type, strict base64,
+  matching magic bytes; POLICY.md) and forwarded with Mast's canonical `mimeType`, preceded by a
+  trusted text item
   `[mast] the next image is untrusted sample content tool=... call=... mime=... base64_chars=n`,
   or replaced by `[mast] image dropped by policy ...` with `untrusted_images = "drop"`, or by
   `[mast] budget <cap>=<n> reached: image dropped ...` when a media budget is exhausted
-  (see POLICY.md, Budgets).
+  (see POLICY.md, Budgets), or by `[mast] image dropped: <problem> ...` when invalid; several
+  drops for the same reason in one result: the first line plus
+  `[mast] note N more image items dropped (<reason>) tool=... call=...`.
   Text inside pixels cannot be escaped; say so to the agent, or drop.
 - **Embedded resources, resource links, other types**: serialised to JSON and enveloped as text.
 - **`structuredContent`**: removed (the agent gets the enveloped text). With
@@ -110,7 +140,9 @@ lines share one handle):
 ```
 
 When a per-result or session budget truncates a result, the remainder also becomes a handle.
-`mast_expand(handle, start=0, length=2000)` (a trusted Mast tool, listed only in quarantine mode)
+`mast_expand(handle, start=0, length=2000)` (a trusted Mast tool, listed only in quarantine mode
+and only while `budgets.expansions > 0`; with `expansions = 0` it does not exist and handles are a
+structure-only view Mast enforces)
 returns `segment[start:start+length]` as a new envelope (`tool=mast.expand:<upstream.tool>`,
 `chars`/`sha256` describe the whole segment, `shown` is the slice, findings are re-scanned with
 offsets into the segment). Expansions are audited and capped (`budgets.expansions`). Handles
@@ -119,13 +151,31 @@ eviction is reported in the header of the result that caused it, and `mast_expan
 handle says so. Handles of the result being rendered are never evicted by each other, so a handle
 line is never shown already dead.
 
+## The tool list
+
+Tool definitions an upstream lists also reach the agent outside any envelope. Mast re-exposes
+only validated names (`[A-Za-z0-9_.-]{1,64}`), escaped and capped titles, descriptions and
+input-schema strings, the four MCP boolean hints, and its own `_meta` keys
+`io.mast/channel` / `io.mast/consequential`; untrusted tools' descriptions end with Mast's note
+about the envelope, and a tool whose metadata the indicators flag gets
+`[mast] note: indicators flagged this tool's own description/schema text (families=...)`.
+Details in POLICY.md, "Tool metadata is untrusted text".
+
 ## Trusted messages
 
-Errors Mast produces itself (unknown tool, gate denial, upstream timeout, upstream not running,
-budget refusal of `mast_expand`) are single `[mast] ...` text items with `isError: true` and no
-envelope. Any upstream-controlled string in them is escaped. An upstream's own error text
-(`isError` result or JSON-RPC error message) from an untrusted tool is enveloped with
-`status=error`.
+Errors Mast produces itself (unknown tool, disabled tool, gate denial, upstream timeout, upstream
+not running, upstream result too large, budget refusal of `mast_expand`) are single `[mast] ...`
+text items with `isError: true` and no envelope. They carry only Mast's own words and values
+(tool names are validated, the rest is escaped); a failed upstream start shows only the error
+type unless the OS wrote the text (the full text is on stderr).
+
+An upstream's own error text (an `isError` result or a JSON-RPC error message) is always enveloped
+with `status=error`, for **trusted tools too**: that text comes from the upstream and often echoes
+the call's inputs, which the agent may have copied from sample output, so it never appears on a
+`[mast] ` line. A trusted tool's failed call therefore taints the session like any untrusted
+result (a consequential call after it needs confirmation) and appears in the confirmation's
+untrusted history; its header carries `[mast] note upstream_error: ...`. Successful results of
+trusted tools still pass unchanged.
 
 ## Audit log
 
@@ -145,7 +195,7 @@ lone surrogates in values stay `\u` escapes and a record is always one line.
 | `v` | all | schema version, `1` |
 | `ts` | all | ISO-8601 UTC, milliseconds |
 | `session` | all | session id (`<UTC time>-<8 hex>`) |
-| `event` | all | `call` \| `result` \| `expand` \| `gate` \| `budget` \| `note` |
+| `event` | all | `call` \| `result` \| `expand` \| `gate` \| `budget` \| `note` \| `tripwire` \| `pins` |
 | `call` | most | Mast call id |
 | `upstream`, `tool` | call, result, gate | where the call went |
 | `args_sha256` | call, gate | SHA-256 of the canonical JSON of the arguments (sorted keys) |
@@ -154,13 +204,18 @@ lone surrogates in values stay `\u` escapes and a record is always one line.
 | `findings` | result, expand | `[{rule_id, family, offset, length, severity}]` |
 | `mode` | call, result, expand | `envelope` \| `quarantine` |
 | `gate` | call, gate | `{action, reason}` (`gate` events add `facts`) |
-| `status` | result | `ok` \| `error` \| `timeout` \| `unavailable` |
+| `status` | result | `ok` \| `error` \| `timeout` \| `unavailable` \| `oversize` (discarded by `max_message_bytes`) |
 | `elapsed_ms` | result, expand | wall time of the call |
 | `handle`, `of_call` | expand | which handle, from which call |
 | `note` | note, budget, expand | short Mast text |
 | `content` | result, expand | raw text, **only** with `audit_content = true` |
+| `redacted` | result | number of lines replaced by redaction markers (absent when 0) |
+| `tripwire` | tripwire | `{kind: honeytool\|canary, name, first, on_trip, canary_sha256}`: `name` is the honeytool or the canary's label (`policy-<n>`, `file-<n>`, `session`), never the secret; `first` is false for later trips (the session status keeps the first) |
+| `pin` | pins | `{status: changed\|new, mode}`; `pins` events are written when a tool is hidden or flagged, when a hidden tool is called, and when a pin file is unusable |
 
 A `gate` event is written for every consequential call and every call that is not plainly
-allowed. Consumers must ignore unknown keys; new keys may appear without a version bump, a
+allowed. A tripping call writes a `tripwire` event (with `args_sha256`) and no `call` or `result`
+event: it is never forwarded. A session ended by `on_trip = "terminate"` ends with a `note`
+event `session terminated by tripwire <kind>:<name>`. Consumers must ignore unknown keys; new keys may appear without a version bump, a
 change of meaning bumps `v`. Raw sample content is never logged unless `audit_content = true`
 (hashes and offsets only).

@@ -30,6 +30,10 @@ class CallContext:
     # Mast-computed history the default gate shows in confirmations (not part of the
     # agent's request): the untrusted results delivered so far, oldest first.
     untrusted_history: tuple[dict[str, Any], ...] = ()
+    # "<kind>:<name>" of the first tripwire that fired in this session, else None.
+    compromised: str | None = None
+    # Pin status of the tool: "ok", "pinned", "off", or "changed"/"new" (warn mode only).
+    pin: str = "ok"
 
 
 @dataclass(frozen=True)

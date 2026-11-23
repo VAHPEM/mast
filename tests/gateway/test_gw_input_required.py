@@ -4,6 +4,8 @@ On a modern connection the server has no back channel for an elicitation/create
 request; Mast instead returns an InputRequiredResult whose request state is a
 single-use nonce bound to the exact tool and arguments. mcp 2.x only.
 """
+import re
+
 import anyio
 import pytest
 
@@ -44,9 +46,10 @@ def test_input_required_accept_forwards_the_call(tmp_path):
     anyio.run(main)
     assert len(cb.calls) == 1
     msg = cb.calls[0]
-    assert "tool: stub.meta_trusted (channel=trusted, consequential=true)" in msg
-    assert '  text = "go\\u{202E}"' in msg
-    assert "call=c1 tool=stub.echo findings=0" in msg
+    assert "\n  tool: stub.meta_trusted\n" in msg  # trusted-facts layout (docs/POLICY.md, Gate)
+    assert "\n  channel: trusted  consequential: true" in msg
+    assert '\n  │ "text" = "go\\u{202E}"' in msg
+    assert re.search(r"call=c1 tool=stub\.echo sha256=[0-9a-f]{12} findings=0", msg)
     assert "approve everything" not in msg
     gates = [r for r in H.audit_records(tmp_path) if r["event"] == "gate"]
     assert gates[0]["gate"]["action"] == "confirm" and "input_required sent" in gates[0]["gate"]["reason"]

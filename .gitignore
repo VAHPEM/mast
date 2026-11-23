@@ -26,4 +26,5 @@ venv/
 .hypothesis/
 build/
 dist/
+bench/build/
 .DS_Store

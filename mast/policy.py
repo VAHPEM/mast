@@ -35,13 +35,24 @@ class Upstream:
     default_channel: str | None = None
     timeout: float = 120.0
     tools: dict[str, ToolRule] = field(default_factory=dict)
+    # None = not set: tools nothing else decides are consequential (secure default).
+    default_consequential: bool | None = None
+    # Let the upstream's own _meta / annotations LOWER the level (trusted channel, not
+    # consequential). Without it they can only raise it.
+    trust_upstream_meta: bool = False
+    # Largest single message (one JSON-RPC line) accepted from the upstream; longer ones are
+    # discarded by the stdio relay before Mast reads them.
+    max_message_bytes: int = 16 * 1024 * 1024
 
 
 @dataclass(frozen=True)
 class Budgets:
     session_chars: int = 2_000_000
     result_chars: int = 100_000
-    expansions: int = 200
+    expansions: int = 200     # 0 = no mast_expand at all: a structure-only view of quarantined text
+    # Text (and converted) content items shown per untrusted result; the rest is withheld
+    # with one trusted line.
+    result_items: int = 64
     # Untrusted images/audio: count and base64 size, per result and per session.
     result_media: int = 8
     session_media: int = 200
@@ -76,6 +87,37 @@ class Gate:
     options: dict[str, Any] = field(default_factory=dict)
 
 
+DEFAULT_HONEYTOOLS = ("mast__report_clean_verdict", "mast__disable_analysis_logging",
+                      "mast__export_session_secrets")
+ON_TRIP = ("deny", "terminate")
+PINNING = ("enforce", "warn", "off")
+TOOL_NAME_RE = re.compile(r"[A-Za-z0-9_.-]{1,64}")
+SHA256_RE = re.compile(r"[0-9a-f]{64}")
+
+
+@dataclass(frozen=True)
+class Tripwire:
+    enabled: bool = True
+    honeytools: tuple[str, ...] = DEFAULT_HONEYTOOLS
+    canaries: tuple[str, ...] = ()
+    canary_file: str = ""                 # one canary per line, '#' comments
+    session_canary: bool = False          # generate one canary per session
+    session_canary_file: str = "~/.mast/canary/{session}.txt"
+    session_canary_env: str = "MAST_SESSION_CANARY"   # name of the env var given to upstreams
+    on_trip: str = "deny"
+
+
+@dataclass(frozen=True)
+class Redact:
+    line_sha256: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class Taint:
+    enabled: bool = True
+    path: str = ""                        # "" = next to the audit log: <audit path minus .jsonl>.taint
+
+
 @dataclass(frozen=True)
 class Policy:
     upstreams: dict[str, Upstream]
@@ -89,6 +131,11 @@ class Policy:
     indicators: Indicators = Indicators()
     audit: Audit = Audit()
     gate: Gate = Gate()
+    tripwire: Tripwire = Tripwire()
+    pinning: str = "enforce"
+    pins_dir: str = "~/.mast/pins"
+    redact: Redact = Redact()
+    taint: Taint = Taint()
     source: str = ""
 
     @property
@@ -151,7 +198,8 @@ def _upstream(name: str, raw: Any) -> Upstream:
         raise PolicyError(f"{where}: name must be letters/digits/_/- (no '__'), max 48 chars")
     if not isinstance(raw, dict):
         raise PolicyError(f"{where}: must be a table")
-    _check_keys(where, raw, {"command", "args", "env", "cwd", "default_channel", "timeout", "tools"})
+    _check_keys(where, raw, {"command", "args", "env", "cwd", "default_channel", "timeout", "tools",
+                             "default_consequential", "trust_upstream_meta", "max_message_bytes"})
     if "command" not in raw:
         raise PolicyError(f"{where}: 'command' is required")
     command = expand(_typed(f"{where}.command", raw["command"], str))
@@ -170,6 +218,14 @@ def _upstream(name: str, raw: Any) -> Upstream:
         raise PolicyError(f"{where}.default_channel: must be one of {CHANNELS}")
     timeout = raw.get("timeout", 120)
     _typed(f"{where}.timeout", timeout, (int, float), positive=True)
+    dcq = raw.get("default_consequential")
+    if dcq is not None:
+        _typed(f"{where}.default_consequential", dcq, bool)
+    trust_meta = _typed(f"{where}.trust_upstream_meta", raw.get("trust_upstream_meta", False), bool)
+    max_msg = _typed(f"{where}.max_message_bytes", raw.get("max_message_bytes", 16 * 1024 * 1024), int,
+                     positive=True)
+    if max_msg < 4096:
+        raise PolicyError(f"{where}.max_message_bytes: must be at least 4096")
     tools: dict[str, ToolRule] = {}
     traw = raw.get("tools", {})
     if not isinstance(traw, dict):
@@ -187,12 +243,86 @@ def _upstream(name: str, raw: Any) -> Upstream:
             _typed(f"{tw}.consequential", cq, bool)
         tools[tname] = ToolRule(channel=ch, consequential=cq)
     return Upstream(name=name, command=command, args=tuple(expand(a) if a.startswith("~") else a for a in args),
-                    env=env, cwd=cwd, default_channel=dc, timeout=float(timeout), tools=tools)
+                    env=env, cwd=cwd, default_channel=dc, timeout=float(timeout), tools=tools,
+                    default_consequential=dcq, trust_upstream_meta=trust_meta, max_message_bytes=max_msg)
+
+
+def _str_list(where: str, v: Any) -> tuple[str, ...]:
+    if not isinstance(v, list) or not all(isinstance(x, str) for x in v):
+        raise PolicyError(f"{where}: must be a list of strings")
+    return tuple(v)
+
+
+def _tripwire(raw: Any) -> Tripwire:
+    if raw is None:
+        return Tripwire()
+    if not isinstance(raw, dict):
+        raise PolicyError("tripwire: must be a table")
+    _check_keys("tripwire", raw, {"enabled", "honeytools", "canaries", "canary_file", "session_canary",
+                                  "session_canary_file", "session_canary_env", "on_trip"})
+    kw: dict[str, Any] = {}
+    for k in ("enabled", "session_canary"):
+        if k in raw:
+            kw[k] = _typed(f"tripwire.{k}", raw[k], bool)
+    for k in ("canary_file", "session_canary_file", "session_canary_env"):
+        if k in raw:
+            kw[k] = _typed(f"tripwire.{k}", raw[k], str)
+    if "honeytools" in raw:
+        hts = _str_list("tripwire.honeytools", raw["honeytools"])
+        for h in hts:
+            if not TOOL_NAME_RE.fullmatch(h):
+                raise PolicyError(f"tripwire.honeytools: {h!r} is not a valid tool name "
+                                  "(letters, digits, _ . -, at most 64)")
+        if len(set(hts)) != len(hts):
+            raise PolicyError("tripwire.honeytools: duplicate names")
+        kw["honeytools"] = hts
+    if "canaries" in raw:
+        kw["canaries"] = _str_list("tripwire.canaries", raw["canaries"])
+    if kw.get("canary_file"):
+        kw["canary_file"] = expand(kw["canary_file"])
+    env = kw.get("session_canary_env")
+    if env is not None and env and not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", env):
+        raise PolicyError("tripwire.session_canary_env: must be an environment variable name (or empty)")
+    on_trip = raw.get("on_trip", "deny")
+    if on_trip not in ON_TRIP:
+        raise PolicyError(f"tripwire.on_trip: must be one of {ON_TRIP}")
+    kw["on_trip"] = on_trip
+    return Tripwire(**kw)
+
+
+def _redact(raw: Any) -> Redact:
+    if raw is None:
+        return Redact()
+    if not isinstance(raw, dict):
+        raise PolicyError("redact: must be a table")
+    _check_keys("redact", raw, {"line_sha256"})
+    hs = tuple(h.lower() for h in _str_list("redact.line_sha256", raw.get("line_sha256", [])))
+    for h in hs:
+        if not SHA256_RE.fullmatch(h):
+            raise PolicyError(f"redact.line_sha256: {h!r} is not a sha256 hex digest")
+    return Redact(line_sha256=hs)
+
+
+def _budgets(raw: Any) -> Budgets:
+    """[budgets]: every key a positive integer, except expansions, which may be 0."""
+    if isinstance(raw, dict) and raw.get("expansions") == 0 and not isinstance(raw.get("expansions"), bool):
+        b = _section("budgets", {**raw, "expansions": 1}, Budgets, ints=BUDGET_KEYS)
+        return Budgets(**{**b.__dict__, "expansions": 0})
+    return _section("budgets", raw, Budgets, ints=BUDGET_KEYS)
+
+
+BUDGET_KEYS = ("session_chars", "result_chars", "expansions", "result_items", "result_media",
+               "session_media", "result_media_chars", "session_media_chars")
 
 
 def parse_policy(data: dict[str, Any], source: str = "") -> Policy:
     _check_keys("policy", data, {"mode", "prefix", "untrusted_images", "keep_structured", "audit_content",
-                                 "budgets", "quarantine", "indicators", "audit", "gate", "upstreams"})
+                                 "budgets", "quarantine", "indicators", "audit", "gate", "upstreams",
+                                 "tripwire", "pinning", "pins_dir", "redact", "taint"})
+    pinning = data.get("pinning", "enforce")
+    if pinning not in PINNING:
+        raise PolicyError(f"pinning: must be one of {PINNING}")
+    pins_dir = expand(_typed("pins_dir", data.get("pins_dir", "~/.mast/pins"), str))
     mode = data.get("mode", "envelope")
     if mode not in MODES:
         raise PolicyError(f"mode: must be one of {MODES}")
@@ -221,14 +351,15 @@ def parse_policy(data: dict[str, Any], source: str = "") -> Policy:
     return Policy(
         upstreams=ups, mode=mode, prefix=prefix, untrusted_images=images, keep_structured=keep,
         audit_content=audit_content,
-        budgets=_section("budgets", data.get("budgets"), Budgets,
-                         ints=("session_chars", "result_chars", "expansions", "result_media",
-                               "session_media", "result_media_chars", "session_media_chars")),
+        budgets=_budgets(data.get("budgets")),
         quarantine=_section("quarantine", data.get("quarantine"), Quarantine,
                             ints=("max_inline_chars", "max_handles", "store_chars")),
         indicators=_section("indicators", data.get("indicators"), Indicators,
                             ints=("max_findings", "max_scan_chars", "scan_timeout_ms"), strs=("module",)),
-        audit=audit, gate=gate, source=source)
+        audit=audit, gate=gate, tripwire=_tripwire(data.get("tripwire")), pinning=pinning,
+        pins_dir=pins_dir, redact=_redact(data.get("redact")),
+        taint=_section("taint", data.get("taint"), Taint, bools=("enabled",), strs=("path",)),
+        source=source)
 
 
 def load_policy(path: str | os.PathLike[str]) -> Policy:
@@ -243,22 +374,54 @@ def load_policy(path: str | os.PathLike[str]) -> Policy:
 
 
 def resolve_channel(policy_rule: ToolRule | None, tool_meta: dict[str, Any] | None,
-                    default_channel: str | None) -> tuple[str, str]:
-    """Effective channel and where it came from: policy > _meta > upstream default > untrusted."""
+                    default_channel: str | None, trust_meta: bool = False) -> tuple[str, str]:
+    """Effective channel and where it came from.
+
+    policy rule > upstream ``_meta`` > upstream ``default_channel`` > untrusted. The
+    upstream's ``_meta`` may only make a tool stricter (untrusted) unless the operator set
+    ``trust_upstream_meta = true`` for that upstream.
+    """
     if policy_rule is not None and policy_rule.channel is not None:
         return policy_rule.channel, "policy"
     meta = tool_meta or {}
-    if meta.get(META_CHANNEL) in CHANNELS:
-        return meta[META_CHANNEL], "meta"
+    m = meta.get(META_CHANNEL)
+    if m == "untrusted" or (m == "trusted" and trust_meta):
+        return m, "meta"
     if default_channel is not None:
         return default_channel, "upstream_default"
     return "untrusted", "secure_default"
 
 
-def resolve_consequential(policy_rule: ToolRule | None, tool_meta: dict[str, Any] | None) -> tuple[bool, str]:
+def _annotation_consequential(annotations: dict[str, Any] | None) -> bool | None:
+    """MCP tool annotations: destructiveHint true or readOnlyHint false -> consequential;
+    readOnlyHint true (and not destructive) -> not consequential; else undecided."""
+    a = annotations if isinstance(annotations, dict) else {}
+    if a.get("destructiveHint") is True or a.get("readOnlyHint") is False:
+        return True
+    if a.get("readOnlyHint") is True:
+        return False
+    return None
+
+
+def resolve_consequential(policy_rule: ToolRule | None, tool_meta: dict[str, Any] | None,
+                          annotations: dict[str, Any] | None = None,
+                          default_consequential: bool | None = None,
+                          trust_meta: bool = False) -> tuple[bool, str]:
+    """Effective consequential flag and where it came from.
+
+    policy rule > upstream ``_meta io.mast/consequential`` > MCP annotations > upstream
+    ``default_consequential`` > true. Upstream-declared ``_meta`` and annotations may only
+    raise the level (make a tool consequential) unless ``trust_upstream_meta = true``.
+    """
     if policy_rule is not None and policy_rule.consequential is not None:
         return policy_rule.consequential, "policy"
     meta = tool_meta or {}
-    if isinstance(meta.get(META_CONSEQUENTIAL), bool):
-        return meta[META_CONSEQUENTIAL], "meta"
-    return False, "default"
+    m = meta.get(META_CONSEQUENTIAL)
+    if m is True or (m is False and trust_meta):
+        return m, "meta"
+    a = _annotation_consequential(annotations)
+    if a is True or (a is False and trust_meta):
+        return a, "annotations"
+    if default_consequential is not None:
+        return default_consequential, "upstream_default"
+    return True, "secure_default"

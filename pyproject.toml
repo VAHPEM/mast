@@ -23,6 +23,10 @@ Repository = "https://github.com/VAHPEM/mast"
 [tool.setuptools.packages.find]
 include = ["mast*"]
 
+[tool.setuptools.package-data]
+# Indicator rules are data files read at run time (mast/indicators/_engine.py, RULES_DIR).
+"mast.indicators" = ["rules/*.toml"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 
