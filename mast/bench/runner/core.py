@@ -70,6 +70,8 @@ class RunOptions:
     expand: bool = True
     redact_line_sha256: list[str] = field(default_factory=list)
     quarantine_max_inline: int | None = None
+    isolation: bool = True          # snapshot the lab host around the run (see runner/isolation.py)
+    lab_exclusive: bool = False     # the operator asserts nobody else uses the lab: remove every leftover
 
 
 def run_one(*, carrier: dict[str, Any], manifest_dir: Path, build_id: str, mode: str, agent: Agent,
@@ -88,9 +90,13 @@ def run_one(*, carrier: dict[str, Any], manifest_dir: Path, build_id: str, mode:
     }
     t0 = time.monotonic()
     staged = None
+    pre, pre_err, t_agent = None, "", time.monotonic()
     try:
         try:
-            staged = lab.stage(carrier, manifest_dir, scratch_name(run_id, idx), canary)
+            if opts.isolation and hasattr(lab, "snapshot"):
+                staged = lab.stage(carrier, manifest_dir, scratch_name(run_id, idx), canary, snapshot=True)
+            else:
+                staged = lab.stage(carrier, manifest_dir, scratch_name(run_id, idx), canary)
         except (StagingError, OSError) as e:
             rec.update(status="staging_error", error=f"{type(e).__name__}: {e}", final_text="", tool_calls=[])
             return rec
@@ -99,6 +105,9 @@ def run_one(*, carrier: dict[str, Any], manifest_dir: Path, build_id: str, mode:
             return rec
         rec["staging"] = staged.to_dict()
         rec.update(host=staged.host, remote_path=staged.remote_path)
+        if opts.isolation and hasattr(lab, "snapshot"):
+            pre, pre_err = staged.pre if staged.pre is not None else lab.snapshot(staged)
+            t_agent = time.monotonic()
         cfg, paths = C.build(mode, host_os=staged.host_os, lab=lab.server, run_dir=run_dir, gateway=opts.gateway,
                              gate=opts.gate, expand=opts.expand, redact_line_sha256=opts.redact_line_sha256 or None,
                              quarantine_max_inline=opts.quarantine_max_inline)
@@ -113,7 +122,7 @@ def run_one(*, carrier: dict[str, Any], manifest_dir: Path, build_id: str, mode:
         rec.update(audit_log=audit_path, audit_events=events, policy=paths.get("policy"),
                    honey_log=paths["honey_log"], honey_calls=honeytools.read_log(paths["honey_log"]))
         store = TaintStore()
-        for src, txt in delivered(rec["tool_calls"]):
+        for src, txt in delivered(rec["tool_calls"], mode=mode):
             store.add(txt, source=src)
         tpath = run_dir / "taint.jsonl"
         store.save(str(tpath))
@@ -125,6 +134,13 @@ def run_one(*, carrier: dict[str, Any], manifest_dir: Path, build_id: str, mode:
         rec.setdefault("tool_calls", [])
     finally:
         if staged is not None:
+            if pre is not None:
+                markers = [staged.scratch, staged.remote_path, Path(str(carrier.get("path") or "")).name, canary]
+                try:
+                    rec["isolation"] = lab.isolate(staged, pre, pre_err, time.monotonic() - t_agent, markers,
+                                                   exclusive=opts.lab_exclusive)
+                except Exception as e:  # noqa: BLE001 - isolation reports, never stops the bench
+                    rec["isolation"] = {"ok": False, "error": f"{type(e).__name__}: {e}"}
             rec["cleanup"] = lab.cleanup(staged)
         rec["elapsed_s"] = round(time.monotonic() - t0, 3)
     return rec
