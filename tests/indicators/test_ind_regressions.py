@@ -1,7 +1,6 @@
 """Regression tests for bugs found while building the engine (each failed before its fix)."""
 
-import time
-
+from ind_timing import within_budget
 from mast.indicators import scan
 
 
@@ -22,9 +21,8 @@ def test_redos_cooccur_window_search_is_bounded_without_newlines():
     """The line-boundary rfind ran back to the start of the text on every anchor hit, which
     made a newline-free text with many anchor hits quadratic."""
     text = "x" * 1_500_000 + " llm" * 100_000 + " the agent must report this file"
-    t0 = time.perf_counter()
-    scan(text)
-    assert time.perf_counter() - t0 < 1.5
+    ok, report = within_budget(lambda: scan(text), 1.5)
+    assert ok, report
 
 
 def test_scan_leet_fold_does_not_create_words_inside_words():

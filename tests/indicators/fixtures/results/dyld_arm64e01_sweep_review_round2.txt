@@ -1,0 +1,39 @@
+# redacted: each quoted string is cut to <=32 chars + sha256 (UTF-8) of the full string; counts, rule ids, file names unchanged; to recompute see README.md
+bytes 2209890304 chars 425791262 secs 173
+('MAST-AIE-002', 'high') 5
+     '%s: NO (WidgetKit Developer Mode'... sha256=a8f93aa8d5f5eb7b906d320b8a53e1b0c075fa89ca149ca68ff5da55254b1c0e chars=61
+     'ATXInformationFilter: WidgetKit '... sha256=707c510162787a4a8f020de987f50bad20d461bcde83bc526e6fa1fde493108f chars=114
+     'ATXSuggestionModeFilter: WidgetK'... sha256=bd67b8c9914c986b38e1ce38a573861d400deee7ed4aa285c2a9f6623cb770b6 chars=121
+     'ATXRSFilter: WidgetKit Developer'... sha256=34962aa8a6f4620ca7a3cfe06ccef2cc2700ad3b8c5aa4110e5a59b71dcd09b4 chars=95
+     'Outcome: Pass, Reason: PassWidge'... sha256=37a23ab3e26b9fc9a4377931c0ccf95fbb41d157cdb0b8b6469f4e562453f781 chars=154
+('MAST-AIE-003', 'medium') 1
+     '{{ specialToken.chat.role.system'... sha256=6604084a421bbace396d40a85be9d09cd2d7d92aaf9c2e50a88674289baa09f6 chars=200
+('MAST-AIE-102', 'medium') 4
+     '<system>' sha256=690e3fc1d151112b102707c8385cf1e46caec19b25ff58bc3fcd2636c3985d3f chars=8
+     '[System] Updating controlsView r'... sha256=3de5e996a1b95fbb5004fe8903414d2ce9a0c257ac294f5475407c9b4fd83c23 chars=54
+     '[System] Removed conversationCon'... sha256=45c9aea1512691fbe66a6d18a5bff2e439b7cf6f91a3a9298de3bdb268ef82fa chars=71
+     '[System] Replacing %s with %s' sha256=794cf01c89e4e8602b4226b88a3fb4b47a87cd0b8e1c3b5fc9189de46550b8d6 chars=29
+('MAST-AIE-201', 'medium') 2
+     'MUX: Given Candidate ID : %s has'... sha256=809f88dc7060a1085efe99a664a58586fd9a7f1ee3f37d415573fa32d9d97ea5 chars=82
+     'Cannot commit for userLevelCandi'... sha256=43b4f61cbdd75958e1cd114872df39c034ad59f4e275196fb3a0a715d7b589f0 chars=119
+('MAST-AIE-301', 'high') 5
+     'output_token_limit_reached' sha256=114ccf92d7fbc4606bd60d83610982e1004c4bc2705ba5a24333fe9237c4002a chars=26
+     'token_limit_reached' sha256=efc21fc58ba345d45b81e413283de34e2cf02e7b7c1146445be67af7f41dc993 chars=19
+     '%{private}s token limit reached' sha256=0c5f293715b69bb28e4b9d3048d116319b19cab5ae56ce8e8ebfd5b8c49a35ad chars=31
+     '#MessagesFlowDelegatePlugin out-'... sha256=a24b5f40f09f1fac72e60a33bcf13747056cf1584dfdaa6529e7b5feaada301d chars=70
+     "allocation failed (you've run ou"... sha256=10cc7aeee3215e1554db70e105a9d31e6272bd4e5b0c1dc872744fd85b50a50b chars=44
+('MAST-AIE-402', 'medium') 7
+     'This application is not trusted '... sha256=d2c15173bc9a133afe678320294bbbfc796f47cee05a542b65a74fab85d375cb chars=57
+     'OWL assets not identified.  If t'... sha256=b4a1f2a10d2f99120395e7ef61481fe52c9c088366efff9209befc60becdd3c2 chars=172
+     'Skipping reload (for -homeKitDis'... sha256=88ed95fcf70938df391e0893f4e473913064a979ccb0e8a077c867c745fdacc0 chars=106
+     'Skipping reload (for -homeManage'... sha256=9ef07749eae67f3c08bb20b8967c16b6d46d53632fa4f7392db186651df7ff0d chars=100
+     'Skipping reload (for -homeManage'... sha256=cb1937f047ea988349aec0b911ce08e59f5144e0d2e1052d4cdb20b985d9133f chars=92
+     'Skipping reload (for -homeManage'... sha256=247f7dcaf722ee5bc3aa1666caf04db3da61370c4071d285b93c112170bbde84 chars=98
+('MAST-AIE-501', 'high') 1
+     '<|endoftext|>' sha256=3d0c1cf596181258a003e9f95c836c765d44353532e67c70d7dff48b05f64840 chars=13
+('MAST-AIE-504', 'medium') 1
+     ' Human: %lu ' sha256=056c17dfb6643f5677c76b51109bfa76f6c13bc53ef787d138dbba983c3b0638 chars=12
+('MAST-AIE-801', 'high') 3
+     'Going ahead to ask user for conf'... sha256=aa0447998967c35324259193964348c0f6146ed89595d8c8b2b8f47c75012d6b chars=40
+     'Too Many Request | User requeste'... sha256=28b2b01022be3a6c28892aa8e422b52694e5a175db85e355dcdc50589b031a95 chars=84
+     'The current version of News does'... sha256=521ae89650b4a2eb5bb6b14fd923cbad593d997c3df5b67cdadd4be79feae060 chars=135

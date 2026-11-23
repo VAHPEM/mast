@@ -66,12 +66,27 @@ def test_scan_sorted_and_deterministic():
     assert [x.offset for x in a] == sorted(x.offset for x in a)
 
 
-def test_scan_max_findings_keeps_first_by_offset():
+def test_scan_max_findings_keeps_most_important():
+    """Over the cap: one finding per rule (most severe first), then by severity; the
+    survivors are a subset of the full result, sorted by offset (see docs, F3)."""
+    rank = {"low": 0, "medium": 1, "high": 2}
     text = GASLIGHT
     full = scan(text, max_findings=10_000)
     assert len(full) > 10
-    for k in (1, 5, 10):
-        assert scan(text, max_findings=k) == full[:k]
+    rules = {f.rule_id for f in full}
+    for k in (1, 5, 10, len(rules), len(full) - 1):
+        got = scan(text, max_findings=k)
+        assert len(got) == k
+        assert set(got) <= set(full)
+        assert got == sorted(got, key=lambda f: (f.offset, -rank[f.severity], f.rule_id, f.length))
+        if k >= len(rules):
+            assert {f.rule_id for f in got} == rules
+        else:
+            assert len({f.rule_id for f in got}) == k
+            dropped_rules = rules - {f.rule_id for f in got}
+            worst_kept = min(rank[f.severity] for f in got)
+            assert all(rank[f.severity] <= worst_kept for f in full if f.rule_id in dropped_rules)
+    assert scan(text, max_findings=len(full)) == full
     assert scan(text, max_findings=0) == []
     assert scan(text, max_findings=-3) == []
 

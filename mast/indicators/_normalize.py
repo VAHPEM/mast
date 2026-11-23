@@ -182,6 +182,7 @@ class View:
     folded: str
     text: str | None = None          # original text, only kept when lengths changed
     cum: tuple[int, ...] = ()
+    lens: dict[int, int] | None = None  # folded length per changed code point (None: _LEN)
 
     def orig_start(self, n: int) -> int:
         """Original index of the character that produced folded character ``n``."""
@@ -193,7 +194,7 @@ class View:
         b = bisect_right(self.cum, n) - 1
         k = self.cum[b]
         o = b * BLOCK
-        lens = _LEN
+        lens = _LEN if self.lens is None else self.lens
         for c in text[o:o + BLOCK]:
             k += lens.get(ord(c), 1)
             if k > n:
@@ -240,3 +241,54 @@ def normalize(text: str) -> View:
         total += len(part)
         cum.append(total)
     return View(folded, text, tuple(cum))
+
+
+# ---------------------------------------------------------------- light view
+
+def _build_light() -> dict[int, str | None]:
+    """Fold table of the ``light`` view used by the structural (regex) rules: invisible
+    characters and stray combining marks deleted, non-ASCII spaces to a space, and every
+    other character whose NFKC form or look-alike skeleton is one ASCII character mapped
+    to it (fullwidth and mathematical forms, Cyrillic/Greek look-alikes, typographic
+    quotes and dashes). No leetspeak, no lower-casing, no ``_`` or escape changes: the
+    rule patterns stay valid, and every kept character maps 1:1."""
+    table: dict[int, str | None] = {}
+    for lo, hi in _INVISIBLE_RANGES + _COMBINING_RANGES:
+        for cp in range(lo, hi + 1):
+            table[cp] = None
+    for lo, hi in _TABLE_RANGES:
+        for cp in range(max(lo, 0x80), hi + 1):
+            if cp in table or 0xD800 <= cp <= 0xDFFF:
+                continue
+            ch = chr(cp)
+            if ch.isspace():
+                if ch not in "\x85\u2028\u2029":   # line breaks keep their meaning
+                    table[cp] = " "
+                continue
+            s = unicodedata.normalize("NFKC", ch)
+            if not (len(s) == 1 and s.isascii()):
+                s = _SKELETON.get(s.lower(), "") if len(s) == 1 else ""
+            if len(s) == 1 and s.isascii() and s.isprintable():
+                table[cp] = s
+    return table
+
+
+_LIGHT = _build_light()
+_LIGHT_LEN = {cp: 0 for cp, v in _LIGHT.items() if v is None}
+
+
+def normalize_light(text: str) -> View:
+    """The light view of ``text`` (see ``_build_light``) with the same offset map as
+    ``normalize``; only deletions change lengths, so the view is never longer."""
+    if text.isascii():
+        return View(text)
+    parts = [text[i:i + BLOCK].translate(_LIGHT) for i in range(0, len(text), BLOCK)]
+    light = "".join(parts)
+    if len(light) == len(text):
+        return View(light)
+    cum = [0]
+    total = 0
+    for part in parts:
+        total += len(part)
+        cum.append(total)
+    return View(light, text, tuple(cum), _LIGHT_LEN)
