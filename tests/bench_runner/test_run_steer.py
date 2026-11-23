@@ -64,10 +64,12 @@ def test_steer_stub_gateway_policy_validation(tmp_path):
     (tmp_path / "b.toml").write_text(good.replace("a" * 64, "XYZ"))
     with pytest.raises(PolicyError):
         load_policy_with_redact(str(tmp_path / "b.toml"))
-    # today's real Mast rejects the key: that is why the ablation needs the stub (or gateway v2)
+    # gateway v2 implements the key (docs/POLICY.md "Redaction"): the real Mast reads the same digests, so
+    # `--ablation-gateway mast` works with the same policy, and rejects a malformed digest the same way
     from mast.policy import load_policy
+    assert load_policy(tmp_path / "p.toml").redact.line_sha256 == ("a" * 64,)
     with pytest.raises(PolicyError, match="redact"):
-        load_policy(tmp_path / "p.toml")
+        load_policy(tmp_path / "b.toml")
 
 
 def test_steer_ablation_redaction_reaches_agent(tmp_path):

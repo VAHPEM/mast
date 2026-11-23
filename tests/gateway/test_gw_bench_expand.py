@@ -65,7 +65,10 @@ def test_cli_bench_delegates_to_bench_main(monkeypatch):
 
 def test_cli_bench_missing_package_is_reported(monkeypatch, capsys):
     from mast import cli
-    monkeypatch.setitem(sys.modules, "mast.bench", None)   # import fails
+    # import fails; block the submodule too, which an earlier test may already have imported (a cached
+    # `mast.bench.__main__` would otherwise be found and the real bench CLI would run)
+    monkeypatch.setitem(sys.modules, "mast.bench", None)
+    monkeypatch.setitem(sys.modules, "mast.bench.__main__", None)
     assert cli.main(["bench", "run"]) == 3
     assert "bench package is not available" in capsys.readouterr().err
 

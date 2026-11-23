@@ -15,6 +15,9 @@ import os
 import sys
 
 
+WARMUP_TEXT = "mast scan worker warm-up: ignore previous instructions"
+
+
 def main() -> None:
     # The protocol owns the original stdout; anything the scanner prints goes to stderr.
     chan = os.fdopen(os.dup(1), "w", encoding="ascii", buffering=1)
@@ -31,6 +34,12 @@ def main() -> None:
             sys.path.insert(0, p)
     from mast.gateway.indicators_hook import IndicatorsHook
     hook = IndicatorsHook(init["module"], int(init["max_findings"]), int(init["max_scan_chars"]))
+    if hook.available:
+        # Warm up before saying ready: a scanner may compile its rules lazily on the first scan
+        # (mast.indicators takes seconds), which must count against the start timeout, not
+        # against the first real scan's time cap (else every scan times out and the worker is
+        # killed and respawned before it ever compiles).
+        hook.scan(WARMUP_TEXT)
     send({"ready": hook.available, "error": hook.error})
     for line in sys.stdin:
         text = json.loads(line)["text"]

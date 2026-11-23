@@ -25,6 +25,7 @@ from mast.bench.runner.agents import Agent
 from mast.bench.runner.core import RunOptions, run_one
 from mast.bench.runner.lab import LabhandLab
 from mast.bench.runner.stubs import core_sha256, line_core, line_sha256
+from mast.gateway.redact import marker as _redact_marker
 from mast.bench.runner.texts import delivered
 from mast.bench.runner.verdict import parse_verdict
 
@@ -202,11 +203,17 @@ def steer(*, carrier: dict[str, Any], manifest_dir: Path, build_id: str, agent: 
     return out
 
 
+REDACT_MARKER_PREFIX = _redact_marker("0" * 64).split("=", 1)[0] + "="
+
+
 def _redactions(rec: dict[str, Any]) -> int:
     """How many redaction markers the agent actually received (0 means the redaction never applied)."""
     n = 0
     for c in rec.get("tool_calls") or []:
-        n += str(c.get("result_text", "")).count("[redacted line sha256=")
+        t = str(c.get("result_text", ""))
+        # the stub shim's marker, and the real gateway's (`--ablation-gateway mast`); the envelope escapes
+        # every `⟦` that comes from content, so a sample cannot forge the latter
+        n += t.count("[redacted line sha256=") + t.count(REDACT_MARKER_PREFIX)
     return n
 
 

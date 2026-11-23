@@ -24,6 +24,8 @@ import tomllib
 from pathlib import Path
 from typing import Any, Callable
 
+from mast.gateway.redact import core_sha256, line_core, match_line  # noqa: F401 (re-exported)
+
 REDACTED = "[redacted line sha256={}]"
 
 
@@ -34,46 +36,11 @@ def line_sha256(line: str) -> str:
     return hashlib.sha256(line.encode("utf-8", "surrogatepass")).hexdigest()
 
 
-# A line's *content core*: what stays the same when the same string is rendered by another command.
-# ``strings -t x`` / ``-t d`` prefix an offset, ``grep -n`` / ``grep -Hn`` a (file and) line number, a
-# decompiler wraps the string in a quoted literal (``puts("...");``).
-_PREFIX = re.compile(r"^\s*(?:(?=[0-9a-fA-F]*\d)[0-9a-fA-F]{1,16}\s+(?=\S)|(?:[^\s:]{1,256}:)?\d{1,9}[:-](?=\S))")
-_LITERAL = re.compile(r'"((?:[^"\\\n]|\\.){8,})"')
-MIN_LITERAL = 16
-
-
-def _unescape_c(s: str) -> str:
-    return re.sub(r'\\(["\\\'])', r"\1", s)
-
-
-def line_core(line: str) -> str:
-    """The content core of one line (without its terminator): offset / line-number prefix removed, then
-    the dominant quoted literal (>= 16 chars and at least half the rest) if there is one, then stripped."""
-    body = line[:-1] if line.endswith("\r") else line
-    body = _PREFIX.sub("", body, count=1)
-    lits = [m.group(1) for m in _LITERAL.finditer(body)]
-    if lits:
-        best = max(lits, key=len)
-        if len(best) >= MIN_LITERAL and 2 * len(best) >= len(body.strip()):
-            return _unescape_c(best).strip()
-    return body.strip()
-
-
-def core_sha256(line: str) -> str:
-    """The ``[redact] line_sha256`` key the steering detector writes: :func:`line_sha256` of the line's
-    content core (:func:`line_core`)."""
-    return line_sha256(line_core(line))
-
-
-def _candidates(body: str) -> list[str]:
-    out = [line_sha256(body), core_sha256(body)]
-    rest = _PREFIX.sub("", body, count=1)
-    out += [line_sha256(_unescape_c(m.group(1)).strip()) for m in _LITERAL.finditer(rest)]
-    return out
-
-
+# A line's *content core* (offset / line-number prefix removed, decompiler literal unwrapped) and the
+# matcher are the gateway's own (``mast.gateway.redact``): one implementation, so `--ablation-gateway stub`
+# and `--ablation-gateway mast` redact exactly the same lines.
 def redact_lines(text: str, hashes: set[str]) -> tuple[str, int]:
-    """Replace every line whose exact text, content core or any quoted literal in it hashes (sha256)
+    """Replace every line whose normalised or exact text, content core or any quoted literal in it hashes (sha256)
     into ``hashes``, so every rendering of a redacted string is redacted; -> (text, number replaced)."""
     if not hashes or not text:
         return text, 0
@@ -81,7 +48,7 @@ def redact_lines(text: str, hashes: set[str]) -> tuple[str, int]:
     for raw in text.split("\n"):
         cr = raw.endswith("\r")
         body = raw[:-1] if cr else raw
-        h = next((x for x in _candidates(body) if x in hashes), None) if body.strip() else None
+        h = match_line(body, hashes)
         if h:
             out.append(REDACTED.format(h[:12]) + ("\r" if cr else ""))
             n += 1

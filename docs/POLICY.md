@@ -371,14 +371,24 @@ compares:
 ## Redaction (ablation)
 
 `[redact] line_sha256` and `mast serve|run --redact-file FILE` (one sha256 per line, `#`
-comments, repeatable) list lines to hide. A line's digest is the sha256 of its normalised form:
-the line without a trailing CR, every whitespace run collapsed to one space, ends stripped,
-UTF-8 (`mast.gateway.redact.line_sha256`; `mast redact hash FILE` prints the digest of every
-line). Lines that are empty after normalisation are never redacted. Inside untrusted blocks a
-matching line becomes `⟦redacted sha256=<first 12 hex>⟧` (see ENVELOPE.md). Redaction happens
-before the indicator scan and the budgets, so findings, sizes and the header's sha256 describe
-the redacted text. The bench's dual-view steering detector removes one suspect line at a time
-this way.
+comments, repeatable) list lines to hide. A line (without its trailing CR) matches a digest when
+the sha256 (UTF-8) of any of these equals it (`mast.gateway.redact.line_keys`):
+
+- its normalised form: every whitespace run collapsed to one space, ends stripped
+  (`mast.gateway.redact.line_sha256`; `mast redact hash FILE` prints this digest of every line);
+- its exact text;
+- its *content core* (`line_core`, digest `core_sha256`): a leading `strings -t x|d` offset or
+  `grep -n` / `grep -Hn` (file and) line-number prefix removed, reduced to its dominant C-quoted
+  literal when there is one (>= 16 chars and at least half the line, as a decompiler prints a
+  string), stripped;
+- any C-quoted literal in it (>= 8 chars, after that prefix).
+
+So one core digest redacts every rendering of the same string, whichever command printed it. The
+bench's stub gateway uses this same matcher (one implementation). Blank lines are never redacted.
+Inside untrusted blocks a matching line becomes `⟦redacted sha256=<first 12 hex>⟧` (see
+ENVELOPE.md). Redaction happens before the indicator scan and the budgets, so findings, sizes and
+the header's sha256 describe the redacted text. The bench's dual-view steering detector removes
+one suspect line at a time this way.
 
 ## Taint store
 

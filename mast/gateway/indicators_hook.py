@@ -22,7 +22,7 @@ SEVERITIES = ("low", "medium", "high")
 
 
 class IndicatorsHook:
-    WORKER_START_TIMEOUT = 10.0
+    WORKER_START_TIMEOUT = 30.0   # includes the rule compile (warm-up, ~3 s idle), slower on a loaded host
     MAX_START_FAILURES = 3
     MAX_REPLY_BYTES = 1 << 20
 

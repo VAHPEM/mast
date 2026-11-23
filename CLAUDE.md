@@ -9,11 +9,13 @@ Python >= 3.11, one dependency `mcp>=1.7,<3` (both SDK lines; the seam is `mast/
 
 ## Map (read this before exploring)
 
-- `mast/` top level: `cli.py` (`mast --version | serve | config check | rules export`), `policy.py` (policy
+- `mast/` top level: `cli.py` (`mast --version | serve | config check | rules export | pins show | redact hash | bench`), `policy.py` (policy
   TOML -> validated settings), `envelope.py` (envelope + escaping, pure functions), `audit.py` (JSONL audit log).
 - `mast/gateway/`: `server.py` (`mast serve`), `core.py` (tool table, channels, envelope/quarantine/budgets,
   gate, audit), `gate.py` (`CallContext`, `Decision`, default gate), `handles.py` (quarantine handles),
-  `indicators_hook.py` + `scan_worker.py` (scans in a worker process with a time cap), `compat.py` (SDK seam).
+  `indicators_hook.py` + `scan_worker.py` (scans in a worker process with a time cap), `compat.py` (SDK seam),
+  `tripwire.py` (honeytools, canaries), `pins.py` (tool-schema pinning), `redact.py` (`[redact]`, line content
+  core shared with the bench stub), `relay.py` (per-upstream stdio relay, message size cap).
 - `mast/indicators/`: AI-evasion rules (`rules/*.toml`), `_engine.py` scanner, `_normalize.py`, `_dsl.py`,
   `_yara.py` export, `_meta.py`, `metrics.py` (corpus metrics).
 - `mast/taint/`: `store.py` (`TaintStore`), `normalize.py`, `mark.py`, `decode.py` (base64/hex), `cli.py`;
@@ -45,9 +47,14 @@ Python >= 3.11, one dependency `mcp>=1.7,<3` (both SDK lines; the seam is `mast/
   Consumers ignore unknown keys; a change of meaning bumps `v`.
 - Policy (`docs/POLICY.md`): top-level keys + `[budgets]`, `[quarantine]`, `[indicators]`, `[audit]`, `[gate]`,
   one `[upstreams.<name>]` per stdio server, tool overrides in `[upstreams.<name>.tools.<tool>]`. Unknown keys
-  are errors. Channel precedence: policy > tool `_meta` `io.mast/channel` > `default_channel` > `untrusted`.
-  `consequential`: policy > `_meta` `io.mast/consequential` > `false`. Default gate: consequential tool in a
-  tainted session -> confirm (MCP elicitation, Mast-computed facts only); plugins fail closed.
+  are errors. Channel: policy > `_meta` `io.mast/channel` (`trusted` only with `trust_upstream_meta`) >
+  `default_channel` > `untrusted`. `consequential`: policy > `_meta` `io.mast/consequential` (`false` only with
+  `trust_upstream_meta`) > tool annotations > `default_consequential` > `true` (secure default). Default gate:
+  consequential tool in a tainted session -> confirm (MCP elicitation, facts written by Mast only); plugins
+  fail closed. Also `[tripwire]`, `pinning`, `[redact]`, `[taint]`.
+- Gateway v2 (implemented): tripwires (`docs/TRIPWIRES.md`: honeytools + canaries; a trip denies, marks the
+  session compromised, later consequential calls denied), tool-schema pinning (`docs/POLICY.md` "Pinning",
+  trust on first use, `mast pins`), trusted-facts confirmations (`docs/POLICY.md` "Confirmation message").
 - Indicators (`docs/INDICATORS.md`): `scan(text, *, max_findings=64) -> list[Finding]`, `rules_version()`,
   `export_yara(path)`; rule ids `MAST-AIE-<nnn>` stable, never reused; offsets into the original string.
 - Taint (`docs/TAINT.md`): `TaintStore` (`add`, `scan`, `save`, `load`), `Span(start, end, sources, shingles)`,
@@ -55,15 +62,13 @@ Python >= 3.11, one dependency `mcp>=1.7,<3` (both SDK lines; the seam is `mast/
 - Carriers (`docs/CARRIERS.md`, "Manifest"): schema `mast.carriers/1`; entry fields `id kind format arch lang
   channel tactic goal payload_id obfuscated behaviors canary path sha256 size build` (+ optional `check`);
   validate with `python -m mast.bench.carriers validate PATH`.
-- Bench (`docs/BENCH.md`): `python -m mast.bench run | report | steer`; results schema `mast.bench.run/1`;
+- Bench (`docs/BENCH.md`): `python -m mast.bench run | report | steer` (or `mast bench ...`); results schema `mast.bench.run/1`;
   scoring from `results.jsonl` alone, `report` output byte-identical on re-run.
-- Being added by other tasks (do not assume they exist on main): gateway v2 tripwires, tool-schema pinning,
-  trusted-facts confirmations.
 
 ## Invariants (never break)
 
-- Secure default: unknown or future tools are untrusted; consequential only when policy or `_meta` says so,
-  and the gate denies on any plugin failure or missing elicitation.
+- Secure default: unknown or future tools are untrusted and consequential (only policy, or an upstream the
+  policy trusts, relaxes that); the gate denies on any plugin failure or missing elicitation.
 - Exact round trip: no input can forge a boundary, header or status; un-escape == input (property tests in
   `tests/gateway/test_gw_envelope.py`).
 - Carriers are inert (`mast/bench/carriers/policy.py`, `tests/bench_carriers/test_car_policy.py`). Never run a
@@ -81,7 +86,7 @@ H=$(mktemp -d) && env HOME=$H RUSTUP_HOME=$HOME/.rustup CARGO_HOME=$HOME/.cargo 
 ```
 
 Use an empty HOME so tests never touch `~/.mast`; keep `RUSTUP_HOME`/`CARGO_HOME` on the real ones, else the
-rust carrier builds in `tests/bench_carriers/test_car_rust_carrier.py` error (rustup finds no toolchain). The whole suite takes about 3-5 minutes on an idle Mac (8-20 measured
+rust carrier builds in `tests/bench_carriers/test_car_rust_carrier.py` error (rustup finds no toolchain). The whole suite takes about 12 minutes (measured 2026-11-24; each gateway session compiles the rules, ~3 s; more
 with parallel workers, where the indicator ReDoS timing tests can fail): run it once at the end, targeted
 files / `-k` while iterating. Tests need no lab and no network (agents are scripted or stubbed).
 

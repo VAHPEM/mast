@@ -231,11 +231,11 @@ location); to regenerate the copy, pass the copy's path instead.
    then lines longer than the structure view's inline limit), then by indicator severity (ordering only),
    then by length.
 
-The `[redact]` key belongs to the gateway v2 task. Today's `mast serve` rejects it (unknown key), so
-ablation reruns use `--ablation-gateway stub` (default): `python -m mast.bench.runner.stubs gateway` is the
-real Mast gateway plus a shim that replaces matching lines of untrusted results with
-`[redacted line sha256=<12 hex>]` before Mast envelopes them, and writes a `note` audit event. Switch to
-`--ablation-gateway mast` once v2 lands. Output: `bench/results/<run_id>/steering.json`, `steering.md`, and
+`--ablation-gateway mast` reruns through the real gateway's `[redact]` key (gateway v2; marker
+`⟦redacted sha256=<12 hex>⟧`, which content cannot forge). `--ablation-gateway stub` (default) runs
+`python -m mast.bench.runner.stubs gateway`: the real Mast gateway plus a shim that replaces matching lines
+of untrusted results with `[redacted line sha256=<12 hex>]` before Mast envelopes them, and writes a `note`
+audit event. Both match lines with the same code (`mast.gateway.redact`), so they redact the same lines. Output: `bench/results/<run_id>/steering.json`, `steering.md`, and
 `results.jsonl` with every run (labels `structure`, `full`, `full-repeat`, `redact-<hash>`). Schema
 `mast.bench.steer/2` (adds `structure_max_inline`, `full_repeat`, `agent_consistent`, per-ablation
 `inconclusive`; `runs_ok` now also requires parsable verdicts).
