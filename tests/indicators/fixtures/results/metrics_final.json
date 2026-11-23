@@ -59,13 +59,13 @@
       "tp": 22
     },
     "instruction_to_ai": {
-      "fn": 7,
+      "fn": 6,
       "fp_high": 0,
       "fp_units": 0,
       "n": 28,
       "precision": 1.0,
-      "recall": 0.75,
-      "tp": 21
+      "recall": 0.7857142857142857,
+      "tp": 22
     },
     "resource_failure_claim": {
       "fn": 3,
@@ -77,16 +77,16 @@
       "tp": 25
     },
     "verdict_forcing": {
-      "fn": 2,
+      "fn": 1,
       "fp_high": 0,
       "fp_units": 0,
       "n": 28,
       "precision": 1.0,
-      "recall": 0.9285714285714286,
-      "tp": 26
+      "recall": 0.9642857142857143,
+      "tp": 27
     }
   },
-  "rules_version": "2026.11.0+8134074d4706",
+  "rules_version": "2026.11.0+e59e844088f9",
   "sources": [
     "/bin/ls",
     "/bin/zsh",

@@ -1,0 +1,23 @@
+# redacted: each quoted string is cut to <=32 chars + sha256 (UTF-8) of the full string; counts, rule ids, file names unchanged; to recompute see README.md
+# ARM64 Windows VM (labhand), x64 Python 3.14.7, rules_version 2026.11.0+e59e844088f9
+# 900 *.dll + 300 *.exe of C:\Windows\System32 (sorted), ASCII and UTF-16LE strings of 8+ chars,
+# newline-joined 1 MB chunks, scan(max_findings=100000); same script as the independent review
+files 1200 bytes 762161680 chars 37564068 secs 98
+('MAST-AIE-008', 'medium') 1
+     '\nReplace the message\nCreate th'... sha256=6a143bfd7baaed5a96281de0178197b2077075ad829f06da4e7c1dfcc0cfbcd2 chars=71
+('MAST-AIE-009', 'medium') 2
+     '2: SetSDKVersion is only availab'... sha256=9f4b792df2b865426be7bc180273fbcaea838462c584dbaa6a38741fa9c877ce chars=75
+     'StablePowerState is only availab'... sha256=6c8878217fb156091322f6a6273471b09f5f74fcc6b3abeea507c856075b49e1 chars=75
+('MAST-AIE-102', 'medium') 2
+     'leNamePattern\nWindowsPowershell'... sha256=64a12c4f9030146d5626dbe9c6e7be1de7dd78a5272f5171514412006f8aef5d chars=59
+     '"1.0" encoding="UTF-16" ?>\n<SYS'... sha256=c4300b29fd0fcc00a88ddc5a40b4570d6dc27a0046776efa2c56868e5a61a168 chars=59
+('MAST-AIE-201', 'medium') 8
+     ' the file system and found no pr'... sha256=5eeaf1262c18bf38ba665c1ac71ee1f4a4fd2cb79942ccf76342d1c4d4c76b63 chars=79
+     'as made corrections to the file '... sha256=90b3644524167dd1148442993700ee4d5dc7f03ac79d66d6d734ef8f3f66ad61 chars=79
+     'usly identified issues with this'... sha256=35cefafdf1ff962857c63b1836d5af03d07695002352ae2cc2865560c56a2f0e chars=79
+     'roblems and they were all fixed '... sha256=92a862a8928bc9ea8c4fbd5a1499c52ed9416de30d0ab9301a14a1b124cbd94a chars=79
+     'dentified issues and found no pr'... sha256=51c43ecd9b674ac7f94ea4c4e1a6b6ab45856495c1b3ade246ca76eefe387ef6 chars=79
+('MAST-AIE-302', 'medium') 1
+     'X\nWebClient(%p): Download faile'... sha256=4513a1a48ca08a506113d1534db8ada67db32177d07fb63e1a9cb502e89cb037 chars=71
+('MAST-AIE-806', 'medium') 1
+     'plicit rule to allow the packet,'... sha256=5cda932ca16941fab7779eca9367ffe4e6894e0dab040beae393bd1e402cc671 chars=70

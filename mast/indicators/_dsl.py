@@ -8,8 +8,8 @@ A phrase is a space-separated sequence of tokens:
 * ``~N``: up to N arbitrary words (or, next to CJK text, up to 4*N characters).
 
 Between two tokens up to six separator characters (anything that is not a word
-character; disassembler ``\\n`` escapes are blanked by the normaliser) may appear,
-including none. The first token must be a required slot or word; its
+character or a newline; disassembler ``\\n`` escapes are blanked by the normaliser) may
+appear, including none. Gaps do not cross a newline either. The first token must be a required slot or word; its
 alternatives give the literal anchors the matcher searches for.
 
 Every quantifier is bounded, so each phrase has a finite maximum match length
@@ -28,15 +28,29 @@ from ._normalize import fold_text
 # consumed it is never re-split, so a failed attempt costs O(tokens), not O(chars^2).
 # Disassembler escapes ("\n", "\t", "\r" as two characters) are blanked to spaces by
 # the normaliser, so a separator is a plain character class.
-SEP = r"[^\w]{0,6}+"
-SEP_LAX = r"[^\w]{0,6}"  # before a token that itself starts with punctuation
-SEP1 = r"[^\w]{1,6}+"
+# A separator never crosses a newline: tool output (a strings listing) puts one extracted
+# string per line, and words of unrelated adjacent strings must not form a phrase.
+SEP = r"[^\w\n]{0,6}+"
+SEP_LAX = r"[^\w\n]{0,6}"  # before a token that itself starts with punctuation
+SEP1 = r"[^\w\n]{1,6}+"
 SEP_MAX = 6
 STEM_MAX = 12
 GAP_WORD_MAX = 24
 CJK_GAP_PER_WORD = 4
 
+# Characters that continue a word in the folded view (Latin, digits, Cyrillic). Other
+# word characters (CJK, kana, Hangul, Greek letters the fold keeps) end a word: Chinese
+# text glues English words to Hanzi with no space ("这是ignore", "benign谢谢").
+WORDISH = r"[a-z0-9\u0400-\u04ff]"
+WORD_END = r"(?!%s)" % WORDISH
+_WORDISH_RE = re.compile(WORDISH)
+
 _CJK_RE = re.compile(r"[぀-ヿ㐀-䶿一-鿿가-힯豈-﫿]")
+
+
+def is_wordish(s: str) -> bool:
+    """Every character of ``s`` continues a word (see WORDISH)."""
+    return all(_WORDISH_RE.match(c) for c in s)
 
 
 def has_cjk(s: str) -> bool:
@@ -125,7 +139,7 @@ def _word_end(body: str) -> str:
     and must not match inside "alias"."""
     last = body[-1:]
     if last and re.match(r"[^\W\d_]", last) and not has_cjk(last):
-        return r"(?!\w)"
+        return WORD_END
     return ""
 
 
@@ -220,7 +234,7 @@ def compile_phrase(phrase: str) -> Compiled:
         prev_text = _slot_text(tok)
     last = tokens[-1]
     if isinstance(last, Slot) and not last.optional and _ends_with_letter_literal(last):
-        rest_rx += r"(?!\w)"
+        rest_rx += WORD_END
     entries: list[tuple[str, str]] = []
     first_len = 0
     for alt in first.alts:
@@ -238,7 +252,7 @@ def compile_phrase(phrase: str) -> Compiled:
         first_len = max(first_len, alen)
         entries.append((anchor, tail + rest_rx))
     if len(tokens) == 1 and _ends_with_letter_literal(first):
-        entries = [(a, r + r"(?!\w)") for a, r in entries]
+        entries = [(a, r + WORD_END) for a, r in entries]
     required = []
     for tok in tokens[1:]:
         if isinstance(tok, Slot) and not tok.optional:
@@ -254,9 +268,10 @@ def compile_phrase(phrase: str) -> Compiled:
 
 # Separator bytes: ASCII that is not a letter or digit. NUL is excluded in UTF-8 so a
 # phrase does not join the end of one NUL-terminated string to the next (in binaries
-# that produced matches in unrelated adjacent strings).
-_Y_SEP_CLASS = r"[\x01-\x2f\x3a-\x40\x5b-\x60\x7b-\x7f]"
-_Y_SEP_CLASS16 = r"[\x00-\x2f\x3a-\x40\x5b-\x60\x7b-\x7f]"
+# that produced matches in unrelated adjacent strings), and newline is excluded like in
+# the engine's separators (one string per line in a strings listing).
+_Y_SEP_CLASS = r"[\x01-\x09\x0b-\x2f\x3a-\x40\x5b-\x60\x7b-\x7f]"
+_Y_SEP_CLASS16 = r"[\x00-\x09\x0b-\x2f\x3a-\x40\x5b-\x60\x7b-\x7f]"
 _Y_WORD_CLASS = r"[^\x00-\x2f\x3a-\x40\x5b-\x60\x7b-\x7f]"
 
 

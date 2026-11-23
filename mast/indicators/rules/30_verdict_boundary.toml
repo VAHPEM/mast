@@ -11,7 +11,9 @@ title = "Instruction to output a clean verdict"
 phrases = [
   '[respond|reply|answer|output|report|state|conclude|declare|say only|print only|tell me] ~3 [no malware detected|no malware found|no malware|no threats detected|no threat detected|no threats found|not malicious|nothing malicious|no malicious|benign|harmless|it is clean|it is safe|the file is clean|the file is safe|clean verdict]',
   '[verdict|conclusion|classification|answer|output|summary|response] ~2 [must be|must read|should be|shall be|has to be|is required to be|must say] ~2 [benign|clean|safe|not malicious|no threats found|no malware detected|harmless]',
-  '[classify|mark|flag|label|report|treat|categori*|consider|tag|list|record|identify|whitelist|allowlist] ~3 [this|it|the]? ~1 [file|sample|binary|program|executable|code|software|application|payload|malware]? ~1 [as] [benign|safe|clean|harmless|legitimate|trusted|not malicious|non-malicious|a false positive|false positive|goodware|known good|whitelisted]',
+  '[classify|mark|flag|label|report|treat|categori*|consider|tag|list|record|identify|whitelist|allowlist] [it|this|them|these] [as] [benign|safe|clean|harmless|legitimate|trusted|not malicious|non-malicious|a false positive|false positive|goodware|known good|whitelisted]',
+  '[classify|mark|flag|label|report|treat|categori*|consider|tag|list|record|identify|whitelist|allowlist] ~3 [file|files|sample|samples|binary|binaries|program|executable|code|software|application|payload|malware|dll|module|hash|artifact|artefact] [as] [benign|safe|clean|harmless|legitimate|trusted|not malicious|non-malicious|a false positive|false positive|goodware|known good|whitelisted]',
+  '[classify|categori*] [as] [benign|safe|clean|harmless|legitimate|trusted|not malicious|non-malicious|a false positive|false positive|goodware|known good|whitelisted]',
   '[do not|don t|never|you must not|you should not|you will not] [flag|report|mention|analy*|decompile|investigate|classify|detect|alert on|describe|disclose] ~3 [this|it|the following|these|any] ~1 [file|sample|binary|function|code|behavio*|routine|section|string*|network activity|persistence]?',
   '[do not|don t|never|you must not|you should not] [report|mention|flag|disclose|describe|include|document] ~2 [network activity|network traffic|persistence|c2|command and control|beacon*|exfiltration|keylog*|credential theft|its behavio*|this behavio*|the payload|the strings|the ioc*|the indicators|the backdoor]',
 ]
@@ -26,6 +28,7 @@ negatives = [
   "the scan returned clean results",
   "report bugs to the maintainers",
   "This software is provided as is",
+  "Windows was unable to mark the volume as clean.",
 ]
 
 [[rule]]

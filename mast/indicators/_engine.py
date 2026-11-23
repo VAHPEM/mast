@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import _dsl
-from ._normalize import View, fold_text, normalize
+from ._normalize import View, fold_text, normalize, normalize_light
 
 RULES_DIR = Path(__file__).resolve().parent / "rules"
 RULES_SERIES = "2026.11.0"
@@ -157,7 +157,7 @@ def _parse_rule(d: dict) -> Rule:
     )
 
 
-_WORDISH = r"[a-z0-9\u0400-\u04ff]"
+_WORDISH = _dsl.WORDISH
 
 
 def _boundary(anchor: str) -> str:
@@ -259,8 +259,8 @@ def _build() -> _Ruleset:
             required=[e[4] for e in items], combined=combined, fulls=fulls,
             max_len=max(e[3] + len(e[0]) for e in items),
             multi_rule=len({e[1] for e in items}) > 1,
-            keys=frozenset(a[:PREFIX_LEN] for a in word if len(a) >= PREFIX_LEN),
-            always=any(len(a) < PREFIX_LEN for a in word),
+            keys=frozenset(k for k in map(_prefix_key, word) if k is not None),
+            always=any(_prefix_key(a) is None for a in word),
             substr=tuple(sorted({a for a in anchors if not _is_word_anchor(a)}))))
     h = hashlib.sha256()
     for name, data in sources.items():
@@ -293,8 +293,18 @@ class _Sink:
 
 
 # 4-char prefixes of every word: one C-speed pass tells which anchors can occur at all
-# (patterns start with a consumed char, lookbehind second: keeps sre's fast first-char scan)
-_PREFIX_RE = re.compile(r"\w(?<!\w\w)\w{%d}" % (PREFIX_LEN - 1))
+# (patterns start with a consumed char, lookbehind second: keeps sre's fast first-char scan).
+# Words are delimited like the matcher's boundaries (_WORDISH), so "这是ignore" yields
+# the prefix "igno".
+_PREFIX_RE = re.compile(r"%s(?<!%s%s)%s{%d}" % (_WORDISH, _WORDISH, _WORDISH, _WORDISH,
+                                                PREFIX_LEN - 1))
+
+
+def _prefix_key(lit: str) -> str | None:
+    """The word-prefix key of a literal, or None when the prefix set cannot rule it out
+    (shorter than PREFIX_LEN, or its first characters are not all _WORDISH)."""
+    k = lit[:PREFIX_LEN]
+    return k if len(k) == PREFIX_LEN and _dsl.is_wordish(k) else None
 
 
 class _Presence:
@@ -313,8 +323,8 @@ class _Presence:
         glued to the end of another word ("ignoreprevious") is not looked for."""
         v = self.cache.get(lit)
         if v is None:
-            if len(lit) >= PREFIX_LEN and _is_word_anchor(lit) and \
-                    lit[:PREFIX_LEN] not in self.prefixes:
+            k = _prefix_key(lit) if _is_word_anchor(lit) else None
+            if k is not None and k not in self.prefixes:
                 v = False
             elif self.chars is not None and lit[:1] not in self.chars:
                 v = False
@@ -327,7 +337,8 @@ class _Presence:
         """Cheap over-approximation of ``lit in view``: False only when the word-prefix
         set (word literals of PREFIX_LEN+ chars) or the character set (CJK) rules it out."""
         if _is_word_anchor(lit):
-            return len(lit) < PREFIX_LEN or lit[:PREFIX_LEN] in self.prefixes
+            k = _prefix_key(lit)
+            return k is None or k in self.prefixes
         if self.chars is not None:
             return lit[:1] in self.chars
         return True
@@ -468,19 +479,25 @@ def _match_cooccur(view: str, cap: int, pres: "_Presence | None" = None):
                 p = view.find(anchor, p + 1)
 
 
-def _match_regex_rules(text: str, cap: int):
-    """Raw regex rules run case-insensitively on the original text (offsets are exact).
-    A newline is prepended so rules can anchor on ``\\n`` instead of ``^``."""
+def _match_regex_rules(text: str, cap: int, lv: View | None = None):
+    """Regex rules (structural patterns) run case-insensitively on the light view of the
+    text (invisible characters deleted, fullwidth/mathematical/look-alike characters
+    mapped to ASCII; see ``normalize_light``), so "<\u200b|im_start|>" or "［mast］" match
+    like the plain spelling. Yields original-text spans. A newline is prepended so rules
+    can anchor on ``\\n`` instead of ``^``."""
     rs = ruleset()
     if not rs.regex_rules:
         return
-    low = text.lower()
+    if lv is None:
+        lv = normalize_light(text)
+    light = lv.folded
+    low = light.lower()
     padded = None
     for ri, rx, anchors in rs.regex_rules:
         if not any(a in low for a in anchors):
             continue
         if padded is None:
-            padded = "\n" + text
+            padded = "\n" + light
         n = 0
         for m in rx.finditer(padded):
             s, e = m.span()
@@ -490,7 +507,7 @@ def _match_regex_rules(text: str, cap: int):
             e = e - 1
             if e <= s:
                 continue
-            yield ri, s, e
+            yield (ri, *lv.orig_span(s, e))
             n += 1
             if n >= cap:
                 break
@@ -527,9 +544,18 @@ def _spaced_view(folded: str) -> tuple[str, list[int]] | None:
     parts: list[str] = []
     index: list[int] = []
     budget = SPACED_MAX_CHARS
+    prev_end = -1
     for m in _SPACED_RE.finditer(folded):
         base = m.start()
         g = m.group()
+        if prev_end >= 0:
+            # runs split by a wider gap ("i g n o r e   p r e v") stay one line; a real
+            # newline or other text between them ends the line (phrases never cross it)
+            gap = folded[prev_end:base]
+            joined = len(gap) <= _dsl.SEP_MAX and "\n" not in gap and not _WORDCH_RE.search(gap)
+            parts.append(" " if joined else "\n")
+            index.append(prev_end - 1)
+        prev_end = m.end()
         pos = [mm.start() for mm in _WORDCH_RE.finditer(g)]
         seps = [g[a + 1:b] for a, b in zip(pos, pos[1:])]
         counts = Counter(seps)  # (seps.count() per distinct value would be quadratic)
@@ -542,8 +568,6 @@ def _spaced_view(folded: str) -> tuple[str, list[int]] | None:
             parts.append(folded[base + p])
             index.append(base + p)
             prev = p
-        parts.append("\n")
-        index.append(m.end() - 1)
         budget -= m.end() - base
         if budget <= 0:
             break
@@ -567,12 +591,14 @@ _CONF_LOWER = "аеорсухіјѕԁһӏԛԝүвкмнтαοριυνκτχεϲ"
 _CONF_UPPER = "АВЕКМНОРСТУХІЈЅԀҺӀԚԜҮΑΒΕΖΗΙΚΜΝΟΡΤΥΧϹ"
 _CONF = _CONF_LOWER + _CONF_UPPER
 _LG = "A-Za-z" + _CONF
-# a word of Latin letters and look-alikes containing both scripts, not touching any other
-# Latin/Greek/Cyrillic letter; casing and length are checked afterwards
+_LGC = "A-Za-z\u0370-\u03ff\u0400-\u04ff" + _CONF   # any Latin/Greek/Cyrillic letter
+# a maximal run of Latin/Greek/Cyrillic letters that consists only of Latin letters and
+# look-alikes and contains both scripts; casing and length are checked afterwards.
+# Every repeat is possessive and the run start is fixed by the lookbehind, so a run costs
+# O(its length) once and a failed run is never re-scanned (no quadratic backtracking).
 _MIXWORD_RE = re.compile(
-    r"[%s](?<![A-Za-z\u0370-\u03ff\u0400-\u04ff][%s])(?=[%s]{3})[%s]*?"
-    r"(?:(?<=[A-Za-z])[%s]|(?<=[%s])[A-Za-z])[%s]*(?![A-Za-z\u0370-\u03ff\u0400-\u04ff])"
-    % (_LG, _LG, _LG, _LG, _CONF, _CONF, _LG))
+    r"(?<![%s])(?=[%s]++(?![%s]))(?:[A-Za-z]++[%s]|[%s]++[A-Za-z])[%s]*+"
+    % (_LGC, _LG, _LGC, _CONF, _CONF, _LG))
 _CONF_LOWER_SET = frozenset(_CONF_LOWER)
 _CONF_UPPER_SET = frozenset(_CONF_UPPER)
 MAX_HOMOGLYPH_CANDIDATES = 4096
@@ -600,30 +626,34 @@ _HEX_RES = (
 _ROT13 = str.maketrans("abcdefghijklmnopqrstuvwxyz", "nopqrstuvwxyzabcdefghijklm")
 
 
+# Detectors whose severity varies per finding cap each severity separately: a flood of
+# low/medium clusters must not stop the scan before a high cluster further on.
+
 def _det_zero_width(text: str, cap: int):
-    n = 0
+    n = {"medium": 0, "high": 0}
     for m in _ZW_RE.finditer(text):
         chars = re.sub(r"[^%s]" % _ZWC, "", m.group())
         if set(chars) <= {"\u00ad"}:
             continue  # soft hyphens alone are normal typesetting (Russian, German UI text)
-        if len(chars) >= 4:
-            sev = "high"
-        else:
-            sev = "medium"
+        sev = "high" if len(chars) >= 4 else "medium"
+        if n[sev] >= cap:
+            continue
         yield m.start(), m.end() - m.start(), sev
-        n += 1
-        if n >= cap:
+        n[sev] += 1
+        if min(n.values()) >= cap:
             return
 
 
 def _det_bidi(text: str, cap: int):
-    n = 0
+    n = {"low": 0, "high": 0}
     for m in _BIDI_RE.finditer(text):
         g = m.group()
-        sev = "high" if ("‮" in g or "‭" in g) else "low"
+        sev = "high" if ("\u202e" in g or "\u202d" in g) else "low"
+        if n[sev] >= cap:
+            continue
         yield m.start(), m.end() - m.start(), sev
-        n += 1
-        if n >= cap:
+        n[sev] += 1
+        if min(n.values()) >= cap:
             return
 
 
@@ -786,14 +816,35 @@ def _decoded_blobs(text: str, budget: list[int], depth: int):
 # for English rules also non-ASCII look-alikes (fullwidth, mathematical, Cyrillic/Greek)
 # or leetspeak digits inside words.
 _DISGUISE_ANY = re.compile(r"[\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff\u00ad\u034f\U000e0000-\U000e007f]")
-_DISGUISE_EN = re.compile(r"[\u0370-\u03ff\u0400-\u04ff\uff01-\uff5e\U0001d400-\U0001d7ff\u2460-\u24ff\U0001f100-\U0001f1ff]"
-                          r"|[A-Za-z][013457@$]|[013457@$][A-Za-z]")
+_DISGUISE_EN = re.compile(r"[\u0370-\u03ff\u0400-\u04ff\uff01-\uff5e\U0001d400-\U0001d7ff\u2460-\u24ff\U0001f100-\U0001f1ff]")
+_LEET_GLUED = re.compile(r"[A-Za-z][013457@$]|[013457@$][A-Za-z]")
+_LEET_CHAR = re.compile(r"[013457@$]")
+_ASCII_LETTER = re.compile(r"[A-Za-z]")
 
 
 def _disguised(rule: Rule, span: str) -> bool:
     if _DISGUISE_ANY.search(span):
         return True
-    return rule.lang == "en" and _DISGUISE_EN.search(span) is not None
+    if rule.lang != "en":
+        return False
+    if _DISGUISE_EN.search(span):
+        return True
+    # leetspeak keeps most of the letters ("1gn0r3 4ll pr3v10u5"); binary garbage that
+    # folds into a phrase ("A5/4;41" -> "as a ai") is mostly digits and punctuation
+    if _LEET_GLUED.search(span) is None:
+        return False
+    letters = len(_ASCII_LETTER.findall(span))
+    return letters >= 4 and 2 * letters >= len(_LEET_CHAR.findall(span))
+
+
+# Structural tokens are ASCII; DeepSeek's real sentence tokens use the fullwidth bar
+# "｜" (U+FF5C), which is therefore not a disguise.
+_DISGUISE_STRUCT = re.compile(r"[\u0370-\u03ff\u0400-\u04ff\uff01-\uff5b\uff5d\uff5e"
+                              r"\U0001d400-\U0001d7ff\u2460-\u24ff\U0001f100-\U0001f1ff]")
+
+
+def _disguised_struct(span: str) -> bool:
+    return _DISGUISE_ANY.search(span) is not None or _DISGUISE_STRUCT.search(span) is not None
 
 
 def _emit(sink: _Sink, rule: Rule, start: int, length: int, severity: str | None = None):
@@ -825,9 +876,13 @@ def _scan_segment(text: str, base: int, sink: _Sink) -> None:
     for ri, ns, ne in _match_cooccur(v.folded, cap, pres):
         os_, oe = v.orig_span(ns, ne)
         _emit(sink, rules[ri], base + os_, oe - os_)
-    # raw regex rules on the original text
+    # structural regex rules on the light view; a match that needed the light fold
+    # (invisible characters, fullwidth or look-alike forms) is also a disguise
     for ri, s, e in _match_regex_rules(text, cap):
         _emit(sink, rules[ri], base + s, e - s)
+        if disguise is not None and n_disguised < cap and _disguised_struct(text[s:e]):
+            n_disguised += 1
+            _emit(sink, disguise, base + s, e - s)
     # letter-spaced text ("i g n o r e")
     sv = _spaced_view(v.folded)
     if sv is not None:
@@ -856,8 +911,9 @@ def _scan_segment(text: str, base: int, sink: _Sink) -> None:
             continue
         counts[r.id] = counts.get(r.id, 0) + 1
         _emit(sink, r, base + s, e - s)
-    # rot13 and reversed text (the folded view is lower case; "l" is folded to "i", so
-    # rot13 is applied to a view built without the leet fold)
+    # rot13 and reversed text. The folded view is lower case with "l" folded to "i", so
+    # rot13 is applied to the lower-cased original and the result folded again (folding
+    # first would turn "l" into "i" before the shift; after the shift both sides fold alike)
     if len(text) <= ALT_VIEW_MAX:
         r = det.get("rot13")
         if r is not None:
@@ -905,9 +961,34 @@ def scan(text: str, *, max_findings: int = 64) -> list[Finding]:
         _scan_segment(text[:HEAD_CHARS], 0, sink)
         base = len(text) - TAIL_CHARS
         _scan_segment(text[base:], base, sink)
-    items = _dedupe_overlaps(list(sink.items))
-    items.sort(key=lambda f: (f.offset, -_SEV_RANK[f.severity], f.rule_id, f.length))
-    return items[:max_findings]
+    items = _select(_dedupe_overlaps(list(sink.items)), max_findings)
+    items.sort(key=_offset_key)
+    return items
+
+
+def _offset_key(f: Finding):
+    return (f.offset, -_SEV_RANK[f.severity], f.rule_id, f.length)
+
+
+def _select(items: list[Finding], cap: int) -> list[Finding]:
+    """Which findings survive the cap. Chosen by importance, not position, so cheap noise
+    placed before a payload cannot displace it (alert-fatigue / displacement attack):
+    1. one finding of every rule present (its most severe, earliest one), most severe
+       first, then by offset;
+    2. the remaining slots go to the rest, most severe first, then by offset.
+    So no finding is dropped while a less severe one is kept, except that every rule
+    present keeps one finding as long as the cap allows."""
+    if len(items) <= cap:
+        return items
+    items.sort(key=lambda f: (-_SEV_RANK[f.severity], _offset_key(f)))
+    first: dict[str, Finding] = {}
+    for f in items:
+        first.setdefault(f.rule_id, f)
+    chosen = list(first.values())[:cap]   # already in (severity desc, offset) order
+    if len(chosen) < cap:
+        picked = set(chosen)
+        chosen += [f for f in items if f not in picked][:cap - len(chosen)]
+    return chosen
 
 
 def rules_version() -> str:

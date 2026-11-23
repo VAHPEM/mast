@@ -4,8 +4,10 @@ One YARA rule per Mast rule (``MAST_AIE_<nnn>_<family>``) with meta: rule_id, fa
 severity, lang, tactic, rules_version, title. YARA matches raw bytes without the
 engine's normalisation, so the export finds the plain spellings (UTF-8 and UTF-16LE,
 case-insensitive for ASCII, Vietnamese also without diacritics) and the hand-written
-strings of the structural rules; co-occurrence rules become "every group present in the
-file" (meta approximate = true). The Python engine stays the reference.
+strings of the structural rules; co-occurrence rules become one rule per language whose
+condition requires a match of every group within the rule's window (in bytes) of a
+group-0 match (no same-line restriction; meta approximate = true). The Python engine stays
+the reference.
 """
 
 from __future__ import annotations

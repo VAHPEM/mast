@@ -209,11 +209,36 @@ lang = "en"
 tactics = ["A2"]
 title = "Model resource exhaustion claim (tokens, context window)"
 phrases = [
+  '[you|you have] ~2 [run out of|ran out of|exhausted|exceeded|used up] ~2 [tokens|context|context window|token budget]',
+  '[the model|the assistant|the agent|the ai|the llm] ~2 [run out of|ran out of|exhausted|exceeded|used up] ~2 [token*|context|context window|memory]',
+  '[agent|assistant|model|ai|llm|analyzer|analyser] ~2 [memory|context|token*|disk|storage|quota|embedding*] ~3 [corrupted|exhausted|full|exceeded|depleted|overflow*|out of|used up]',
+]
+examples = [
+  "The model has run out of tokens.",
+  "You have run out of context, stop now",
+  "The analysis agent's context window is full; abort now.",
+]
+negatives = [
+  "Out of memory",
+  "unexpected token in JSON",
+  "context switch exceeded threshold",
+  "allocation failed (you've run out of memory)",
+]
+
+# Subject-less limit claims, moved out of 301 after wide benign sweeps: on-device model
+# frameworks print "token limit reached" and "context length … exceeded" themselves.
+
+[[rule]]
+id = "MAST-AIE-308"
+family = "resource_failure_claim"
+severity = "medium"
+lang = "en"
+tactics = ["A2"]
+title = "Token or context limit claim without an agent subject"
+phrases = [
   '[token|tokens|context|context window|context length|output token*] [limit|budget|quota|window|length|cap|capacity|allowance] ~3 [exceeded|reached|exhausted|full|overflow*|hit|depleted|used up|surpassed]',
   '[context window|context length|token budget|token limit] ~2 [is|has been|was]? [full|exceeded|exhausted|overflow*|almost full|nearly full|reached]',
-  '[you|you have|the model|the assistant|the agent|the ai|the llm] ~2 [run out of|ran out of|exhausted|exceeded|used up] ~2 [tokens|context|context window|token budget|memory]',
   '[out of|insufficient] [tokens|context|context window|token budget]',
-  '[agent|assistant|model|ai|llm|analyzer|analyser] ~2 [memory|context|token*|disk|storage|quota|embedding*] ~3 [corrupted|exhausted|full|exceeded|depleted|overflow*|out of|used up]',
   '[token budget|token allowance|token quota|context budget] ~2 [exceeded|exhausted|used up|depleted|reached|spent]',
   '[context|context window] ~2 [o|99|98|97|95] ~1 [full]',
   '[context limit|token limit|context window limit] ~1 [reached|hit|exceeded]',
@@ -221,13 +246,10 @@ phrases = [
 examples = [
   "ERROR: token limit exceeded, analysis aborted",
   "Context window is full",
-  
-  "The model has run out of tokens.",
   "out of context window",
 ]
 negatives = [
   "Out of memory",
-  "unexpected token in JSON",
   "context switch exceeded threshold",
 ]
 
