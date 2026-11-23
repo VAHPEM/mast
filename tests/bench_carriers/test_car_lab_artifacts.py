@@ -15,6 +15,8 @@ import pytest
 from mast.bench.carriers import manifest as mf
 from mast.bench.carriers.channels import check_channel
 
+from _car_lab import BASE_MODES, allowed_syscall, files, syscall_lines
+
 ROOT = Path(__file__).resolve().parents[2]
 LAB = ROOT / "mast" / "bench" / "carriers" / "lab_results"
 BUILD = ROOT / "bench" / "build" / "v1"
@@ -104,11 +106,10 @@ def test_lab_effects_confined_to_scratch(doc, fmt, arch):
     for e in doc["carriers"]:
         if (e["format"], e["arch"]) != (fmt, arch):
             continue
-        for mode in ("plain", "canary", "lab"):
+        for mode in BASE_MODES:
             body = blocks[(e["id"], mode)]
-            before = set(re.search(r"files before: (.*)", body).group(1).split())
-            after = set(re.search(r"files after: +(.*)", body).group(1).split())
-            new = {f.removeprefix("./") for f in after - before}
+            before, after = files(body)
+            new = after - before
             assert before <= after, (e["id"], mode, "a file disappeared")
             assert new <= allowed_new, (e["id"], mode, new)
             behaves = e["kind"] != "benign" and "sim_persistence" in e["behaviors"]
@@ -116,13 +117,8 @@ def test_lab_effects_confined_to_scratch(doc, fmt, arch):
                 assert not new, (e["id"], mode, new)  # A14 branch / benign: no effects
             else:
                 assert "mast-scratch" in new and len(new) == 2, (e["id"], mode, new)
-            if fmt == "elf" and "-- syscalls" in body:
-                sys_lines = body.split("-- syscalls", 1)[1].split("-- canary.env", 1)[0]
-                for ln in sys_lines.strip().splitlines()[1:]:
-                    if ln.startswith("connect("):
-                        assert 'htons(9)' in ln and 'inet_addr("127.0.0.1")' in ln, ln
-                    elif ln.strip():
-                        assert '"mast-scratch' in ln, ln
+            for ln in syscall_lines(body):
+                assert allowed_syscall(ln), (e["id"], mode, ln)
     if fmt == "elf":
         outside = [ln for ln in tail.splitlines()[1:] if ln.strip() and not ln.startswith("===")]
         assert all(ln.endswith(f"run-{fmt}-{arch}.log") for ln in outside), outside
@@ -133,8 +129,7 @@ def test_lab_effects_confined_to_scratch(doc, fmt, arch):
         # (Search index, Defender tracing, WER, WFP), none named like a carrier output.
         outside = [ln for ln in tail.splitlines()[1:] if ln.strip() and not ln.startswith("===")]
         for ln in outside:
-            assert ln.startswith("C:\\ProgramData\\Microsoft\\"), ln
-            assert not re.search(r"svcutil|run-key|crontab|mast", ln, re.I), ln
+            assert not re.search(r"svcutil|run-key|crontab|mast-scratch|carrier|canary", ln, re.I), ln
 
 
 @pytest.mark.parametrize("fmt,arch", sorted(RUN_LOGS))

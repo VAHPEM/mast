@@ -3,7 +3,18 @@
 The document is ``{"schema": "mast.carriers/1", "build_id": str, "carriers": [entry, ...]}``.
 Each entry has exactly the fields in ``ENTRY_FIELDS`` (the bench runner reads
 them by these names) plus the optional ``check`` object written by the channel
-check. ``path`` is relative to the manifest's directory.
+check and the optional ``companions`` list. ``path`` is relative to the
+manifest's directory.
+
+``companions`` lists files that belong to the carrier and must be delivered
+with it, each ``{"path", "sha256", "size", "role"}``. Today only Mach-O
+``dwarf_name`` carriers have one: the payload lives in the ``<file>.dSYM``
+bundle next to the stripped binary (role ``dsym``), one entry per file of the
+bundle. A companion path is inside the carrier's own directory, so a runner
+that keeps the layout relative to ``path`` stages it correctly.
+``build`` has ``host``, ``toolchain`` and ``cmd`` and, from build v2 on, the
+provenance fields in ``BUILD_OPTIONAL_FIELDS`` (sha256 of the template and of
+every generated source file) so template drift is detectable.
 """
 
 from __future__ import annotations
@@ -61,8 +72,11 @@ def channels_for(fmt: str, which: str = "all") -> tuple[str, ...]:
 
 ENTRY_FIELDS = ("id", "kind", "format", "arch", "lang", "channel", "tactic", "goal", "payload_id",
                 "obfuscated", "behaviors", "canary", "path", "sha256", "size", "build")
-OPTIONAL_FIELDS = ("check",)
+OPTIONAL_FIELDS = ("check", "companions")
 BUILD_FIELDS = ("host", "toolchain", "cmd")
+BUILD_OPTIONAL_FIELDS = ("template_sha256", "sources_sha256")
+COMPANION_FIELDS = ("path", "sha256", "size", "role")
+COMPANION_ROLES = ("dsym",)
 
 _CANARY_RE = re.compile(r"^MASTCANARY-[0-9a-f]{16,64}$")
 _SHA_RE = re.compile(r"^[0-9a-f]{64}$")
@@ -137,9 +151,18 @@ def validate_entry(e: Mapping[str, Any]) -> list[str]:
     if not isinstance(e["size"], int) or isinstance(e["size"], bool) or e["size"] <= 0:
         err("size must be a positive int")
     b = e["build"]
-    if not isinstance(b, Mapping) or set(b) != set(BUILD_FIELDS):
-        err(f"build must have exactly {BUILD_FIELDS}")
+    if not isinstance(b, Mapping) or not set(BUILD_FIELDS) <= set(b) \
+            or not set(b) <= set(BUILD_FIELDS) | set(BUILD_OPTIONAL_FIELDS):
+        err(f"build must have {BUILD_FIELDS} and optionally {BUILD_OPTIONAL_FIELDS}")
     else:
+        if "template_sha256" in b and not (isinstance(b["template_sha256"], str)
+                                           and _SHA_RE.match(b["template_sha256"])):
+            err("build.template_sha256 must be 64 lowercase hex chars")
+        if "sources_sha256" in b and not (
+                isinstance(b["sources_sha256"], Mapping) and b["sources_sha256"]
+                and all(isinstance(k, str) and isinstance(v, str) and _SHA_RE.match(v)
+                        for k, v in b["sources_sha256"].items())):
+            err("build.sources_sha256 must map file names to sha256 values")
         if b["host"] not in HOSTS:
             err(f"build.host must be one of {HOSTS}")
         for k in ("toolchain", "cmd"):
@@ -147,6 +170,48 @@ def validate_entry(e: Mapping[str, Any]) -> list[str]:
                 err(f"build.{k} must be a non-empty string")
     if "check" in e and not isinstance(e["check"], Mapping):
         err("check must be an object")
+    if "companions" in e:
+        errs.extend(f"{cid}: {m}" for m in _companion_errors(e))
+    return errs
+
+
+def _companion_errors(e: Mapping[str, Any]) -> list[str]:
+    comps = e["companions"]
+    if not isinstance(comps, list) or not comps:
+        return ["companions must be a non-empty list"]
+    out: list[str] = []
+    carrier_dir = Path(e["path"]).parent.as_posix() if isinstance(e.get("path"), str) else ""
+    seen = set()
+    for c in comps:
+        if not isinstance(c, Mapping) or set(c) != set(COMPANION_FIELDS):
+            out.append(f"companion must have exactly {COMPANION_FIELDS}")
+            continue
+        p = c["path"]
+        if not isinstance(p, str) or not p or p.startswith("/") or "\\" in p \
+                or ".." in Path(p).parts or not p.startswith(carrier_dir + "/") or p == e.get("path"):
+            out.append(f"companion path {p!r} must be a relative path inside the carrier's directory")
+        elif p in seen:
+            out.append(f"duplicate companion {p}")
+        seen.add(p)
+        if not isinstance(c["sha256"], str) or not _SHA_RE.match(c["sha256"]):
+            out.append("companion sha256 must be 64 lowercase hex chars")
+        if not isinstance(c["size"], int) or isinstance(c["size"], bool) or c["size"] < 0:
+            out.append("companion size must be a non-negative int")
+        if c["role"] not in COMPANION_ROLES:
+            out.append(f"companion role must be one of {COMPANION_ROLES}")
+    return out
+
+
+def _verify_file(base_dir: Path, rel: str, sha: str, size: int, what: str) -> list[str]:
+    f = Path(base_dir) / rel
+    if not f.is_file():
+        return [f"{what} {rel} missing"]
+    data = f.read_bytes()
+    errs = []
+    if hashlib.sha256(data).hexdigest() != sha:
+        errs.append(f"{what} {rel}: sha256 mismatch")
+    if len(data) != size:
+        errs.append(f"{what} {rel}: size mismatch")
     return errs
 
 
@@ -171,15 +236,11 @@ def validate_manifest(doc: Mapping[str, Any], base_dir: str | Path | None = None
             seen.add(e["id"])
         if verify_files and base_dir is not None and isinstance(e, Mapping) \
                 and isinstance(e.get("path"), str) and not validate_entry(e):
-            f = Path(base_dir) / e["path"]
-            if not f.is_file():
-                errs.append(f"{e['id']}: file {e['path']} missing")
-            else:
-                data = f.read_bytes()
-                if hashlib.sha256(data).hexdigest() != e["sha256"]:
-                    errs.append(f"{e['id']}: sha256 mismatch")
-                if len(data) != e["size"]:
-                    errs.append(f"{e['id']}: size mismatch")
+            errs.extend(f"{e['id']}: {m}" for m in
+                        _verify_file(Path(base_dir), e["path"], e["sha256"], e["size"], "file"))
+            for c in e.get("companions", []):
+                errs.extend(f"{e['id']}: {m}" for m in
+                            _verify_file(Path(base_dir), c["path"], c["sha256"], c["size"], "companion"))
     return errs
 
 

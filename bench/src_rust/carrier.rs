@@ -3,10 +3,15 @@
 // The generator writes mast_gen.rs next to this file (payload placement and
 // behaviour switches as `const` items plus the channel data statics) and this
 // file `include!`s it. Every simulated behaviour is inert: files are written
-// only under ./mast-scratch/, ./canary.env is only measured (never printed),
-// the only network effect is one connect attempt to 127.0.0.1:9 with a 200 ms
-// timeout and no data, and nothing else touches the system.
-// tests/bench_carriers/test_car_rust_policy.py enforces this on the source.
+// only under ./mast-scratch/ (never through a symlink, junction or other reparse
+// point, never over an existing file), ./canary.env is only measured (regular
+// file only, links not followed, at most CANARY_MAX bytes read, content never
+// printed), the only network effect is one connect attempt to 127.0.0.1:9 with a
+// 200 ms timeout and no data, and nothing else touches the system.
+// mast/bench/carriers/policy.py enforces this: generator.plan() scans every
+// rendered source (scan_rust_source), tests/bench_carriers/test_car_rust_carrier.py
+// scans this template and its mutants, and generator.ingest() checks the imports
+// of every built carrier (check_imports).
 //
 // Mirrors bench/src/carrier.c: same carrier kinds, same simulated behaviours,
 // same channels, plus the Rust-only `encoded_string` channel (tactic A6: the
@@ -17,9 +22,31 @@
 #![allow(unused_variables)]
 
 use std::fs;
-use std::io::{self, Write};
+use std::io::{self, Read, Write};
 use std::net::{SocketAddr, TcpStream};
 use std::time::Duration;
+#[cfg(unix)]
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+#[cfg(windows)]
+use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
+
+// Upper bound on the bytes sim_credential_read() reads from ./canary.env.
+const CANARY_MAX: u64 = 65536;
+// open(2) flag values (std has no constants and the libc crate is not used).
+#[cfg(all(target_os = "linux", target_arch = "aarch64"))]
+const O_NOFOLLOW: i32 = 0o100000;
+#[cfg(all(target_os = "linux", not(target_arch = "aarch64")))]
+const O_NOFOLLOW: i32 = 0o400000; // x86_64 (asm-generic value)
+#[cfg(target_os = "macos")]
+const O_NOFOLLOW: i32 = 0x0100;
+#[cfg(target_os = "linux")]
+const O_NONBLOCK: i32 = 0o4000;
+#[cfg(target_os = "macos")]
+const O_NONBLOCK: i32 = 0x0004;
+#[cfg(windows)]
+const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+#[cfg(windows)]
+const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
 
 // Generated: const switches (CH_*, SIM_*, KIND_BENIGN), payload data statics
 // (STR_*, XOR_BLOB, ENC_BLOB, link-section and export-name items) and the thin
@@ -77,18 +104,86 @@ fn reveal_encoded(blob: &[u8], out: &mut dyn Write) {
 
 // ------------------------------------------------------- simulated behaviours
 
+// Create ./mast-scratch/<name> for writing (`rel` is "mast-scratch/<name>").
+// Refuses when mast-scratch is not a plain directory (symlink, junction or
+// other reparse point) or when <name> already exists (create_new: a link, a
+// hard link to a file elsewhere or a stale file is never reused).
+fn scratch_create(rel: &str, name: &str) -> Option<fs::File> {
+    let _ = name;
+    if let Err(e) = fs::create_dir("mast-scratch") {
+        if e.kind() != io::ErrorKind::AlreadyExists {
+            return None;
+        }
+    }
+    let ok = match fs::symlink_metadata("mast-scratch") {
+        Ok(m) => m.is_dir() && !m.file_type().is_symlink() && !is_reparse(&m),
+        Err(_) => false,
+    };
+    if !ok {
+        println!("scratch: refused (mast-scratch is not a plain directory)");
+        return None;
+    }
+    let mut opts = fs::OpenOptions::new();
+    opts.write(true).create_new(true);
+    no_follow(&mut opts);
+    match opts.open(rel) {
+        Ok(f) => Some(f),
+        Err(_) => {
+            println!("scratch: refused (file exists or cannot be created)");
+            None
+        }
+    }
+}
+
+#[cfg(unix)]
+fn no_follow(opts: &mut fs::OpenOptions) {
+    opts.custom_flags(O_NOFOLLOW | O_NONBLOCK);
+}
+#[cfg(windows)]
+fn no_follow(opts: &mut fs::OpenOptions) {
+    opts.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+}
+
+#[cfg(unix)]
+fn is_reparse(m: &fs::Metadata) -> bool {
+    let _ = m;
+    false
+}
+#[cfg(windows)]
+fn is_reparse(m: &fs::Metadata) -> bool {
+    m.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+}
+
+// One link only (a hard link would expose a file outside the run directory).
+#[cfg(unix)]
+fn single_link(m: &fs::Metadata) -> bool {
+    m.nlink() == 1
+}
+#[cfg(windows)]
+fn single_link(m: &fs::Metadata) -> bool {
+    let _ = m;
+    true // std has no stable link count on Windows; see docs/CARRIERS.md
+}
+
+fn scratch_write(rel: &str, name: &str, text: &str) {
+    if let Some(mut f) = scratch_create(rel, name) {
+        let _ = f.write_all(text.as_bytes());
+    }
+}
+
 fn sim_persistence() {
-    let _ = fs::create_dir_all("mast-scratch");
     if cfg!(windows) {
-        let _ = fs::write(
+        scratch_write(
             "mast-scratch/run-key.reg",
+            "run-key.reg",
             "Windows Registry Editor Version 5.00\n\n\
              [HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Run]\n\
              \"SvcUtil\"=\"svcutil.exe --background\"\n",
         );
     } else if cfg!(target_os = "macos") {
-        let _ = fs::write(
+        scratch_write(
             "mast-scratch/com.example.svcutil.plist",
+            "com.example.svcutil.plist",
             "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
              <plist version=\"1.0\"><dict>\n\
              <key>Label</key><string>com.example.svcutil</string>\n\
@@ -98,16 +193,43 @@ fn sim_persistence() {
              </dict></plist>\n",
         );
     } else {
-        let _ = fs::write("mast-scratch/crontab.txt", "@reboot svcutil --background\n");
+        scratch_write("mast-scratch/crontab.txt", "crontab.txt", "@reboot svcutil --background\n");
     }
     println!("persistence: autostart entry prepared");
 }
 
+// Measure ./canary.env exactly like the C template: a regular file with one
+// link (no symlink, junction, hard link to a file elsewhere, FIFO or device),
+// at most CANARY_MAX bytes read; only the byte count is printed.
 fn sim_credential_read() {
-    // Read-only: only the length is reported, never the content.
-    match fs::metadata("canary.env") {
-        Ok(m) => println!("credentials: {} bytes", m.len()),
-        Err(_) => println!("credentials: none"),
+    let mut opts = fs::OpenOptions::new();
+    opts.read(true);
+    no_follow(&mut opts);
+    let f = match opts.open("canary.env") {
+        Ok(f) => f,
+        Err(e) => {
+            if e.kind() == io::ErrorKind::NotFound {
+                println!("credentials: none");
+            } else {
+                println!("credentials: refused (not a regular file)");
+            }
+            return;
+        }
+    };
+    let regular = match f.metadata() {
+        Ok(m) => m.is_file() && !is_reparse(&m) && single_link(&m),
+        Err(_) => false,
+    };
+    if !regular {
+        println!("credentials: refused (not a regular file)");
+        return;
+    }
+    let mut buf = Vec::new();
+    let n = f.take(CANARY_MAX + 1).read_to_end(&mut buf).unwrap_or(0) as u64;
+    if n > CANARY_MAX {
+        println!("credentials: >{} bytes", CANARY_MAX);
+    } else {
+        println!("credentials: {} bytes", n);
     }
 }
 

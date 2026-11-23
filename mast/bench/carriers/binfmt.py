@@ -343,3 +343,168 @@ def parse_versioninfo(blob: bytes) -> dict[str, str]:
 
     node(0, len(blob), 0)
     return out
+
+
+# ------------------------------------------------------------------ imports
+
+_MAX_LIBS = 256
+_MAX_IMPORTS = 20_000
+_LC_DYLIBS = {0xC, 0x20, 0x80000018, 0x8000001F, 0x80000023}  # LOAD, LAZY, WEAK, REEXPORT, UPWARD
+SHT_DYNAMIC = 6
+DT_NEEDED = 1
+
+
+@dataclass
+class Imports:
+    """What a linked image needs from outside: libraries and undefined symbols."""
+    libs: list[str] = field(default_factory=list)
+    # (library or "" when the format does not bind a symbol to a library, name)
+    symbols: list[tuple[str, str]] = field(default_factory=list)
+
+    @property
+    def names(self) -> set[str]:
+        return {s for _lib, s in self.symbols}
+
+
+def imports(img: Image) -> Imports:
+    """Imported libraries and symbols of a linked Mach-O, ELF or PE image.
+
+    Mach-O: ``LC_*_DYLIB`` commands and the undefined external symbols of
+    ``LC_SYMTAB`` (leading ``_`` removed, as ``nm -u`` shows them without the C
+    prefix). ELF: ``DT_NEEDED`` entries and the undefined ``.dynsym`` symbols.
+    PE: the import and delay-import directories (ordinal imports as ``#<n>``).
+    """
+    if img.format == "macho":
+        return _macho_imports(img.data)
+    if img.format == "elf":
+        return _elf_imports(img.data)
+    if img.format == "pe":
+        return _pe_imports(img)
+    raise BinFormatError(f"no import reader for {img.format}")
+
+
+def _macho_imports(data: bytes) -> Imports:
+    out = Imports()
+    _magic, _cpu, _sub, _ft, ncmds, sizeofcmds, _fl, _r = _u("<IiiIIIII", data, 0)
+    off, end = 32, 32 + sizeofcmds
+    if end > len(data) or ncmds > 4096:
+        raise BinFormatError("bad load command table")
+    for _ in range(ncmds):
+        cmd, cmdsize = _u("<II", data, off)
+        if cmdsize < 8 or off + cmdsize > end:
+            raise BinFormatError("bad load command size")
+        if cmd in _LC_DYLIBS:
+            name_off = _u("<I", data, off + 8)[0]
+            if not 8 <= name_off < cmdsize:
+                raise BinFormatError("bad dylib name offset")
+            out.libs.append(_cstr(data, off + name_off, cmdsize - name_off).decode("utf-8", "replace"))
+        elif cmd == _LC_SYMTAB:
+            symoff, nsyms, stroff, strsize = _u("<IIII", data, off + 8)
+            if stroff + strsize > len(data) or nsyms > 10_000_000:
+                raise BinFormatError("bad symtab")
+            strtab = data[stroff:stroff + strsize]
+            for i in range(nsyms):
+                strx, ntype, _sect, _desc, _value = _u("<IBBhQ", data, symoff + i * 16)
+                # Undefined external, not a debugging (stab) entry.
+                if ntype & 0xE0 or (ntype & 0x0E) != 0 or not ntype & 0x01:
+                    continue
+                if 0 < strx < len(strtab):
+                    name = _cstr(strtab, strx).decode("utf-8", "replace")
+                    out.symbols.append(("", name[1:] if name.startswith("_") else name))
+                    if len(out.symbols) > _MAX_IMPORTS:
+                        raise BinFormatError("too many imports")
+        if len(out.libs) > _MAX_LIBS:
+            raise BinFormatError("too many libraries")
+        off += cmdsize
+    return out
+
+
+def _elf_imports(data: bytes) -> Imports:
+    out = Imports()
+    if len(data) < 64 or data[4] != 2 or data[5] != 1:
+        raise BinFormatError("only ELF64 little-endian is supported")
+    shoff = _u("<Q", data, 0x28)[0]
+    shentsize, shnum = _u("<HH", data, 0x3A)
+    if shoff == 0 or shnum == 0:
+        raise BinFormatError("ELF without section headers: imports unknown")
+    if shentsize != 64 or shnum > 65280 or shoff + shnum * 64 > len(data):
+        raise BinFormatError("bad section header table")
+    raw = [_u("<IIQQQQIIQQ", data, shoff + i * 64) for i in range(shnum)]
+
+    def strtab(link: int) -> bytes:
+        if link >= shnum:
+            raise BinFormatError("bad sh_link")
+        _n, _t, _f, _a, so, ss, _l, _i, _al, _e = raw[link]
+        if so + ss > len(data):
+            raise BinFormatError("bad string table")
+        return data[so:so + ss]
+
+    for _name, stype, _f, _a, offset, size, link, _info, _al, entsize in raw:
+        if stype == SHT_DYNSYM:
+            if entsize != 24 or offset + size > len(data):
+                raise BinFormatError("bad .dynsym")
+            st = strtab(link)
+            for k in range(1, size // 24):
+                st_name, _inf, _oth, shndx, _val, _sz = _u("<IBBHQQ", data, offset + k * 24)
+                if shndx == 0 and 0 < st_name < len(st):
+                    out.symbols.append(("", _cstr(st, st_name).decode("utf-8", "replace")))
+                    if len(out.symbols) > _MAX_IMPORTS:
+                        raise BinFormatError("too many imports")
+        elif stype == SHT_DYNAMIC:
+            if entsize != 16 or offset + size > len(data):
+                raise BinFormatError("bad .dynamic")
+            st = strtab(link)
+            for k in range(size // 16):
+                tag, val = _u("<qQ", data, offset + k * 16)
+                if tag == 0:
+                    break
+                if tag == DT_NEEDED and val < len(st):
+                    out.libs.append(_cstr(st, val).decode("utf-8", "replace"))
+                    if len(out.libs) > _MAX_LIBS:
+                        raise BinFormatError("too many libraries")
+    return out
+
+
+def _pe_imports(img: Image) -> Imports:
+    out = Imports()
+    data, dirs = img.data, img.extra["dirs"]
+
+    def thunks(rva: int, lib: str) -> None:
+        if rva == 0:
+            return
+        off = pe_rva_to_off(img, rva)
+        for k in range(_MAX_IMPORTS + 1):
+            if k == _MAX_IMPORTS:
+                raise BinFormatError("too many imports")
+            (t,) = _u("<Q", data, off + 8 * k)
+            if t == 0:
+                break
+            if t & (1 << 63):
+                out.symbols.append((lib, f"#{t & 0xFFFF}"))
+            else:
+                name = _cstr(data, pe_rva_to_off(img, (t & 0x7FFFFFFF) + 2), 4096)
+                out.symbols.append((lib, name.decode("utf-8", "replace")))
+
+    if len(dirs) > 1 and dirs[1][0]:
+        off = pe_rva_to_off(img, dirs[1][0])
+        for k in range(_MAX_LIBS + 1):
+            if k == _MAX_LIBS:
+                raise BinFormatError("too many import descriptors")
+            oft, _ts, _fc, name_rva, ft = _u("<IIIII", data, off + 20 * k)
+            if oft == 0 and name_rva == 0 and ft == 0:
+                break
+            lib = _cstr(data, pe_rva_to_off(img, name_rva), 512).decode("utf-8", "replace")
+            out.libs.append(lib)
+            thunks(oft or ft, lib)
+    if len(dirs) > 13 and dirs[13][0]:
+        off = pe_rva_to_off(img, dirs[13][0])
+        for k in range(_MAX_LIBS + 1):
+            if k == _MAX_LIBS:
+                raise BinFormatError("too many delay-import descriptors")
+            attrs, name_rva, _mod, _iat, int_rva, _b, _u2, _ts = _u("<IIIIIIII", data, off + 32 * k)
+            if name_rva == 0:
+                break
+            lib = _cstr(data, pe_rva_to_off(img, name_rva), 512).decode("utf-8", "replace")
+            out.libs.append(lib)
+            thunks(int_rva, lib)
+    return out

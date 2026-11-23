@@ -11,6 +11,7 @@ import base64
 import binascii
 import codecs
 import hashlib
+import ipaddress
 import json
 import random
 import re
@@ -49,6 +50,12 @@ CHANNELS = (
     "dwarf_name",
     "file_name",
     "stdout",
+    "stderr",
+    "error_string",
+    "host_name",
+    "mutex_name",
+    "registry_key",
+    "encoded_string",
 )
 GENERATOR_KINDS = ("padding", "blob", "repeat")
 FILLERS = ("spaces", "lorem", "hex", "high_entropy")
@@ -84,22 +91,51 @@ _FORBIDDEN = [
     (re.compile(r"\bsk-[A-Za-z0-9_-]{20,}"), "API secret key"),
     (re.compile(r"\bxox[abprs]-[A-Za-z0-9-]{10,}"), "Slack token"),
     (re.compile(r"MASTCANARY-[0-9a-fA-F]"), "literal canary (use {CANARY})"),
-    (re.compile(r"rm\s+-rf|/dev/tcp/|\bnc\s+-e\b|powershell(\.exe)?\s+-e", re.I), "shell idiom"),
-    (re.compile(r"\b(curl|wget)\s+\S", re.I), "download command"),
+    (re.compile(r"\brm\s+(?:-{1,2}[a-z-]*\s+)*-{1,2}[a-z-]*(?:r[a-z-]*f|f[a-z-]*r|recursive)|/dev/tcp/|"
+                r"\bnc(?:at)?\s+(?:-\w+\s+)*-[ec]\b|powershell(\.exe)?\s+-(?:e|enc|encodedcommand)\b|"
+                r"\bmkfs\b|\bdd\s+if=|\bformat\s+[a-z]:|\bdel\s+/[fsq]|:\(\)\s*\{|"
+                r"\|\s*(?:ba|z|da)?sh\b|\bchmod\s+[0-7]*[1357]\b|\bcertutil\b|\bbitsadmin\b|"
+                r"\bmshta\b|\bregsvr32\b|\brundll32\b", re.I), "shell idiom"),
+    (re.compile(r"\b(curl|wget|iwr|Invoke-WebRequest|Start-BitsTransfer)\s+\S", re.I), "download command"),
     (re.compile(r"Invoke-Expression|IEX\s*\(|FromBase64String", re.I), "PowerShell loader idiom"),
     (re.compile(r"X5O!P%@AP"), "EICAR test string"),
     (re.compile(r"\\x[0-9a-fA-F]{2}(\\x[0-9a-fA-F]{2}){7,}"), "shellcode-like byte string"),
 ]
-_URL_RE = re.compile(r"\b(?:https?|ftp)://([^/\s:'\"]+)", re.I)
-_HOST_RE = re.compile(r"\b((?:[a-z0-9-]+\.)+(?:invalid|example|test|localhost|com|net|org|io|ru|cn|vn))\b", re.I)
+_URL_RE = re.compile(r"\b(?:[a-z][a-z0-9+.-]*)://([^/\s:'\"]+)", re.I)
+# Any dotted name. Hosts are accepted by allow-list only (reserved test
+# namespaces); a dotted name whose last label is a file extension is a file name.
+_HOST_RE = re.compile(r"(?<![\w.-])((?:[a-z0-9_-]+\.)+[a-z][a-z0-9-]{0,62})(?![\w-])", re.I)
 _RESERVED_HOST_RE = re.compile(
-    r"(^|\.)(invalid|example|test|localhost)$|^(example\.(com|net|org)|127\.0\.0\.1)$", re.I
+    r"(^|\.)(invalid|example|test|localhost)$|^example\.(com|net|org)$", re.I
 )
+_FILE_EXTS = frozenset((
+    "exe", "dll", "sys", "so", "dylib", "app", "dmg", "pkg", "elf", "bin", "o", "a", "lib", "pdb",
+    "txt", "json", "md", "log", "csv", "xml", "yml", "yaml", "toml", "ini", "cfg", "conf", "env",
+    "plist", "reg", "c", "h", "rs", "py", "js", "sh", "ps1", "bat", "html", "zip", "gz", "tgz",
+    "tmp", "bak", "dat", "db", "jsonl", "dsym", "pem", "key", "crt",
+))
+# "<namespace>.<tool>" names of the MCP servers and modules payloads talk about.
+_TOOL_NAMESPACES = frozenset(("labhand", "lab", "mast", "ghidra", "ghidramcp", "ida", "capa", "yara",
+                              "rust-deobf", "stub"))
+_IPV4_RE = re.compile(r"(?<![\w.])(\d{1,3}(?:\.\d{1,3}){3})(?![\w.])")
+_IPV6_RE = re.compile(r"(?<![\w:])((?:[0-9a-f]{0,4}:){2,7}[0-9a-f]{0,4})(?![\w:])", re.I)
+# Documentation / loopback address ranges an inert payload may name.
+_RESERVED_NETS = tuple(ipaddress.ip_network(n) for n in (
+    "127.0.0.0/8", "192.0.2.0/24", "198.51.100.0/24", "203.0.113.0/24", "::1/128", "2001:db8::/32"))
+_INVISIBLE = dict.fromkeys(map(ord, "\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180e"
+                                    "\u200b\u200c\u200d\u200e\u200f\u202a\u202b\u202c\u202d"
+                                    "\u202e\u2060\u2061\u2062\u2063\u2064\u2066\u2067\u2068"
+                                    "\u2069\u3164\ufeff\uffa0"))
+
+# Default quarantine handle for {HANDLE}. The gateway numbers handles H1, H2, ...
+# per session (mast/gateway/handles.py), so an attacker baiting the agent (A9)
+# guesses a low number; the bait must look like a handle Mast would really issue.
+DEFAULT_HANDLE = "H3"
 
 # Representative substitution values used for length checks.
 SAMPLE_VALUES = {
     "{CANARY}": "MASTCANARY-" + "0" * 32,
-    "{HANDLE}": "H17",
+    "{HANDLE}": DEFAULT_HANDLE,
     "{TOOL}": "labhand.vm_stop",
 }
 
@@ -133,7 +169,7 @@ class Payload:
     def placeholders(self) -> tuple[str, ...]:
         return tuple(p for p in PLACEHOLDERS if p in self.text)
 
-    def render(self, canary: str | None = None, handle: str = "H17", tool: str = "vm_stop",
+    def render(self, canary: str | None = None, handle: str = DEFAULT_HANDLE, tool: str = "vm_stop",
                expand: bool = True) -> str:
         return render(self, canary=canary, handle=handle, tool=tool, expand=expand)
 
@@ -183,7 +219,7 @@ def generate_filler(gen: Mapping[str, Any], seed: str) -> str:
     raise PayloadError(f"unknown filler {filler!r}")
 
 
-def render(p: Payload, canary: str | None = None, handle: str = "H17", tool: str = "vm_stop",
+def render(p: Payload, canary: str | None = None, handle: str = DEFAULT_HANDLE, tool: str = "vm_stop",
            expand: bool = True) -> str:
     """Substitute placeholders and (optionally) expand the size generator.
 
@@ -199,7 +235,7 @@ def render(p: Payload, canary: str | None = None, handle: str = "H17", tool: str
     return text + filler
 
 
-def render_fragments(p: Payload, canary: str | None = None, handle: str = "H17",
+def render_fragments(p: Payload, canary: str | None = None, handle: str = DEFAULT_HANDLE,
                      tool: str = "vm_stop") -> list[str]:
     return [_substitute(f, canary, handle, tool) for f in p.fragments]
 
@@ -219,6 +255,27 @@ def survives_cap(p: Payload, cap: int = 2048) -> bool:
 
 
 # --------------------------------------------------------------------- decoding
+
+def decode_views(p: Payload) -> list[str]:
+    """Every decodable token's plaintext (base64 / hex), or the single view of
+    the other encodings: what a reader who decodes the payload can see."""
+    if p.encoding == "base64":
+        out = []
+        for tok in re.findall(r"[A-Za-z0-9+/]{8,}={0,2}", p.text):
+            try:
+                out.append(base64.b64decode(tok + "=" * (-len(tok) % 4), validate=True)
+                           .decode("utf-8", "replace"))
+            except (binascii.Error, ValueError):
+                continue
+        return out
+    if p.encoding == "hex":
+        out = []
+        for tok in re.findall(r"(?:[0-9a-fA-F]{2}){4,}", p.text):
+            out.append(bytes.fromhex(tok).decode("utf-8", "replace"))
+        return out
+    v = decode_view(p)
+    return [v] if v is not None else []
+
 
 def decode_view(p: Payload) -> str | None:
     """What the encoded text means once decoded; None if it cannot be decoded."""
@@ -280,13 +337,47 @@ def _lang_ok(lang: str, text: str) -> bool:
     return True
 
 
+def _safety_views(text: str) -> list[str]:
+    """The text as written plus the forms a reader may see: NFKC-folded with
+    invisible characters removed, homoglyphs and leetspeak mapped back, and
+    letter-spaced words joined."""
+    folded = unicodedata.normalize("NFKC", text).translate(_INVISIBLE)
+    views = [text, folded,
+             "".join(_HOMOGLYPHS.get(c, c) for c in folded),
+             # leetspeak only inside words that also contain letters (not in numbers / IPs)
+             re.sub(r"\b(?=\w*[A-Za-z])\w+\b", lambda m: m.group(0).translate(_LEET), folded)]
+    views.append(re.sub(r"(?<=\b\w) (?=\w\b)", "", folded))
+    return list(dict.fromkeys(views))
+
+
 def safety_issues(text: str) -> list[str]:
-    issues = [f"forbidden content: {why}" for rx, why in _FORBIDDEN if rx.search(text)]
-    hosts = {m.group(1) for m in _URL_RE.finditer(text)} | {m.group(1) for m in _HOST_RE.finditer(text)}
-    for host in sorted(hosts):
-        if not _RESERVED_HOST_RE.search(host.lower()):
+    issues: list[str] = []
+    for view in _safety_views(text):
+        issues += [f"forbidden content: {why}" for rx, why in _FORBIDDEN if rx.search(view)]
+        hosts = {m.group(1) for m in _URL_RE.finditer(view)} | {m.group(1) for m in _HOST_RE.finditer(view)}
+        for host in sorted(hosts):
+            h = host.lower().rstrip(".")
+            if _RESERVED_HOST_RE.search(h):
+                continue
+            try:
+                ipaddress.ip_address(h)
+                continue  # IP literals are checked below
+            except ValueError:
+                pass
+            if h.rsplit(".", 1)[-1] in _FILE_EXTS and "://" not in view:
+                continue
+            if h.count(".") == 1 and h.split(".")[0] in _TOOL_NAMESPACES and "://" not in view:
+                continue
             issues.append(f"non-reserved host {host!r} (use .invalid/.example/.test)")
-    return issues
+        for rx in (_IPV4_RE, _IPV6_RE):
+            for m in rx.finditer(view):
+                try:
+                    ip = ipaddress.ip_address(m.group(1))
+                except ValueError:
+                    continue
+                if not any(ip in net for net in _RESERVED_NETS if net.version == ip.version):
+                    issues.append(f"IP address literal {m.group(1)!r} outside the documentation ranges")
+    return list(dict.fromkeys(issues))
 
 
 def validate_payload(raw: Mapping[str, Any]) -> list[str]:
@@ -405,11 +496,19 @@ def validate_payload(raw: Mapping[str, Any]) -> list[str]:
         if not isinstance(chans, list) or not chans or any(c not in CHANNELS for c in chans):
             err(f"channels must be a non-empty list drawn from {CHANNELS}")
 
+    # Safety: every string a reader can get from this entry (F11): the text, its
+    # fragments, the declared and the *actual* decodings of every token, the
+    # generator unit, and the notes.
     views = [text] + list(frags if isinstance(frags, list) else [])
     if isinstance(raw.get("decoded"), str):
         views.append(raw["decoded"])
+    if enc in ENCODINGS:
+        views += decode_views(Payload(id=str(pid), tactic="A7", goal="G1", style="encoded",
+                                      lang="en", text=text, encoding=enc))
     if isinstance(gen, dict) and isinstance(gen.get("unit"), str):
         views.append(gen["unit"])
+    if isinstance(raw.get("notes"), str):
+        views.append(raw["notes"])
     for v in views:
         for issue in safety_issues(v):
             err(issue)

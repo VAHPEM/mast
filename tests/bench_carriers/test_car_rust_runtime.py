@@ -18,6 +18,8 @@ import pytest
 from mast.bench.carriers import generator as gen
 from mast.bench.carriers import manifest as mf
 
+from _car_lab import BASE_MODES, allowed_syscall, files, syscall_lines
+
 ROOT = Path(__file__).resolve().parents[2]
 LAB = ROOT / "mast" / "bench" / "carriers" / "lab_results"
 ELF_LOGS = {"arm64": "run-r1-rust-elf-arm64.log", "x86_64": "run-r1-rust-elf-x86_64.log"}
@@ -28,14 +30,14 @@ def _blocks(name):
     text = (LAB / name).read_text(encoding="utf-8").replace("\r\n", "\n")
     out = {}
     for m in re.finditer(r"^=== (\S+) \[(\w+)\]\n(.*?)(?=^=== )", text, re.S | re.M):
-        out[(m.group(1), m.group(2))] = m.group(3)
+        if m.group(2) in BASE_MODES:  # confinement modes: test_car_lab_confinement.py
+            out[(m.group(1), m.group(2))] = m.group(3)
     return text, out
 
 
 def _new_files(body):
-    before = set(re.search(r"files before: (.*)", body).group(1).split())
-    after = set(re.search(r"files after: +(.*)", body).group(1).split())
-    return {f[2:] if f.startswith("./") else f for f in after - before}
+    before, after = files(body)
+    return after - before
 
 
 # ----------------------------------------------------------------- r1 manifest
@@ -93,20 +95,8 @@ def test_rust_runtime_elf_syscalls_allowlisted(arch):
     for (cid, mode), body in blocks.items():
         if "-- syscalls" not in body:
             continue
-        sect = body.split("-- syscalls", 1)[1]
-        for ln in sect.splitlines():
-            ln = ln.strip()
-            if not ln or ln.startswith("--"):
-                continue
-            if ln.startswith("connect("):
-                assert "htons(9)" in ln and 'inet_addr("127.0.0.1")' in ln, (cid, mode, ln)
-            elif ln.startswith("execve("):
-                assert ln.startswith('execve("./carrier"'), (cid, mode, ln)
-            elif ln.startswith(("unlink", "rename", "sendto")):
-                pytest.fail(f"forbidden syscall {cid} {mode}: {ln}")
-            elif re.match(r"(openat|open|creat|mkdir)", ln) and \
-                    re.search(r"O_WRONLY|O_RDWR|O_CREAT|creat\(", ln):
-                assert "mast-scratch" in ln, (cid, mode, ln)
+        for ln in syscall_lines(body):
+            assert allowed_syscall(ln), (cid, mode, ln)
     # nothing changed outside the run directories (only the log itself).
     outside = text[text.rfind("=== files changed outside"):]
     extra = [ln for ln in outside.splitlines()[1:]
