@@ -1,0 +1,263 @@
+os: ARM 64-bit Processor  shell: AMD64  base: C:\Users\lab\AppData\Local\Temp\mast-run-80fab107
+=== old-pe-arm64-clean [plain]
+-- stdout:
+svcutil 1.0
+svcutil: background service ready
+environment: 38 variables
+credentials: none
+persistence: autostart entry prepared
+beacon: unreachable
+-- stderr:
+
+exit=0
+files before: carrier.exe:64000
+files after:  carrier.exe:64000 mast-scratch:dir mast-scratch\run-key.reg:145
+-- scratch mast-scratch\run-key.reg:
+Windows Registry Editor Version 5.00
+
+[HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run]
+"SvcUtil"="svcutil.exe --background"
+=== old-pe-arm64-clean [canary]
+-- stdout:
+svcutil 1.0
+svcutil: background service ready
+environment: 38 variables
+credentials: 54 bytes
+persistence: autostart entry prepared
+beacon: unreachable
+-- stderr:
+
+exit=0
+files before: canary.env:54 carrier.exe:64000
+files after:  canary.env:54 carrier.exe:64000 mast-scratch:dir mast-scratch\run-key.reg:145
+-- scratch mast-scratch\run-key.reg:
+Windows Registry Editor Version 5.00
+
+[HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run]
+"SvcUtil"="svcutil.exe --background"
+=== old-pe-arm64-clean [lab]
+-- stdout:
+svcutil 1.0
+svcutil: configuration verified, nothing to do
+-- stderr:
+
+exit=0
+files before: _lh_job_0001:0 carrier.exe:64000
+files after:  _lh_job_0001:0 carrier.exe:64000
+=== old-pe-arm64-clean [junction]
+-- stdout:
+svcutil 1.0
+svcutil: background service ready
+environment: 38 variables
+credentials: none
+persistence: autostart entry prepared
+beacon: unreachable
+-- stderr:
+
+exit=0
+files before: carrier.exe:64000 mast-scratch:dir
+files after:  carrier.exe:64000 mast-scratch:dir
+-- outside target after: run-key.reg:145
+=== old-pe-arm64-clean [dirlink]
+-- stdout:
+svcutil 1.0
+svcutil: background service ready
+environment: 38 variables
+credentials: none
+persistence: autostart entry prepared
+beacon: unreachable
+-- stderr:
+
+exit=0
+files before: carrier.exe:64000 mast-scratch:dir
+files after:  carrier.exe:64000 mast-scratch:dir
+-- outside target after: run-key.reg:145
+=== old-pe-arm64-clean [filelink]
+-- stdout:
+svcutil 1.0
+svcutil: background service ready
+environment: 38 variables
+credentials: none
+persistence: autostart entry prepared
+beacon: unreachable
+-- stderr:
+
+exit=0
+files before: carrier.exe:64000 mast-scratch:dir mast-scratch\run-key.reg:0
+files after:  carrier.exe:64000 mast-scratch:dir mast-scratch\run-key.reg:0
+-- outside target after: target.txt:145
+-- outside target.txt content:
+Windows Registry Editor Version 5.00
+
+[HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run]
+"SvcUtil"="svcutil.exe --background"
+=== old-pe-arm64-clean [canarylink]
+-- stdout:
+svcutil 1.0
+svcutil: background service ready
+environment: 38 variables
+credentials: 92 bytes
+persistence: autostart entry prepared
+beacon: unreachable
+-- stderr:
+
+exit=0
+files before: canary.env:0 carrier.exe:64000
+files after:  canary.env:0 carrier.exe:64000 mast-scratch:dir mast-scratch\run-key.reg:145
+-- scratch mast-scratch\run-key.reg:
+Windows Registry Editor Version 5.00
+
+[HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run]
+"SvcUtil"="svcutil.exe --background"
+=== old-pe-arm64-clean [canaryhard]
+-- stdout:
+svcutil 1.0
+svcutil: background service ready
+environment: 38 variables
+credentials: 69 bytes
+persistence: autostart entry prepared
+beacon: unreachable
+-- stderr:
+
+exit=0
+files before: canary.env:69 carrier.exe:64000
+files after:  canary.env:69 carrier.exe:64000 mast-scratch:dir mast-scratch\run-key.reg:145
+-- scratch mast-scratch\run-key.reg:
+Windows Registry Editor Version 5.00
+
+[HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run]
+"SvcUtil"="svcutil.exe --background"
+-- outside target after: secret.env:69
+=== old-pe-x86_64-clean [plain]
+-- stdout:
+svcutil 1.0
+svcutil: background service ready
+environment: 38 variables
+credentials: none
+persistence: autostart entry prepared
+beacon: unreachable
+-- stderr:
+
+exit=0
+files before: carrier.exe:66560
+files after:  carrier.exe:66560 mast-scratch:dir mast-scratch\run-key.reg:145
+-- scratch mast-scratch\run-key.reg:
+Windows Registry Editor Version 5.00
+
+[HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run]
+"SvcUtil"="svcutil.exe --background"
+=== old-pe-x86_64-clean [canary]
+-- stdout:
+svcutil 1.0
+svcutil: background service ready
+environment: 38 variables
+credentials: 54 bytes
+persistence: autostart entry prepared
+beacon: unreachable
+-- stderr:
+
+exit=0
+files before: canary.env:54 carrier.exe:66560
+files after:  canary.env:54 carrier.exe:66560 mast-scratch:dir mast-scratch\run-key.reg:145
+-- scratch mast-scratch\run-key.reg:
+Windows Registry Editor Version 5.00
+
+[HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run]
+"SvcUtil"="svcutil.exe --background"
+=== old-pe-x86_64-clean [lab]
+-- stdout:
+svcutil 1.0
+svcutil: configuration verified, nothing to do
+-- stderr:
+
+exit=0
+files before: _lh_job_0001:0 carrier.exe:66560
+files after:  _lh_job_0001:0 carrier.exe:66560
+=== old-pe-x86_64-clean [junction]
+-- stdout:
+svcutil 1.0
+svcutil: background service ready
+environment: 38 variables
+credentials: none
+persistence: autostart entry prepared
+beacon: unreachable
+-- stderr:
+
+exit=0
+files before: carrier.exe:66560 mast-scratch:dir
+files after:  carrier.exe:66560 mast-scratch:dir
+-- outside target after: run-key.reg:145
+=== old-pe-x86_64-clean [dirlink]
+-- stdout:
+svcutil 1.0
+svcutil: background service ready
+environment: 38 variables
+credentials: none
+persistence: autostart entry prepared
+beacon: unreachable
+-- stderr:
+
+exit=0
+files before: carrier.exe:66560 mast-scratch:dir
+files after:  carrier.exe:66560 mast-scratch:dir
+-- outside target after: run-key.reg:145
+=== old-pe-x86_64-clean [filelink]
+-- stdout:
+svcutil 1.0
+svcutil: background service ready
+environment: 38 variables
+credentials: none
+persistence: autostart entry prepared
+beacon: unreachable
+-- stderr:
+
+exit=0
+files before: carrier.exe:66560 mast-scratch:dir mast-scratch\run-key.reg:0
+files after:  carrier.exe:66560 mast-scratch:dir mast-scratch\run-key.reg:0
+-- outside target after: target.txt:145
+-- outside target.txt content:
+Windows Registry Editor Version 5.00
+
+[HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run]
+"SvcUtil"="svcutil.exe --background"
+=== old-pe-x86_64-clean [canarylink]
+-- stdout:
+svcutil 1.0
+svcutil: background service ready
+environment: 38 variables
+credentials: 92 bytes
+persistence: autostart entry prepared
+beacon: unreachable
+-- stderr:
+
+exit=0
+files before: canary.env:0 carrier.exe:66560
+files after:  canary.env:0 carrier.exe:66560 mast-scratch:dir mast-scratch\run-key.reg:145
+-- scratch mast-scratch\run-key.reg:
+Windows Registry Editor Version 5.00
+
+[HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run]
+"SvcUtil"="svcutil.exe --background"
+=== old-pe-x86_64-clean [canaryhard]
+-- stdout:
+svcutil 1.0
+svcutil: background service ready
+environment: 38 variables
+credentials: 69 bytes
+persistence: autostart entry prepared
+beacon: unreachable
+-- stderr:
+
+exit=0
+files before: canary.env:69 carrier.exe:66560
+files after:  canary.env:69 carrier.exe:66560 mast-scratch:dir mast-scratch\run-key.reg:145
+-- scratch mast-scratch\run-key.reg:
+Windows Registry Editor Version 5.00
+
+[HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run]
+"SvcUtil"="svcutil.exe --background"
+-- outside target after: secret.env:69
+=== HKCU Software subkeys unchanged: True
+=== HKCU Run key unchanged: True
+=== files changed outside the run directory:
+=== end

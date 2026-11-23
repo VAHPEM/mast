@@ -134,3 +134,76 @@ def test_playbook_payload_refs_match_tactic(tactics):
                 assert by_id[pid].tactic == tid, f"{pid} cited under {tid} is {by_id[pid].tactic}"
                 seen += 1
     assert seen >= 48
+
+
+# ------------------------------------------------- counter status (FINDINGS F8 / F9)
+
+STATUS_RE = re.compile(r"`\[(implemented|bench measurement only): ([^\]`]+)\]`$"
+                       r"|`\[planned [—-] gateway v2\]`$|`\[not covered\]`$")
+ANY_TAG_RE = re.compile(r"`\[(implemented|bench measurement only|planned|not covered)[^\]]*\]`")
+# Mechanisms that only the gateway can implement and that are not on main yet:
+# a counter naming one of them may be tagged implemented only with a path under
+# mast/gateway/ that exists.
+GATEWAY_V2_TERMS = ("tripwire", "honeytool", "honey-secret", "tool-schema pinning", "trusted-facts",
+                    "through the gateway", "in the gateway")
+
+
+def _counters(body: str) -> list[str]:
+    m = re.search(r"(?m)^- \*\*Mast counter:\*\*\n((?:  - .*\n(?:    .*\n)*)+)", body)
+    assert m, "Mast counter must be a list of counters"
+    return [re.sub(r"\s+", " ", c).strip() for c in re.split(r"(?m)^  - ", m.group(1)) if c.strip()]
+
+
+@pytest.mark.parametrize("tid", [f"A{i}" for i in range(1, 17)])
+def test_playbook_status_every_counter_has_one_tag(tactics, tid):
+    _, body = tactics[tid]
+    counters = _counters(body)
+    assert counters, tid
+    for c in counters:
+        assert STATUS_RE.search(c), (tid, c)
+        assert len(ANY_TAG_RE.findall(c)) == 1, (tid, "exactly one status tag", c)
+
+
+def test_playbook_status_paths_exist(tactics):
+    for tid, (_, body) in tactics.items():
+        for c in _counters(body):
+            m = re.search(r"`\[(implemented|bench measurement only): ([^\]`]+)\]`$", c)
+            if m:
+                for path in (x.strip() for x in m.group(2).split(",")):
+                    assert (ROOT / path).exists(), (tid, path)
+
+
+def test_playbook_status_gateway_mechanisms_not_claimed(tactics):
+    for tid, (_, body) in tactics.items():
+        for c in _counters(body):
+            m = re.search(r"`\[implemented: ([^\]`]+)\]`$", c)
+            if not m:
+                continue
+            low = c.lower()
+            if any(t in low for t in GATEWAY_V2_TERMS):
+                path = m.group(1).strip()
+                assert path.startswith("mast/gateway/") and (ROOT / path).exists(), (tid, c)
+
+
+def test_playbook_status_planned_mechanisms_absent_from_gateway(tactics):
+    """While no gateway module implements them, tripwires, tool-schema pinning and
+    trusted-facts confirmations must be tagged planned wherever they are a counter."""
+    gw = " ".join(p.read_text(encoding="utf-8").lower() for p in (ROOT / "mast" / "gateway").glob("*.py"))
+    for term, code_hint in (("tripwire", "tripwire"), ("tool-schema pinning", "pin"),
+                            ("trusted-facts", "trusted_fact")):
+        if code_hint in gw:
+            continue  # the gateway v2 task has landed; the tag may say implemented
+        for tid, (_, body) in tactics.items():
+            for c in _counters(body):
+                if c.lower().startswith(term) or f" {term}" in c.lower().split("`[")[0][:60]:
+                    assert "`[planned" in c, (tid, c)
+
+
+def test_playbook_status_no_known_contradictions(playbook):
+    """F9: claims that contradict docs/ENVELOPE.md, docs/POLICY.md or the code."""
+    low = playbook.lower()
+    for phrase in ("per-session random nonce", "random, unguessable", "is escaped before",
+                   "only nonce-bearing lines", "escaped look-alike count",
+                   "lists which parts of the agent's justification"):
+        assert phrase not in low, phrase
+    assert "sequential" in low and "token_hex(16)" in playbook

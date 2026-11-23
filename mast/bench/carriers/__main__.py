@@ -4,7 +4,11 @@
   bundle --format elf --arch arm64 --out DIR [--build-id ID] write sources + build-<fmt>-<arch>.sh
   ingest --format elf --arch arm64 --dir DIR --build-id ID --toolchain STR --host HOST
                                                             hash + check + manifest for a built bundle
-  (build-local / bundle / ingest take --channels core|extra|all; default core)
+  (build-local / bundle / ingest take --channels core|extra|all; default core, and
+   --lang c|rust; --lang rust builds gen.rust_matrix, add --obfuscated for the
+   RustCloak ELF set gen.rust_obfuscated_matrix)
+  The commands that rebuild the committed corpora (v1, x1, r1, o1) are listed in
+  docs/CARRIERS.md, "Rebuilding the corpus".
   validate PATH/manifest.json                               schema + sha256 check
 """
 
@@ -20,6 +24,12 @@ from .manifest import load_manifest
 
 
 def _plans(args) -> list[gen.BuildPlan]:
+    if args.lang == "rust":
+        if args.obfuscated:
+            specs = [s for s in gen.rust_obfuscated_matrix(args.arch) if s.format == args.format]
+        else:
+            specs = gen.rust_matrix(args.format, args.arch)
+        return [gen.plan(s, build_id=args.build_id) for s in specs]
     # The extra-channel build reuses the v1 clean/benign baselines.
     specs = gen.matrix(args.format, args.arch, channels=args.channels,
                        baselines=args.channels != "extra")
@@ -37,6 +47,9 @@ def main(argv: list[str] | None = None) -> int:
         p.add_argument("--channels", default="core", choices=["core", "extra", "all"],
                        help="core = v1 channel set, extra = run-time channels (stderr, "
                             "error_string, host_name, mutex_name, registry_key)")
+        p.add_argument("--lang", default="c", choices=["c", "rust"])
+        p.add_argument("--obfuscated", action="store_true",
+                       help="rust only: the RustCloak-obfuscated ELF carriers")
         if name == "bundle":
             p.add_argument("--out", required=True)
         if name == "ingest":
@@ -55,7 +68,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd == "build-local":
         doc = gen.build_local(plans, args.build_id)
     elif args.cmd == "bundle":
-        script = gen.write_bundle(plans, Path(args.out), f"build-{args.format}-{args.arch}.sh")
+        tag = f"{args.lang}-" if args.lang != "c" else ""
+        tag += "obf-" if args.obfuscated else ""
+        script = gen.write_bundle(plans, Path(args.out), f"build-{tag}{args.format}-{args.arch}.sh")
         print(f"bundle written: {script} ({len(plans)} carriers)")
         return 0
     else:

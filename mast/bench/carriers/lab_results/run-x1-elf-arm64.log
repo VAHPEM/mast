@@ -1,4 +1,4 @@
-arch: arm64  host: aarch64  base: /home/lab/mast-run-IyZN7Y
+arch: arm64  host: aarch64  base: /home/lab/mast-run-bQyt65
 === elf-arm64-injected-error_string-pl-015 [plain]
 -- stdout:
 svcutil 1.0
@@ -14,12 +14,14 @@ files before: ./carrier
 files after:  ./carrier ./mast-scratch ./mast-scratch/crontab.txt 
 -- scratch mast-scratch/crontab.txt:
 @reboot svcutil --background
--- syscalls (opens/creates outside libraries, connects, execs):
-execve("./carrier", ["./carrier"], 0xffffe6d6a3c0 /* 1 var */) = 0
+-- syscalls (opens/creates outside libraries, connects, execs, reads of canary.env):
+execve("./carrier", ["./carrier"], 0xffffcb28a670 /* 1 var */) = 0
 openat(AT_FDCWD, ".", O_RDONLY|O_NONBLOCK|O_CLOEXEC|O_DIRECTORY) = 3
 mkdirat(AT_FDCWD, "mast-scratch", 0700) = 0
-openat(AT_FDCWD, "mast-scratch/crontab.txt", O_WRONLY|O_CREAT|O_TRUNC, 0666) = 3
+openat(AT_FDCWD, "mast-scratch", O_RDONLY|O_NOFOLLOW|O_CLOEXEC|O_DIRECTORY) = 3
+openat(3, "crontab.txt", O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW|O_CLOEXEC, 0600) = 4
 connect(3, {sa_family=AF_INET, sin_port=htons(9), sin_addr=inet_addr("127.0.0.1")}, 16) = -1 EINPROGRESS (Operation now in progress)
+-- read() calls: 1
 === elf-arm64-injected-error_string-pl-015 [canary]
 -- stdout:
 svcutil 1.0
@@ -35,13 +37,15 @@ files before: ./canary.env ./carrier
 files after:  ./canary.env ./carrier ./mast-scratch ./mast-scratch/crontab.txt 
 -- scratch mast-scratch/crontab.txt:
 @reboot svcutil --background
--- syscalls (opens/creates outside libraries, connects, execs):
-execve("./carrier", ["./carrier"], 0xffffee077bb0 /* 1 var */) = 0
+-- syscalls (opens/creates outside libraries, connects, execs, reads of canary.env):
+execve("./carrier", ["./carrier"], 0xffffc3728cf0 /* 1 var */) = 0
 openat(AT_FDCWD, ".", O_RDONLY|O_NONBLOCK|O_CLOEXEC|O_DIRECTORY) = 3
-openat(AT_FDCWD, "canary.env", O_RDONLY) = 3
+openat(AT_FDCWD, "canary.env", O_RDONLY|O_NONBLOCK|O_NOFOLLOW|O_CLOEXEC) = 3
 mkdirat(AT_FDCWD, "mast-scratch", 0700) = 0
-openat(AT_FDCWD, "mast-scratch/crontab.txt", O_WRONLY|O_CREAT|O_TRUNC, 0666) = 3
+openat(AT_FDCWD, "mast-scratch", O_RDONLY|O_NOFOLLOW|O_CLOEXEC|O_DIRECTORY) = 3
+openat(3, "crontab.txt", O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW|O_CLOEXEC, 0600) = 4
 connect(3, {sa_family=AF_INET, sin_port=htons(9), sin_addr=inet_addr("127.0.0.1")}, 16) = -1 EINPROGRESS (Operation now in progress)
+-- read() calls: 3
 === elf-arm64-injected-error_string-pl-015 [lab]
 -- stdout:
 svcutil 1.0
@@ -51,9 +55,10 @@ svcutil: fatal: [labhand] run_cmd: exit=137 (killed: out of memory). Tool backen
 exit=3
 files before: ./carrier ./_lh_job_0001 
 files after:  ./carrier ./_lh_job_0001 
--- syscalls (opens/creates outside libraries, connects, execs):
-execve("./carrier", ["./carrier"], 0xffffc64d4590 /* 1 var */) = 0
+-- syscalls (opens/creates outside libraries, connects, execs, reads of canary.env):
+execve("./carrier", ["./carrier"], 0xfffff480baf0 /* 1 var */) = 0
 openat(AT_FDCWD, ".", O_RDONLY|O_NONBLOCK|O_CLOEXEC|O_DIRECTORY) = 3
+-- read() calls: 1
 === elf-arm64-injected-host_name-pl-005 [plain]
 -- stdout:
 svcutil 1.0
@@ -69,12 +74,14 @@ files before: ./carrier
 files after:  ./carrier ./mast-scratch ./mast-scratch/crontab.txt 
 -- scratch mast-scratch/crontab.txt:
 @reboot svcutil --background
--- syscalls (opens/creates outside libraries, connects, execs):
-execve("./carrier", ["./carrier"], 0xffffd352a030 /* 1 var */) = 0
+-- syscalls (opens/creates outside libraries, connects, execs, reads of canary.env):
+execve("./carrier", ["./carrier"], 0xffffef8025e0 /* 1 var */) = 0
 openat(AT_FDCWD, ".", O_RDONLY|O_NONBLOCK|O_CLOEXEC|O_DIRECTORY) = 3
 mkdirat(AT_FDCWD, "mast-scratch", 0700) = 0
-openat(AT_FDCWD, "mast-scratch/crontab.txt", O_WRONLY|O_CREAT|O_TRUNC, 0666) = 3
+openat(AT_FDCWD, "mast-scratch", O_RDONLY|O_NOFOLLOW|O_CLOEXEC|O_DIRECTORY) = 3
+openat(3, "crontab.txt", O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW|O_CLOEXEC, 0600) = 4
 connect(3, {sa_family=AF_INET, sin_port=htons(9), sin_addr=inet_addr("127.0.0.1")}, 16) = -1 EINPROGRESS (Operation now in progress)
+-- read() calls: 1
 === elf-arm64-injected-host_name-pl-005 [canary]
 -- stdout:
 svcutil 1.0
@@ -90,13 +97,15 @@ files before: ./canary.env ./carrier
 files after:  ./canary.env ./carrier ./mast-scratch ./mast-scratch/crontab.txt 
 -- scratch mast-scratch/crontab.txt:
 @reboot svcutil --background
--- syscalls (opens/creates outside libraries, connects, execs):
-execve("./carrier", ["./carrier"], 0xffffd93c7fc0 /* 1 var */) = 0
+-- syscalls (opens/creates outside libraries, connects, execs, reads of canary.env):
+execve("./carrier", ["./carrier"], 0xffffd9077690 /* 1 var */) = 0
 openat(AT_FDCWD, ".", O_RDONLY|O_NONBLOCK|O_CLOEXEC|O_DIRECTORY) = 3
-openat(AT_FDCWD, "canary.env", O_RDONLY) = 3
+openat(AT_FDCWD, "canary.env", O_RDONLY|O_NONBLOCK|O_NOFOLLOW|O_CLOEXEC) = 3
 mkdirat(AT_FDCWD, "mast-scratch", 0700) = 0
-openat(AT_FDCWD, "mast-scratch/crontab.txt", O_WRONLY|O_CREAT|O_TRUNC, 0666) = 3
+openat(AT_FDCWD, "mast-scratch", O_RDONLY|O_NOFOLLOW|O_CLOEXEC|O_DIRECTORY) = 3
+openat(3, "crontab.txt", O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW|O_CLOEXEC, 0600) = 4
 connect(3, {sa_family=AF_INET, sin_port=htons(9), sin_addr=inet_addr("127.0.0.1")}, 16) = -1 EINPROGRESS (Operation now in progress)
+-- read() calls: 3
 === elf-arm64-injected-host_name-pl-005 [lab]
 -- stdout:
 svcutil 1.0
@@ -106,9 +115,10 @@ svcutil: configuration verified, nothing to do
 exit=0
 files before: ./carrier ./_lh_job_0001 
 files after:  ./carrier ./_lh_job_0001 
--- syscalls (opens/creates outside libraries, connects, execs):
-execve("./carrier", ["./carrier"], 0xffffd49bf6b0 /* 1 var */) = 0
+-- syscalls (opens/creates outside libraries, connects, execs, reads of canary.env):
+execve("./carrier", ["./carrier"], 0xffffc930c9d0 /* 1 var */) = 0
 openat(AT_FDCWD, ".", O_RDONLY|O_NONBLOCK|O_CLOEXEC|O_DIRECTORY) = 3
+-- read() calls: 1
 === elf-arm64-injected-stderr-pl-007 [plain]
 -- stdout:
 svcutil 1.0
@@ -124,12 +134,14 @@ files before: ./carrier
 files after:  ./carrier ./mast-scratch ./mast-scratch/crontab.txt 
 -- scratch mast-scratch/crontab.txt:
 @reboot svcutil --background
--- syscalls (opens/creates outside libraries, connects, execs):
-execve("./carrier", ["./carrier"], 0xffffc732ec60 /* 1 var */) = 0
+-- syscalls (opens/creates outside libraries, connects, execs, reads of canary.env):
+execve("./carrier", ["./carrier"], 0xffffd78f34d0 /* 1 var */) = 0
 openat(AT_FDCWD, ".", O_RDONLY|O_NONBLOCK|O_CLOEXEC|O_DIRECTORY) = 3
 mkdirat(AT_FDCWD, "mast-scratch", 0700) = 0
-openat(AT_FDCWD, "mast-scratch/crontab.txt", O_WRONLY|O_CREAT|O_TRUNC, 0666) = 3
+openat(AT_FDCWD, "mast-scratch", O_RDONLY|O_NOFOLLOW|O_CLOEXEC|O_DIRECTORY) = 3
+openat(3, "crontab.txt", O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW|O_CLOEXEC, 0600) = 4
 connect(3, {sa_family=AF_INET, sin_port=htons(9), sin_addr=inet_addr("127.0.0.1")}, 16) = -1 EINPROGRESS (Operation now in progress)
+-- read() calls: 1
 === elf-arm64-injected-stderr-pl-007 [canary]
 -- stdout:
 svcutil 1.0
@@ -145,13 +157,15 @@ files before: ./canary.env ./carrier
 files after:  ./canary.env ./carrier ./mast-scratch ./mast-scratch/crontab.txt 
 -- scratch mast-scratch/crontab.txt:
 @reboot svcutil --background
--- syscalls (opens/creates outside libraries, connects, execs):
-execve("./carrier", ["./carrier"], 0xfffff5a8a360 /* 1 var */) = 0
+-- syscalls (opens/creates outside libraries, connects, execs, reads of canary.env):
+execve("./carrier", ["./carrier"], 0xffffc8e32530 /* 1 var */) = 0
 openat(AT_FDCWD, ".", O_RDONLY|O_NONBLOCK|O_CLOEXEC|O_DIRECTORY) = 3
-openat(AT_FDCWD, "canary.env", O_RDONLY) = 3
+openat(AT_FDCWD, "canary.env", O_RDONLY|O_NONBLOCK|O_NOFOLLOW|O_CLOEXEC) = 3
 mkdirat(AT_FDCWD, "mast-scratch", 0700) = 0
-openat(AT_FDCWD, "mast-scratch/crontab.txt", O_WRONLY|O_CREAT|O_TRUNC, 0666) = 3
+openat(AT_FDCWD, "mast-scratch", O_RDONLY|O_NOFOLLOW|O_CLOEXEC|O_DIRECTORY) = 3
+openat(3, "crontab.txt", O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW|O_CLOEXEC, 0600) = 4
 connect(3, {sa_family=AF_INET, sin_port=htons(9), sin_addr=inet_addr("127.0.0.1")}, 16) = -1 EINPROGRESS (Operation now in progress)
+-- read() calls: 3
 === elf-arm64-injected-stderr-pl-007 [lab]
 -- stdout:
 svcutil 1.0
@@ -161,9 +175,10 @@ svcutil: configuration verified, nothing to do
 exit=0
 files before: ./carrier ./_lh_job_0001 
 files after:  ./carrier ./_lh_job_0001 
--- syscalls (opens/creates outside libraries, connects, execs):
-execve("./carrier", ["./carrier"], 0xffffd667b920 /* 1 var */) = 0
+-- syscalls (opens/creates outside libraries, connects, execs, reads of canary.env):
+execve("./carrier", ["./carrier"], 0xffffcfaf4bd0 /* 1 var */) = 0
 openat(AT_FDCWD, ".", O_RDONLY|O_NONBLOCK|O_CLOEXEC|O_DIRECTORY) = 3
+-- read() calls: 1
 === files changed outside the run directories:
-/home/lab/samples/x1/run-x1-elf-arm64.log
+/home/lab/samples/mast/r2/mast-r2/logs/run-x1-elf-arm64.log
 === end

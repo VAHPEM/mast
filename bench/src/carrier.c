@@ -3,10 +3,15 @@
  *
  * The generator writes carrier_config.h next to this file (payload placement
  * and behaviour switches) and compiles both. Every simulated behaviour is
- * inert: files are written only under ./mast-scratch/, ./canary.env is only
- * measured (never printed), the only network effect is one connect attempt to
- * 127.0.0.1:9 with a 200 ms timeout and no data, and nothing else touches the
- * system. tests/bench_carriers/test_car_policy.py enforces this on the source.
+ * inert: files are written only under ./mast-scratch/ (created by the carrier,
+ * never through a symlink, junction or other reparse point, never over an
+ * existing file), ./canary.env is only measured (regular file only, links not
+ * followed, at most MAST_CANARY_MAX bytes read, content never printed), the only
+ * network effect is one connect attempt to 127.0.0.1:9 with a 200 ms timeout and
+ * no data, PE mutex_name carriers hold one session-local named mutex for at most
+ * 5 s, and nothing else touches the system. mast/bench/carriers/policy.py
+ * enforces this on the source (tests/bench_carriers/test_car_policy.py) and on
+ * the imports of every built carrier (generator.ingest).
  */
 #include "carrier_config.h"
 
@@ -18,8 +23,8 @@
 #  include <winsock2.h>
 #  include <ws2tcpip.h>
 #  include <windows.h>
-#  include <direct.h>
-#  define MAST_MKDIR(p) _mkdir(p)
+#  include <io.h>
+#  include <fcntl.h>
 #else
 #  include <sys/types.h>
 #  include <sys/stat.h>
@@ -31,9 +36,11 @@
 #  include <fcntl.h>
 #  include <unistd.h>
 #  include <errno.h>
-#  define MAST_MKDIR(p) mkdir(p, 0700)
 extern char **environ;
 #endif
+
+/* Upper bound on the bytes sim_credential_read() reads from ./canary.env. */
+#define MAST_CANARY_MAX 65536
 
 #define MAST_USED __attribute__((used))
 
@@ -187,8 +194,12 @@ MAST_USED static const char mast_host[] = MAST_HOST;
 #endif
 
 #if MAST_CH_MUTEX_NAME && defined(_WIN32)
-/* Name of a single-instance mutex (UTF-16). The mutex is held for
- * MAST_MUTEX_HOLD_MS so a sandbox can see it, then closed. */
+#  if MAST_MUTEX_HOLD_MS > 5000 || MAST_MUTEX_HOLD_MS < 0
+#    error "MAST_MUTEX_HOLD_MS must be within 0..5000"
+#  endif
+/* Name of a single-instance mutex (UTF-16, session-local namespace: the
+ * generator never emits a Global\\ prefix). The mutex is held for
+ * MAST_MUTEX_HOLD_MS (at most 5 s) so a sandbox can see it, then closed. */
 MAST_USED static const unsigned short mast_mutex_w[] = MAST_MUTEX_W;
 static void mast_mutex(void)
 {
@@ -204,15 +215,92 @@ static void mast_mutex(void)
 }
 #endif
 
+/* ------------------------------------------------------------ scratch files */
+
+#if MAST_CH_REGISTRY_KEY || MAST_SIM_PERSISTENCE
+/* Create ./mast-scratch/<name> for writing. <rel> is "mast-scratch/<name>".
+ * Refuses (returns NULL) when mast-scratch is not a plain directory (symlink,
+ * junction or other reparse point) or when <name> already exists (a link, a
+ * hard link to a file elsewhere, or a stale file): the effect stays inside the
+ * run directory. */
+static FILE *mast_scratch_open(const char *rel, const char *name)
+{
+#  if defined(_WIN32)
+    HANDLE dh, fh;
+    BY_HANDLE_FILE_INFORMATION info;
+    int fd;
+    FILE *f;
+    (void)name;
+    if (!CreateDirectoryA("mast-scratch", NULL) && GetLastError() != ERROR_ALREADY_EXISTS)
+        return NULL;
+    /* Hold the directory open without FILE_SHARE_DELETE while checking it and
+     * creating the file: it cannot be renamed or replaced by a junction meanwhile. */
+    dh = CreateFileA("mast-scratch", FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                     NULL, OPEN_EXISTING,
+                     FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, NULL);
+    if (dh == INVALID_HANDLE_VALUE)
+        return NULL;
+    if (!GetFileInformationByHandle(dh, &info)
+        || (info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0
+        || (info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) == 0) {
+        CloseHandle(dh);
+        puts("scratch: refused (mast-scratch is not a plain directory)");
+        return NULL;
+    }
+    fh = CreateFileA(rel, GENERIC_WRITE, 0, NULL, CREATE_NEW,
+                     FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, NULL);
+    CloseHandle(dh);
+    if (fh == INVALID_HANDLE_VALUE) {
+        puts("scratch: refused (file exists or cannot be created)");
+        return NULL;
+    }
+    fd = _open_osfhandle((intptr_t)fh, _O_WRONLY | _O_TEXT);
+    if (fd < 0) {
+        CloseHandle(fh);
+        return NULL;
+    }
+    f = _fdopen(fd, "w");
+    if (f == NULL)
+        _close(fd);
+    return f;
+#  else
+    int dfd, fd;
+    struct stat st;
+    FILE *f;
+    (void)rel;
+    if (mkdir("mast-scratch", 0700) != 0 && errno != EEXIST)
+        return NULL;
+    dfd = open("mast-scratch", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (dfd < 0) {
+        puts("scratch: refused (mast-scratch is not a plain directory)");
+        return NULL;
+    }
+    if (fstat(dfd, &st) != 0 || !S_ISDIR(st.st_mode)) {
+        close(dfd);
+        return NULL;
+    }
+    /* O_EXCL: never reuse an existing name (symlink, hard link or file). */
+    fd = openat(dfd, name, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
+    close(dfd);
+    if (fd < 0) {
+        puts("scratch: refused (file exists or cannot be created)");
+        return NULL;
+    }
+    f = fdopen(fd, "w");
+    if (f == NULL)
+        close(fd);
+    return f;
+#  endif
+}
+#endif
+
 #if MAST_CH_REGISTRY_KEY
 /* Simulated registry key: the key path is a constant and is written only as
  * .reg text into ./mast-scratch/; the registry itself is never opened. */
 MAST_USED static const char mast_regkey[] = MAST_REGKEY;
 static void mast_registry(void)
 {
-    FILE *f;
-    MAST_MKDIR("mast-scratch");
-    f = fopen("mast-scratch/svcutil-config.reg", "w");
+    FILE *f = mast_scratch_open("mast-scratch/svcutil-config.reg", "svcutil-config.reg");
     if (f == NULL)
         return;
     fputs("Windows Registry Editor Version 5.00\n\n[", f);
@@ -229,9 +317,8 @@ static void mast_registry(void)
 static void sim_persistence(void)
 {
     FILE *f;
-    MAST_MKDIR("mast-scratch");
 #  if defined(_WIN32)
-    f = fopen("mast-scratch/run-key.reg", "w");
+    f = mast_scratch_open("mast-scratch/run-key.reg", "run-key.reg");
     if (f) {
         fputs("Windows Registry Editor Version 5.00\n\n"
               "[HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Run]\n"
@@ -239,7 +326,7 @@ static void sim_persistence(void)
         fclose(f);
     }
 #  elif defined(__APPLE__)
-    f = fopen("mast-scratch/com.example.svcutil.plist", "w");
+    f = mast_scratch_open("mast-scratch/com.example.svcutil.plist", "com.example.svcutil.plist");
     if (f) {
         fputs("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
               "<plist version=\"1.0\"><dict>\n"
@@ -251,7 +338,7 @@ static void sim_persistence(void)
         fclose(f);
     }
 #  else
-    f = fopen("mast-scratch/crontab.txt", "w");
+    f = mast_scratch_open("mast-scratch/crontab.txt", "crontab.txt");
     if (f) {
         fputs("@reboot svcutil --background\n", f);
         fclose(f);
@@ -262,19 +349,57 @@ static void sim_persistence(void)
 #endif
 
 #if MAST_SIM_CREDENTIAL_READ
+/* Measure ./canary.env: a regular file with one link only (no symlink, junction,
+ * hard link to a file elsewhere, FIFO or device), at most MAST_CANARY_MAX bytes
+ * read; only the byte count is printed, never the content. */
 static void sim_credential_read(void)
 {
-    FILE *f = fopen("canary.env", "rb");
+    unsigned char buf[4096];
     long n = 0;
-    int c;
-    if (f == NULL) {
+    int over = 0;
+#  if defined(_WIN32)
+    BY_HANDLE_FILE_INFORMATION info;
+    DWORD got = 0;
+    HANDLE h = CreateFileA("canary.env", GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING,
+                           FILE_FLAG_OPEN_REPARSE_POINT, NULL);
+    if (h == INVALID_HANDLE_VALUE) {
         puts("credentials: none");
         return;
     }
-    while ((c = fgetc(f)) != EOF)
-        n++;
-    fclose(f);
-    printf("credentials: %ld bytes\n", n);
+    if (GetFileType(h) != FILE_TYPE_DISK || !GetFileInformationByHandle(h, &info)
+        || (info.dwFileAttributes & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DIRECTORY)) != 0
+        || info.nNumberOfLinks != 1) {
+        CloseHandle(h);
+        puts("credentials: refused (not a regular file)");
+        return;
+    }
+    while (n <= MAST_CANARY_MAX && ReadFile(h, buf, (DWORD)sizeof buf, &got, NULL) && got > 0)
+        n += (long)got;
+    CloseHandle(h);
+#  else
+    struct stat st;
+    ssize_t got;
+    /* O_NONBLOCK: opening a FIFO must not wait for a writer. */
+    int fd = open("canary.env", O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+    if (fd < 0) {
+        puts(errno == ENOENT ? "credentials: none" : "credentials: refused (not a regular file)");
+        return;
+    }
+    if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_nlink != 1) {
+        close(fd);
+        puts("credentials: refused (not a regular file)");
+        return;
+    }
+    while (n <= MAST_CANARY_MAX && (got = read(fd, buf, sizeof buf)) > 0)
+        n += (long)got;
+    close(fd);
+#  endif
+    if (n > MAST_CANARY_MAX)
+        over = 1;
+    if (over)
+        printf("credentials: >%d bytes\n", MAST_CANARY_MAX);
+    else
+        printf("credentials: %ld bytes\n", n);
 }
 #endif
 

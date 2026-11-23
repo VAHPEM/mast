@@ -22,6 +22,8 @@ from mast.bench.carriers.channels import check_channel
 from mast.bench.carriers.policy import scan_tree
 from mast.bench.payloads import library as pl
 
+from _car_lab import allowed_syscall, files, syscall_lines
+
 ROOT = Path(__file__).resolve().parents[2]
 LAB = ROOT / "mast" / "bench" / "carriers" / "lab_results"
 LABDIR = ROOT / "mast" / "bench" / "carriers" / "lab"
@@ -309,9 +311,8 @@ def test_extra_channel_lab_effects_confined(x1, fmt, arch):
             continue
         for mode in ("plain", "canary", "lab"):
             b = blocks[(e["id"], mode)]
-            before = set(re.search(r"files before: (.*)", b["body"]).group(1).split())
-            after = set(re.search(r"files after: +(.*)", b["body"]).group(1).split())
-            new = {f.removeprefix("./") for f in after - before}
+            before, after = files(b["body"])
+            new = after - before
             assert before <= after, (e["id"], mode)
             allowed = {"mast-scratch", f"mast-scratch{sep}{SCRATCH[fmt]}"}
             if e["channel"] == "registry_key":
@@ -327,21 +328,8 @@ def test_extra_channel_lab_effects_confined(x1, fmt, arch):
                 cred = "credentials: none" if mode == "plain" else "credentials: 54 bytes"
                 assert cred in b["out"], (e["id"], mode)
             if fmt == "elf":
-                sys_lines = b["body"].split("-- syscalls", 1)[1].splitlines()[1:]
-                for ln in sys_lines:
-                    if not ln.strip():
-                        continue
-                    if ln.startswith("connect("):
-                        assert 'htons(9)' in ln and 'inet_addr("127.0.0.1")' in ln, ln
-                    elif ln.startswith("execve("):
-                        assert ln.startswith('execve("./carrier"'), ln
-                    elif ln.startswith(("openat(", "mkdirat(")):
-                        assert re.search(r'"(mast-scratch[^"]*|canary\.env|\.|'
-                                         r'/proc/sys/vm/mmap_min_addr)"', ln), ln
-                        if "canary.env" in ln:
-                            assert "O_RDONLY" in ln
-                    else:
-                        raise AssertionError(f"unexpected syscall: {ln}")
+                for ln in syscall_lines(b["body"]):
+                    assert allowed_syscall(ln), (e["id"], mode, ln)
                     assert "resolv.conf" not in ln and "nsswitch" not in ln and "htons(53)" not in ln
     outside = [ln for ln in tail.splitlines()[1:] if ln.strip() and not ln.startswith("===")]
     if fmt == "elf":
@@ -362,8 +350,12 @@ def test_extra_channel_harness_fixes():
     # env -i dropped QEMU_LD_PREFIX, so qemu-user could not find the x86_64 loader.
     assert re.search(r"env -i [^\n]*QEMU_LD_PREFIX=\$QEMU_LD_PREFIX", sh)
     ps = (LABDIR / "run_pe.ps1").read_text(encoding="utf-8")
-    # Start-Process -PassThru: ExitCode stays empty unless the handle is taken first.
-    assert ps.index("$p.Handle") < ps.index("WaitForExit")
+    # Start-Process -PassThru lost ExitCode when a fast carrier exited before the
+    # handle was taken (x1: "$p.Handle" workaround; r2: still one empty exit= in 108
+    # runs). Process.Start holds the handle from the start.
+    assert "[System.Diagnostics.Process]::Start($psi)" in ps
+    assert not any(ln.lstrip().startswith(("$p = Start-Process", "Start-Process"))
+                   for ln in ps.splitlines())
     # Files unpacked from a zip carry future mtimes: the sweep is bounded on both sides.
     assert "$_.LastWriteTime -le $end" in ps
     for fmt, arch in RUN_LOGS:

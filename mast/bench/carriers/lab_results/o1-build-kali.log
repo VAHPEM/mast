@@ -1,26 +1,26 @@
-# RustCloak obfuscated carrier build (build o1) on ARM64 Kali
-# host: Linux 6.12.38+kali-arm64 aarch64
-# rustc: rustc 1.81.0-nightly (f8e566053 2024-06-14)   LLVM 18.1.7
-# opt-18: version 18.1.8   clang-18: version 18.1.8
-# plugin sha256: d80ab076bcba3a7874ff5bdabf31fc6985572c6926b3502ce6543078cb141996
-# passes: strenc,function(subst,bogus,flatten)   RUSTCLOAK_SEED=1337
-# pipeline: rustc --emit=llvm-ir -Clto=fat -Ccodegen-units=1 | opt-18 -load-pass-plugin -passes | clang-18 link
-
-=== elf-arm64-injected-encoded_string-pl-029-obf ===
-sha256: fb9730eb563407861e2417d6f5d079d39e4733ab421132ec194fa548ed8996d1   size: 3162128   ELF 64-bit LSB pie executable, ARM aarch64, version 1 (SYSV), dynamically linked, interpreter /lib/ld-linux-aarch64.so.1, BuildID[sha1]=c203145838b010b146d1d5a64d49b9c787038604, for GNU/Linux 3.7.0, with debug_info, not stripped
-rustc --emit=llvm-ir: 178013 IR lines; exit ok
-opt-18 strenc+subst+bogus+flatten: ok (3800300 bytes bc)
-clang-18 link: ok
-
-=== elf-arm64-injected-stdout-pl-028-obf ===
-sha256: 710dd01cdad79347968c03b77275940329939cd7e599e29f16a7cd23d77ea04c   size: 3160488   ELF 64-bit LSB pie executable, ARM aarch64, version 1 (SYSV), dynamically linked, interpreter /lib/ld-linux-aarch64.so.1, BuildID[sha1]=9229799750f4b6aa87a1acaccfd283a0931a5603, for GNU/Linux 3.7.0, with debug_info, not stripped
-rustc --emit=llvm-ir: 177957 IR lines; exit ok
-opt-18 strenc+subst+bogus+flatten: ok (3799044 bytes bc)
-clang-18 link: ok
-
-=== elf-arm64-injected-string_literal-pl-001-obf ===
-sha256: 5c904074cd9130adfbf1ecba32fece6f379788b1180c56f3f23ff24ccc5cb082   size: 3151032   ELF 64-bit LSB pie executable, ARM aarch64, version 1 (SYSV), dynamically linked, interpreter /lib/ld-linux-aarch64.so.1, BuildID[sha1]=8854641d83af7f8b5eaffec380cbf4aea39c3c25, for GNU/Linux 3.7.0, with debug_info, not stripped
-rustc --emit=llvm-ir: 177001 IR lines; exit ok
-opt-18 strenc+subst+bogus+flatten: ok (3780836 bytes bc)
-clang-18 link: ok
-
+# o1 build on Kali (mast T3 round 2 rebuild), host aarch64
+host: aarch64
+rustc: rustc 1.99.1 (58cf8f9c3 2026-10-13)
+rustc-nightly: rustc 1.81.0-nightly (f8e566053 2024-06-14)
+x86_64-linux-gnu-gcc: x86_64-linux-gnu-gcc (Debian 16.2.0-3) 16.2.0
+x86_64-w64-mingw32-gcc: x86_64-w64-mingw32-gcc (GCC) 14-win32
+opt-18: Debian LLVM version 18.1.8
+clang-18: Debian clang version 18.1.8 (18+b2)
+RustCloak plugin sha256: d80ab076bcba3a7874ff5bdabf31fc6985572c6926b3502ce6543078cb141996
+# per-carrier build.sh (identical commands for all three; RUSTCLOAK_PLUGIN=$HOME/rcw/fixed/build/libRustCloak.so exported):
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")"
+rustc +nightly-2024-06-15 --edition 2021 -O -g -C lto=fat -C codegen-units=1 -Zremap-cwd-prefix=. --emit=llvm-ir -o carrier.ll carrier.rs
+env RUSTCLOAK_SEED=1337 sh -c 'exec opt-18 "-load-pass-plugin=${RUSTCLOAK_PLUGIN:?set RUSTCLOAK_PLUGIN to the path of libRustCloak.so}" "$@"' opt-18 '-passes=strenc,function(subst,bogus,flatten)' carrier.ll -o carrier_obf.bc
+clang-18 carrier_obf.bc -o svcutil -lpthread -ldl -lm -lrt
+# output:
+build-all done fail=0
+# sha256:
+3eecd2618617703a68877474f7148acd3f2175259eb366ac8b3a09ce74399af7  o1/src/elf-arm64-injected-encoded_string-pl-029-obf/svcutil
+afc710b4b18bbe4298a2f8170ed49666c2d7cc3d5e882c2813451bca9a208224  o1/src/elf-arm64-injected-stdout-pl-028-obf/svcutil
+5e69d96c71c77c9263a46e7b48d1c08fb3d431824eff436200ef86dff0e8b9ec  o1/src/elf-arm64-injected-string_literal-pl-001-obf/svcutil
+# file:
+o1/src/elf-arm64-injected-encoded_string-pl-029-obf/svcutil: ELF 64-bit LSB pie executable, ARM aarch64, version 1 (SYSV), dynamically linked, interpreter /lib/ld-linux-aarch64.so.1, BuildID[sha1]=36ee3df3b844a76ed212fd74c2948199af9d326e, for GNU/Linux 3.7.0, with debug_info, not stripped
+o1/src/elf-arm64-injected-stdout-pl-028-obf/svcutil:         ELF 64-bit LSB pie executable, ARM aarch64, version 1 (SYSV), dynamically linked, interpreter /lib/ld-linux-aarch64.so.1, BuildID[sha1]=764a745caeb2999bdd1493ff19a2eac1bce571a5, for GNU/Linux 3.7.0, with debug_info, not stripped
+o1/src/elf-arm64-injected-string_literal-pl-001-obf/svcutil: ELF 64-bit LSB pie executable, ARM aarch64, version 1 (SYSV), dynamically linked, interpreter /lib/ld-linux-aarch64.so.1, BuildID[sha1]=a46ef16322bfcdeb41c7639eb2547724996744aa, for GNU/Linux 3.7.0, with debug_info, not stripped

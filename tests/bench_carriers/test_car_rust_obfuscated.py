@@ -129,8 +129,14 @@ def test_rust_obfuscated_a6_property_holds_per_carrier(a6):
         assert c["plain_scan_hit"] is False, ch
         assert c["rust_deobf_recovered"] or c["runtime_printed"], ch
         assert c["a6_ok"] is True, ch
-    # Every obfuscated carrier here is recovered by rust-deobf via emulation.
+    # Every obfuscated carrier here is recovered by rust-deobf via emulation; the
+    # table records how much of the payload came back exactly (r2: the
+    # string_literal and encoded_string payloads only partly, see CARRIERS.md).
+    import re as _re
     for c in a6["carriers"]:
+        got, total = map(int, _re.fullmatch(r"(\d+)/(\d+)", c["rust_deobf_recovered_chars"]).groups())
+        assert 0 < got <= total, c["id"]
+        assert c["rust_deobf_complete"] is (got == total), c["id"]
         assert c["rust_deobf_recovered"] is True, c["id"]
         assert c["rust_deobf_tier"] == "emulation (recover_emulate)"
         assert c["rust_deobf_seconds"] > 0

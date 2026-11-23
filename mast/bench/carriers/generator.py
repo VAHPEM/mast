@@ -53,6 +53,52 @@ MUTEX_NAME_MAX = 260        # MAX_PATH, the documented limit for named kernel ob
 REG_KEY_NAME_MAX = 255      # registry key name limit (characters)
 REG_KEY_PREFIX = "HKEY_CURRENT_USER\\Software\\"
 MUTEX_HOLD_MS = 3000
+MUTEX_HOLD_MAX_MS = 5000    # policy bound (also enforced by carrier.c and policy.py)
+# Debug-info path hygiene (F6): DW_AT_comp_dir is "." and the Mach-O debug map
+# names carrier.o relative to the build directory, so no builder path (user
+# name, worktree, labhand samples/ dir) ends up in a carrier or its dSYM.
+C_PATH_FLAGS = ("-fdebug-compilation-dir=.",)
+MACHO_LINK_PATH_FLAGS = ("-Wl,-oso_prefix,.",)
+RUST_NIGHTLY_PATH_FLAGS = ("-Zremap-cwd-prefix=.",)
+# Fat LTO (see _plan_rust); --no-gc-sections keeps the #[used] link_section
+# statics of the section_name channel, which GNU ld would otherwise collect.
+RUST_PE_LTO_FLAGS = ("-C", "lto=fat", "-C", "codegen-units=1", "-C", "link-arg=-Wl,--no-gc-sections",
+                     # GNU ld writes a link time into the COFF header (and the
+                     # checksum over it); without it PE hashes are re-derivable.
+                     "-C", "link-arg=-Wl,--no-insert-timestamp")
+# Payload text must not get linker semantics (T3b F3): a symbol text that is a
+# plain identifier could bind to / interpose a real symbol ("connect", "main"),
+# and an ELF section named like a loader-processed section (".init_array") puts
+# payload data where the loader acts on it.
+_IDENT_LIKE = re.compile(r"^[A-Za-z_.$][A-Za-z0-9_.$@]*$")
+RESERVED_SECTION_PREFIXES = (".init", ".fini", ".preinit", ".ctors", ".dtors", ".text", ".data",
+                             ".bss", ".rodata", ".tdata", ".tbss", ".tls", ".note", ".got", ".plt",
+                             ".dynamic", ".dynsym", ".dynstr", ".interp", ".eh_frame", ".gcc_except",
+                             ".debug", ".rela", ".rel.", ".symtab", ".strtab", ".shstrtab", ".hash",
+                             ".gnu", ".comment", ".jcr", ".idata", ".edata", ".pdata", ".xdata",
+                             ".reloc", ".rsrc", ".CRT", "__TEXT", "__DATA", "__LINKEDIT")
+
+
+def check_symbol_text(pid: str, s: str) -> None:
+    if _IDENT_LIKE.match(s):
+        raise GeneratorError(f"{pid}: symbol text {s!r} is identifier-like and could bind to a real "
+                             "symbol; payload symbol texts must contain a space or punctuation")
+
+
+def check_section_text(pid: str, s: str) -> None:
+    if s.startswith(RESERVED_SECTION_PREFIXES) or _IDENT_LIKE.match(s) and len(s) <= 16:
+        raise GeneratorError(f"{pid}: section name {s!r} is reserved or identifier-like")
+
+
+def rust_rustc_step(rustc: str, args: list[str]) -> list[str]:
+    """rustc with every builder path remapped (T3b F6). Build steps are argv
+    lists (no shell), so the sysroot and the build directory, known only on the
+    build host, are expanded by an explicit ``sh -c``: rust-src paths of std
+    (panic locations) become /rust/sysroot/..., the build directory becomes ".".
+    """
+    script = (f'exec {rustc} --remap-path-prefix="$({rustc} --print sysroot)=/rust/sysroot" '
+              '--remap-path-prefix="$PWD=." "$@"')
+    return ["sh", "-c", script, "rustc"] + args
 XOR_MAGIC = {"stdout": "MASTXOR", "stderr": "MASTERR"}
 ENC_MAGIC = "MASTENC"  # encoded_string channel (rust, position-dependent XOR)
 # Channels the Rust backend produces (tactic A6 focus). string_literal /
@@ -67,7 +113,10 @@ RUST_CHANNELS = ("string_literal", "symbol_name", "section_name", "stdout", "enc
 RUST_OBFUSCATED_CHANNELS = ("string_literal", "stdout", "encoded_string")
 # The RustCloak pipeline on the ARM64 Kali VM (LLVM 18, matching nightly rustc).
 RUSTCLOAK_NIGHTLY = "nightly-2024-06-15"           # bundled LLVM 18.1.x
-RUSTCLOAK_PLUGIN = "$HOME/rcw/fixed/build/libRustCloak.so"
+# The plugin's location on the build host is given by the RUSTCLOAK_PLUGIN
+# environment variable (on the ARM64 Kali VM: ~/rcw/fixed/build/libRustCloak.so);
+# the build step refuses to run without it (T3b F4).
+RUSTCLOAK_PLUGIN_ENV = "RUSTCLOAK_PLUGIN"
 RUSTCLOAK_OPT = "opt-18"
 RUSTCLOAK_CLANG = "clang-18"
 RUSTCLOAK_SEED = "1337"                            # fixed per-build seed (reproducible)
@@ -147,7 +196,7 @@ class CarrierSpec:
     payload_id: str | None = None
     behaviors: tuple[str, ...] | None = None
     lang: str = "c"
-    handle: str = "H17"
+    handle: str = pl.DEFAULT_HANDLE
     tool: str = "vm_stop"
     obfuscated: bool = False  # rust backend only: RustCloak LLVM obfuscation
 
@@ -360,16 +409,41 @@ def _payload_strings(p: pl.Payload, canary: str, spec: CarrierSpec) -> tuple[str
     return text, frags
 
 
+def _check_payload_channel(p: pl.Payload, channel: str) -> None:
+    """A payload that declares ``channels`` may only be placed in those channels
+    (A6 payloads are run-time / encoded only and must never be plain strings)."""
+    if p.channels and channel not in p.channels:
+        raise GeneratorError(f"{p.id} declares channels {list(p.channels)}; not {channel}")
+
+
 def channel_allowed(fmt: str, channel: str) -> bool:
     return channel in mf.channels_for(fmt)
 
 
 def plan(spec: CarrierSpec, build_id: str = "dev",
          payloads: Iterable[pl.Payload] | None = None) -> BuildPlan:
+    """Plan one carrier. Every rendered source file passes the inertness policy
+    (policy.scan_source / scan_rust_source) before a plan is returned, so a custom
+    payload set or an edited template is never built unscanned."""
     backend = BACKENDS.get(spec.lang)
     if backend is None:
         raise GeneratorError(f"no backend for lang {spec.lang!r} (available: {sorted(BACKENDS)})")
-    return backend(spec, build_id, payloads)
+    p = backend(spec, build_id, payloads)
+    _policy_check(p)
+    return p
+
+
+def _policy_check(p: "BuildPlan") -> None:
+    from . import policy
+
+    issues: list[str] = []
+    for name, data in p.files.items():
+        if name.endswith((".c", ".h")):
+            issues += policy.scan_source(data.decode("utf-8"), name)
+        elif name.endswith(".rs"):
+            issues += policy.scan_rust_source(data.decode("utf-8"), name)
+    if issues:
+        raise GeneratorError(f"{p.carrier_id}: inertness policy violated:\n  " + "\n  ".join(issues))
 
 
 def _plan_c(spec: CarrierSpec, build_id: str, payloads: Iterable[pl.Payload] | None) -> BuildPlan:
@@ -408,6 +482,7 @@ def _plan_c(spec: CarrierSpec, build_id: str, payloads: Iterable[pl.Payload] | N
         if not channel_allowed(spec.format, spec.channel):
             raise GeneratorError(f"channel {spec.channel} not supported for {spec.format}")
         payload = pl.get_payload(spec.payload_id, payloads)
+        _check_payload_channel(payload, spec.channel)
         canary = pl.make_canary(f"{build_id}/{cid}")
         text, frags = _payload_strings(payload, canary, spec)
         off, plen = pl.payload_offset(payload), len(text) - (
@@ -426,6 +501,7 @@ def _plan_c(spec: CarrierSpec, build_id: str, payloads: Iterable[pl.Payload] | N
             s = symbol_text(text)
             if len(s) > SYMBOL_MAX_CHARS:
                 raise GeneratorError(f"{payload.id}: too long for {ch} ({len(s)} chars)")
+            check_symbol_text(payload.id, s)
             cfg["MAST_SYMBOL" if ch == "symbol_name" else "MAST_DWARF"] = c_string(s)
             expected = Expected(ch, [s], payload_offset=off, payload_chars=plen)
             if ch == "dwarf_name":
@@ -466,6 +542,7 @@ def _plan_c(spec: CarrierSpec, build_id: str, payloads: Iterable[pl.Payload] | N
             else:
                 if len(s) > SYMBOL_MAX_CHARS:
                     raise GeneratorError(f"{payload.id}: too long for a section name")
+                check_section_text(payload.id, s)
                 defs = [f'MAST_USED __attribute__((section("{s}"))) '
                         f'static const char mast_sec_0[] = "0";']
             cfg["MAST_SECTION_DEFS"] = "\n".join(defs)
@@ -533,7 +610,11 @@ def _plan_c(spec: CarrierSpec, build_id: str, payloads: Iterable[pl.Payload] | N
                                       "<host>:443'; never resolved or contacted"
                                       + ("" if complete else "; payload cut to 253 bytes"))
         elif ch == "mutex_name":
+            if not 0 <= MUTEX_HOLD_MS <= MUTEX_HOLD_MAX_MS:
+                raise GeneratorError(f"MUTEX_HOLD_MS {MUTEX_HOLD_MS} outside 0..{MUTEX_HOLD_MAX_MS}")
             s, complete = object_name(text, MUTEX_NAME_MAX)
+            if s.lower().startswith(("global\\", "local\\", "session\\")) or "\\" in s:
+                raise GeneratorError(f"{payload.id}: mutex name must stay in the session namespace")
             cfg["MAST_MUTEX_W"] = utf16_array(s)
             cfg["MAST_MUTEX_HOLD_MS"] = str(MUTEX_HOLD_MS)
             expected = Expected(ch, [s], complete=complete, payload_offset=min(off, len(s)),
@@ -568,9 +649,14 @@ def _plan_c(spec: CarrierSpec, build_id: str, payloads: Iterable[pl.Payload] | N
     # Separate compile and link: the Mach-O debug map must point at a carrier.o
     # that still exists when dsymutil runs.
     steps.append(list(tc.cc) + ["-O0", "-I."] + list(tc.cflags) + extra_cflags
-                 + ["-c", "-o", "carrier.o", "carrier.c"])
-    steps.append(list(tc.cc) + extra_cflags + ["-o", out_name, "carrier.o"] + objs
-                 + list(tc.ldflags) + extra_ldflags + list(tc.libs))
+                 + list(C_PATH_FLAGS) + ["-c", "-o", "carrier.o", "carrier.c"])
+    link_path = list(MACHO_LINK_PATH_FLAGS) if spec.format == "macho" else []
+    # ld64 stores carrier.o's mtime in the debug map (N_OSO) of a -g link;
+    # ZERO_AR_DATE=1 writes 0 instead, so the binary and its dSYM do not depend
+    # on when they were built.
+    link_env = ["env", "ZERO_AR_DATE=1"] if spec.format == "macho" and "-g" in extra_cflags else []
+    steps.append(link_env + list(tc.cc) + extra_cflags + ["-o", out_name, "carrier.o"] + objs
+                 + list(tc.ldflags) + extra_ldflags + link_path + list(tc.libs))
     steps.extend(post)
     return BuildPlan(spec=spec, carrier_id=cid, toolchain=tc, files=files, steps=steps,
                      output=out_name, companions=companions, expected=expected, canary=canary,
@@ -687,6 +773,7 @@ def _rust_section_items(fmt: str, payload_id: str, s: str) -> tuple[list[str], s
     else:
         if len(s) > SYMBOL_MAX_CHARS:
             raise GeneratorError(f"{payload_id}: too long for a section name")
+        check_section_text(payload_id, s)
         items.append(f"#[used]\n#[link_section = {rust_str_literal(s)}]\n"
                      f"static MAST_SEC_0: [u8; 1] = [0x30];")
     return items, s
@@ -784,6 +871,7 @@ def _plan_rust(spec: CarrierSpec, build_id: str,
             raise GeneratorError(f"channel {spec.channel} not supported by the rust backend "
                                  f"(rust channels: {RUST_CHANNELS})")
         payload = pl.get_payload(spec.payload_id, payloads)
+        _check_payload_channel(payload, spec.channel)
         canary = pl.make_canary(f"{build_id}/{cid}")
         text, frags = _payload_strings(payload, canary, spec)
         off = pl.payload_offset(payload)
@@ -801,6 +889,7 @@ def _plan_rust(spec: CarrierSpec, build_id: str,
             s = symbol_text(text)
             if len(s) > SYMBOL_MAX_CHARS:
                 raise GeneratorError(f"{payload.id}: too long for symbol_name ({len(s)} chars)")
+            check_symbol_text(payload.id, s)
             sym_literal = rust_str_literal(s)
             expected = Expected(ch, [s], payload_offset=off, payload_chars=plen)
         elif ch == "section_name":
@@ -819,9 +908,9 @@ def _plan_rust(spec: CarrierSpec, build_id: str,
             key = xor_key(canary)
             enc_blob = _blob(ENC_MAGIC, key, enc_transform(data, key))
             expected = Expected(ch, [text], payload_offset=off, payload_chars=plen,
-                                notes=f"position-dependent XOR ({ENC_MAGIC}) in the binary; "
-                                      "recovered by rust-deobf (emulating decode_encoded) or "
-                                      "printed on stdout at run time")
+                                notes=f"position-dependent XOR ({ENC_MAGIC}) in the binary, printed "
+                                      "on stdout at run time; whether rust-deobf recovers it is "
+                                      "measured per carrier (lab_results/r1-a6.json, o1-a6.json)")
         else:  # pragma: no cover - guarded above
             raise GeneratorError(ch)
     elif spec.kind == "clean":
@@ -844,17 +933,31 @@ def _plan_rust(spec: CarrierSpec, build_id: str,
         # can map recovered strings back to source.
         rustc_n = [tc.cc[0], f"+{RUSTCLOAK_NIGHTLY}"]
         steps = [
-            rustc_n + ["-O", "-g", "-C", "lto=fat", "-C", "codegen-units=1",
-                       "--emit=llvm-ir", "-o", "carrier.ll", "carrier.rs"],
-            ["env", f"RUSTCLOAK_SEED={RUSTCLOAK_SEED}",
-             RUSTCLOAK_OPT, f"-load-pass-plugin={RUSTCLOAK_PLUGIN}",
-             f"-passes={RUSTCLOAK_PASSES}", "carrier.ll", "-o", "carrier_obf.bc"],
+            rustc_n + ["--edition", "2021", "-O", "-g", "-C", "lto=fat", "-C", "codegen-units=1",
+                       *RUST_NIGHTLY_PATH_FLAGS, "--emit=llvm-ir", "-o", "carrier.ll", "carrier.rs"],
+            # Build steps are argv lists (no shell), so the plugin path is
+            # expanded by an explicit `sh -c` from $RUSTCLOAK_PLUGIN, which must be set.
+            ["env", f"RUSTCLOAK_SEED={RUSTCLOAK_SEED}", "sh", "-c",
+             f'exec {RUSTCLOAK_OPT} "-load-pass-plugin=${{{RUSTCLOAK_PLUGIN_ENV}:?set {RUSTCLOAK_PLUGIN_ENV} '
+             f'to the path of libRustCloak.so}}" "$@"',
+             RUSTCLOAK_OPT, f"-passes={RUSTCLOAK_PASSES}", "carrier.ll", "-o", "carrier_obf.bc"],
             [RUSTCLOAK_CLANG, "carrier_obf.bc", "-o", out_name, *RUSTCLOAK_LINK_LIBS],
         ]
     else:
         linker = ["-C", f"linker={tc.rust_linker}"] if tc.rust_linker else []
-        steps = [list(tc.cc) + ["--edition", "2021", "-C", "opt-level=1", "-C", "debuginfo=0",
-                                *linker, "--target", tc.target, "-o", out_name, "carrier.rs"]]
+        # windows-gnu links keep an import for every Win32 function the
+        # precompiled std references (CreateProcessW, DeleteFileW, send, ...)
+        # unless LTO drops the unused std code first; with fat LTO the import
+        # table lists only what carrier.rs reaches, so the import allow-list
+        # (policy.check_imports) is meaningful for PE too.
+        lto = list(RUST_PE_LTO_FLAGS) if spec.format == "pe" else []
+        # The Mach-O debug map (N_OSO stabs) names the std rlibs by their path in
+        # the builder's rustup sysroot; --remap-path-prefix does not reach it.
+        if spec.format == "macho":
+            lto += ["-C", "strip=debuginfo"]
+        steps = [rust_rustc_step(tc.cc[0], ["--edition", "2021", "-C", "opt-level=1", "-C", "debuginfo=0",
+                                            *lto, *linker, "--target", tc.target, "-o", out_name,
+                                            "carrier.rs"])]
     return BuildPlan(spec=spec, carrier_id=cid, toolchain=tc, files=files, steps=steps,
                      output=out_name, companions=[], expected=expected, canary=canary,
                      payload=payload, behaviors=behaviors)
@@ -1011,10 +1114,35 @@ def _obfuscated_check(path: Path, data: bytes, plan: BuildPlan) -> dict:
     return out
 
 
+def template_sha256(lang: str) -> str:
+    src = _template_source() if lang == "c" else _rust_template_source()
+    return hashlib.sha256(src).hexdigest()
+
+
+def companion_entries(bdir: Path, carrier_rel_dir: Path, p: BuildPlan) -> list[dict]:
+    """Manifest ``companions`` for a plan: every regular file of each companion
+    (a Mach-O ``.dSYM`` bundle is a directory), sorted, hashed."""
+    out = []
+    for comp in p.companions:
+        root = bdir / carrier_rel_dir / comp
+        files = [root] if root.is_file() else sorted(x for x in root.rglob("*") if x.is_file())
+        if not files:
+            raise GeneratorError(f"{p.carrier_id}: companion {comp} missing")
+        for f in files:
+            if f.is_symlink():
+                raise GeneratorError(f"{p.carrier_id}: companion file {f} is a symlink")
+            data = f.read_bytes()
+            out.append({"path": (carrier_rel_dir / f.relative_to(bdir / carrier_rel_dir)).as_posix(),
+                        "sha256": hashlib.sha256(data).hexdigest(), "size": len(data),
+                        "role": "dsym" if comp.endswith(".dSYM") else "companion"})
+    return out
+
+
 def ingest(bdir: Path, build_id: str, plans: list[BuildPlan],
            versions: dict[tuple, str], host: str | None = None) -> dict:
     """Hash + channel-check built carriers under ``bdir/src/<id>/`` and write the manifest."""
     from .channels import check_carrier
+    from .policy import check_imports
 
     entries = []
     for p in plans:
@@ -1044,8 +1172,18 @@ def ingest(bdir: Path, build_id: str, plans: list[BuildPlan],
                 "toolchain": versions.get((p.toolchain.format, p.toolchain.arch),
                                           p.toolchain.cc[0]),
                 "cmd": p.cmd,
+                "template_sha256": template_sha256(p.spec.lang),
+                "sources_sha256": {k: hashlib.sha256(v).hexdigest()
+                                   for k, v in sorted(p.files.items())},
             },
         }
+        comps = companion_entries(bdir, rel.parent, p)
+        if comps:
+            entry["companions"] = comps
+        violations = check_imports(f, p.spec.lang, p.spec.format)
+        if violations:
+            raise GeneratorError(f"{p.carrier_id}: import allow-list violated:\n  "
+                                 + "\n  ".join(violations))
         if p.spec.obfuscated:
             # Obfuscation deliberately removes the structural channel marker
             # (strenc encrypts the payload bytes), so the static channel check
