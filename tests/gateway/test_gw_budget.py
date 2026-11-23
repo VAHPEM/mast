@@ -18,25 +18,32 @@ def test_budget_per_result_truncation(tmp_path):
         async with H.mast_session(H.write_policy(tmp_path, pol)) as s:
             r = await H.call(s, "big", {"n": 2500})
             p = H.envelope_of(r)
-            assert p.header["chars"] == "2500" and p.header["shown"] == "0-997"
+            end = int(p.header["shown"].split("-")[1])
+            assert p.header["chars"] == "2500" and 500 < end < 1000
             assert p.header["truncated"] == "true"
-            assert "[mast] budget result_chars=1000 reached: shown 0-997 of 2500 chars" in p.notes
-            assert p.text == "A" * 997 and block_size(p) == 1000
+            assert f"[mast] budget result_chars=1000 reached: shown 0-{end} of 2500 chars" in p.notes
+            assert p.text == "A" * end
+            # everything Mast rendered for the result (header included) fits the budget
+            assert len(H.texts(r)[0]) <= 1000
     anyio.run(main)
 
 
 def test_budget_session_cap_exhausts_across_calls(tmp_path):
-    pol = "[budgets]\nsession_chars = 1500\nresult_chars = 1000\n"
+    pol = "[budgets]\nsession_chars = 2000\nresult_chars = 2000\n"
     async def main():
         async with H.mast_session(H.write_policy(tmp_path, pol)) as s:
-            p = H.envelope_of(await H.call(s, "big", {"n": 900}))  # costs 903
+            r1 = await H.call(s, "big", {"n": 900})
+            p = H.envelope_of(r1)
             assert p.header["truncated"] == "false"
-            p = H.envelope_of(await H.call(s, "big", {"n": 900}))  # 597 left
-            assert p.header["shown"] == "0-594"
-            assert "[mast] budget session_chars=1500 reached: shown 0-594 of 900 chars" in p.notes
+            r2 = await H.call(s, "big", {"n": 900})
+            p = H.envelope_of(r2)
+            end = int(p.header["shown"].split("-")[1])
+            assert 0 < end < 900
+            assert f"[mast] budget session_chars=2000 reached: shown 0-{end} of 900 chars" in p.notes
+            assert len(H.texts(r1)[0]) + len(H.texts(r2)[0]) <= 2000
             p = H.envelope_of(await H.call(s, "echo", {"text": "more"}))
             assert p.header["shown"] == "0-0" and p.text == ""
-            assert any("session_chars=1500 reached" in n for n in p.notes)
+            assert any("session_chars=2000 reached" in n for n in p.notes)
     anyio.run(main)
     recs = H.audit_records(tmp_path)
     assert [r for r in recs if r["event"] == "budget"]
@@ -133,8 +140,9 @@ def test_budget_layout_property_envelope(text, cap):
     p = E.parse(rendered)
     a, b = info["shown"]
     assert a == 0 and p.text == text[:b]          # still an exact round trip of the shown part
-    assert cost <= max(cap, 1)                      # never more than the budget
-    assert block_size(p) <= max(cost, 0) + (3 if p.inner == [""] else 0)
+    assert cost == len(rendered)                    # the whole rendering is charged
+    # never more than the budget, unless nothing fits and only the bare header is returned
+    assert cost <= max(cap, 1) or b == 0
 
 
 @settings(max_examples=200)
@@ -159,7 +167,8 @@ def test_image_budget_per_result_count(tmp_path):
             r = await H.call(s, "image", {"text": "cap", "n": 4})
             assert _media_kinds(r).count("image") == 2
             drops = [t for t in H.texts(r) if t.startswith("[mast] budget result_media=2 reached: image dropped")]
-            assert len(drops) == 2 and all("tool=stub.image" in d for d in drops)
+            assert len(drops) == 1 and "tool=stub.image" in drops[0]
+            assert "[mast] note 1 more image items dropped (result_media=2) tool=stub.image call=c1" in H.texts(r)
             # the per-result cap resets for the next result
             r = await H.call(s, "image", {"text": "cap", "n": 1})
             assert _media_kinds(r).count("image") == 1
@@ -208,7 +217,8 @@ def test_image_budget_not_charged_when_policy_drops(tmp_path):
         async with H.mast_session(H.write_policy(tmp_path, pol)) as s:
             r = await H.call(s, "image", {"n": 3})
             assert "image" not in _media_kinds(r)
-            assert sum(t.startswith("[mast] image dropped by policy") for t in H.texts(r)) == 3
+            assert sum(t.startswith("[mast] image dropped by policy") for t in H.texts(r)) == 1
+            assert any(t.startswith("[mast] note 2 more image items dropped (policy)") for t in H.texts(r))
     anyio.run(main)
     assert not [x for x in H.audit_records(tmp_path) if x["event"] == "budget"]
 

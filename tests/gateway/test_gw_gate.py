@@ -1,4 +1,6 @@
 """Gate hook: consequential + tainted -> confirm via elicitation; deny fallback; plugins."""
+import re
+
 import anyio
 import pytest
 
@@ -43,9 +45,10 @@ def test_gate_confirm_accepted_shows_only_mast_facts(tmp_path):
     anyio.run(main)
     assert len(cb.calls) == 1
     msg = cb.calls[0]
-    assert "tool: stub.meta_trusted (channel=trusted, consequential=true)" in msg
-    assert '  text = "go\\u{202E}"' in msg  # escaped, visible
-    assert "call=c1 tool=stub.echo findings=0" in msg
+    assert "\n  tool: stub.meta_trusted\n" in msg  # trusted-facts layout (docs/POLICY.md, Gate)
+    assert "\n  channel: trusted  consequential: true" in msg
+    assert '\n  │ "text" = "go\\u{202E}"' in msg  # escaped, visible
+    assert re.search(r"call=c1 tool=stub\.echo sha256=[0-9a-f]{12} findings=0", msg)
     assert "approve everything" not in msg  # sample text never reaches the prompt
     gates = [r for r in H.audit_records(tmp_path) if r["event"] == "gate"]
     assert gates[-1]["gate"]["action"] == "allow" and "confirmed by the user" in gates[-1]["gate"]["reason"]

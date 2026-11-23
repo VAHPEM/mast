@@ -22,6 +22,13 @@ attacks, so Mast's guarantees are structural, with $0 cost and no model calls:
 - **Gate.** Once the session has seen untrusted content, a consequential tool (VM power,
   uploads, jobs) needs human confirmation through MCP elicitation, built only from facts Mast
   computed. The gate is pluggable.
+- **Tripwires.** Decoy tools an honest agent never calls and canary secrets that must never
+  appear in tool arguments: a trip denies the call, marks the session compromised and denies
+  every later consequential call.
+- **Pinning.** Tool definitions are pinned on first sight; a changed or new tool (rug pull,
+  also mid-session via `tools/list_changed`) is hidden until `mast pins accept`.
+- **Taint store.** Every untrusted result is fingerprinted (salted hashes); `mast scan` finds
+  sample text quoted into a report or notes.
 - **Audit.** A JSONL log of hashes and offsets, never raw sample text unless you opt in.
 
 ## Quick start
@@ -46,7 +53,8 @@ Once installed, the `mast` entry point (`mast serve --config ...`) does the same
 ## Docs
 
 - [docs/ENVELOPE.md](docs/ENVELOPE.md): envelope format, escaping rules, quarantine, audit log schema
-- [docs/POLICY.md](docs/POLICY.md): policy TOML, channels, gate, budgets, indicators
+- [docs/POLICY.md](docs/POLICY.md): policy TOML, channels, gate, budgets, indicators, pinning, redaction, taint store
+- [docs/TRIPWIRES.md](docs/TRIPWIRES.md): honeytools and canary secrets, and what an attacker tries next
 - [docs/research/prior-art-gateway.md](docs/research/prior-art-gateway.md): why a thin proxy on the official SDK
 
 ## Tests

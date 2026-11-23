@@ -17,10 +17,19 @@ REPO = Path(__file__).resolve().parents[2]
 PY = sys.executable
 
 
-def upstream_block(name: str, flavor: str = "a", extra: str = "") -> str:
+# The stub upstream is the test author's own code: by default the tests trust what it says
+# about its tools and treat tools nothing decides as not consequential (the pre-review
+# behaviour most tests are about). Tests of the secure defaults pass `secure=True`.
+PERMISSIVE = "default_consequential = false\ntrust_upstream_meta = true\n"
+
+
+def upstream_block(name: str, flavor: str = "a", extra: str = "", *, secure: bool = False) -> str:
+    perm = "" if secure else "".join(line + "\n" for line in PERMISSIVE.splitlines()
+                                     if line.split("=")[0].strip() + " " not in extra
+                                     and line.split("=")[0].strip() + "=" not in extra)
     return (f"[upstreams.{name}]\ncommand = {json.dumps(PY)}\n"
             f"args = [\"-m\", \"tests.gateway.stub_upstream\", \"--flavor\", \"{flavor}\"]\n"
-            f"cwd = {json.dumps(str(REPO))}\n{extra}\n")
+            f"cwd = {json.dumps(str(REPO))}\n{perm}{extra}\n")
 
 
 def write_policy(tmp_path: Path, body: str, *, upstreams: str | None = None) -> Path:

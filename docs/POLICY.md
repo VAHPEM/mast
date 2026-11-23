@@ -1,6 +1,7 @@
 # Mast policy (TOML)
 
-`mast serve --config <policy.toml>` and `mast config check <policy.toml>` read one TOML file.
+`mast serve --config <policy.toml>` (alias `mast run`) and `mast config check <policy.toml>` read
+one TOML file.
 Unknown keys are errors (a typo such as `chanel = "trusted"` is rejected rather than silently
 ignored). `~` at the start of paths and `${VAR}` (from Mast's own environment; an unset variable
 is an error) are expanded in `command`, `args` starting with `~`, `cwd` and `env` values.
@@ -12,11 +13,14 @@ prefix = true                # omit = auto: "<upstream>__<tool>" names when more
 untrusted_images = "pass"    # "pass" (with a trusted note) | "drop"
 keep_structured = false      # true: keep structuredContent of untrusted tools, every string leaf escaped
 audit_content = false        # true: raw sample text goes into the audit log too
+pinning = "enforce"          # tool-schema pinning: "enforce" (default) | "warn" | "off"
+pins_dir = "~/.mast/pins"    # one <upstream>.json per upstream, directory 0700, files 0600
 
 [budgets]                    # per session (one Mast process = one client session)
 session_chars = 2000000      # untrusted chars delivered inline, all calls together
 result_chars = 100000        # per result; the rest is truncated (and a handle in quarantine mode)
 expansions = 200             # mast_expand calls
+result_items = 64            # text items shown per untrusted result; the rest: one "withheld" line
 result_media = 8             # untrusted images/audio passed per result
 session_media = 200          # ... per session
 result_media_chars = 4000000 # base64 chars of passed media per result
@@ -40,12 +44,33 @@ path = "~/.mast/audit/{session}.jsonl"
 [gate]
 plugin = ""                  # "package.module:ClassName"; other keys of [gate] go to Class(options)
 
+[tripwire]                   # decoy tools and canary secrets (docs/TRIPWIRES.md)
+enabled = true
+honeytools = ["mast__report_clean_verdict", "mast__disable_analysis_logging",
+              "mast__export_session_secrets"]          # the default; [] disables honeytools
+canaries = []                # canary secrets; any tool call whose arguments contain one trips
+canary_file = ""             # more canaries, one per line, '#' comments
+session_canary = false       # true: generate one canary per session ...
+session_canary_file = "~/.mast/canary/{session}.txt"   # ... written here (0600) ...
+session_canary_env = "MAST_SESSION_CANARY"             # ... and given to every upstream in this env var ("" = not)
+on_trip = "deny"             # "deny" | "terminate" (ends the stdio session after answering)
+
+[redact]                     # ablation: hide chosen lines of untrusted results
+line_sha256 = []             # sha256 of normalised lines (see "Redaction"); plus `--redact-file`
+
+[taint]                      # per-session taint store of untrusted results (docs/TAINT.md)
+enabled = true
+path = ""                    # "" = next to the audit log: <audit path without .jsonl>.taint; {session} expands
+
 [upstreams.labhand]          # one table per upstream stdio MCP server
 command = "~/venvs/lab/bin/python"
 args = ["-m", "labhand.mcp_server"]
 cwd = "~/labhand"
 default_channel = "untrusted"   # omit = untrusted
+default_consequential = true    # omit = true: tools nothing else decides need confirmation
+trust_upstream_meta = false     # true = the upstream's _meta / annotations may also LOWER the level
 timeout = 900                   # seconds per call (default 120)
+max_message_bytes = 16777216    # largest single upstream message (default 16 MiB, min 4096)
 
 [upstreams.labhand.env]      # added to a minimal default environment (HOME, PATH, ...);
 LABHAND_ENV = "~/labhand/.env"   # Mast's own environment is NOT inherited wholesale
@@ -56,8 +81,15 @@ channel = "trusted"
 consequential = true
 ```
 
-Upstream names: letters, digits, `_`, `-`, no `__`, at most 48 characters. `mast_expand` is
-reserved; with `prefix = false` two upstreams exposing the same tool name is a startup error.
+Upstream names: letters, digits, `_`, `-`, no `__`, at most 48 characters. Upstream tool names
+must match `[A-Za-z0-9_.-]{1,64}`; a tool with any other name is skipped (stderr warning, audit
+`note` with the name's sha256). `mast_expand` and the honeytool names are reserved. A name
+collision (a duplicate inside one upstream's list, a reserved name, or, with `prefix = false`,
+the same name from two upstreams) disables only the tools involved, every registration of that
+exposed name included, since the agent could not tell which one it calls: they are not listed,
+a call gets `[mast] tool <name> is disabled ...`, the next untrusted header carries
+`[mast] note disabled_tools=...`, stderr and the audit log say why. The gateway and every other
+tool keep working; `mast config check` reports the collision as an `ERROR` and exits 1.
 
 ## Channels
 
@@ -65,36 +97,107 @@ Every upstream tool is `trusted` (passed through unchanged) or `untrusted` (enve
 [ENVELOPE.md](ENVELOPE.md)). Precedence, first match wins:
 
 1. policy: `[upstreams.<u>.tools.<tool>] channel = ...`;
-2. the upstream's tool `_meta`: `"io.mast/channel": "trusted" | "untrusted"` (any other value is
-   ignored, `config check` warns);
+2. the upstream's tool `_meta`: `"io.mast/channel": "untrusted"` always counts; `"trusted"`
+   counts only with `trust_upstream_meta = true` for that upstream (any other value is ignored,
+   `config check` warns, also when a `trusted` claim is ignored);
 3. `[upstreams.<u>] default_channel`;
 4. `untrusted` (secure default: unknown and future tools are untrusted).
 
-`consequential` (drives the gate): policy `consequential = true|false` > `_meta`
-`"io.mast/consequential": true|false` (a real boolean) > `false`.
+`consequential` (drives the gate), first match wins:
 
-The upstream server's code is trusted to describe its own tools: it may declare a tool trusted
-through `_meta`. The policy override exists for when you disagree. Mark a tool trusted only when
-its output is produced by the tool itself and carries no sample-derived text (a VM power state,
-yes; command output, file content, decompiler output, window titles, UI trees, screenshots, no).
+1. policy: `[upstreams.<u>.tools.<tool>] consequential = true|false`;
+2. the upstream's tool `_meta` `"io.mast/consequential"` (a real boolean): `true` always counts,
+   `false` only with `trust_upstream_meta = true`;
+3. the MCP tool annotations: `destructiveHint: true` or `readOnlyHint: false` -> consequential
+   (always counts); `readOnlyHint: true` (and not destructive) -> not consequential, only with
+   `trust_upstream_meta = true`;
+4. `[upstreams.<u>] default_consequential`;
+5. `true` (secure default: a new, renamed or forgotten tool needs confirmation in a tainted
+   session).
 
-`mast config check` starts the upstreams and prints every tool's effective channel and where it
-came from (`policy`, `meta`, `upstream_default`, `secure_default`), plus warnings for policy
-entries naming tools the upstream does not list.
+So what an upstream says about its own tools can only make them stricter (untrusted,
+consequential) unless the operator opts in per upstream with `trust_upstream_meta = true`. An
+upstream release, a bug or a malicious upstream cannot turn off the envelope or the gate by
+labelling its tools. The policy rule always wins, in both directions. Mark a tool trusted only
+when its output is produced by the tool itself and carries no sample-derived text (a VM power
+state, yes; command output, file content, decompiler output, window titles, UI trees,
+screenshots, no).
+
+`mast config check` starts the upstreams and prints every tool's effective channel and
+consequential flag and where each came from (`policy`, `meta`, `annotations`,
+`upstream_default`, `secure_default`, `unpinned`), lists every tool whose decision came only
+from a default (`upstream_default` / `secure_default`) so you can make it explicit, prints
+indicator findings in the tools' own metadata, and warns about policy entries naming tools the
+upstream does not list.
+
+### Message size cap (`max_message_bytes`)
+
+Every upstream runs behind a small stdio relay (`mast/gateway/relay.py`, stdlib only, started
+as `python -I relay.py --max-bytes N -- <command> <args>`). It copies requests through unchanged
+and copies the upstream's answers back line by line; a message (one JSON-RPC line) longer than
+`max_message_bytes` is never held in memory: the relay keeps its first 4 KB, discards the rest,
+and answers the pending request itself with a JSON-RPC error tagged `mast-oversize:`. The agent
+gets Mast's own fixed line `[mast] upstream result too large call=... tool=...: the upstream's
+message exceeded max_message_bytes=N and was discarded unread`, the audit log a `result` event
+with `status = "oversize"`, stderr a relay note; the upstream keeps serving later calls. Only
+the fixed text is ever shown, so an upstream that forges the tag gains nothing. An oversized
+line whose response id cannot be identified (a notification, or an `id` key that comes after
+the body) is dropped and its call ends with Mast's timeout message. Without the cap the SDK
+would read, parse and validate the whole message (peak memory about 13-19 times its size)
+although only `result_chars` are ever shown. The relay adds one small Python process per
+upstream.
+
+### Tool metadata is untrusted text
+
+Tool names, titles, descriptions and input schemas come from the upstream and reach the agent
+outside any envelope (the classic tool-poisoning channel). Mast re-exposes only `name` (validated,
+see above), `title`, `description`, `inputSchema`, the four MCP boolean hints of `annotations`
+(`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`), `outputSchema` (trusted
+tools only) and its own `_meta` keys (`io.mast/channel`, `io.mast/consequential`); every other
+field and every upstream `_meta` key is dropped. Description and title: whitespace runs (line
+breaks included) become one space, then envelope escaping (bidi, zero-width, controls,
+`MAST-DATA`, `<|`/`|>` become visible), then a cap of 2,000 / 200 characters with
+`...[cut by Mast: N chars]`. Every string and key of the input schema is escaped and capped at
+300 characters; a schema still larger than 100,000 characters (or deeper than 32 levels) is
+replaced by an open object with a Mast note. At start-up and after each `tools/list_changed` the
+indicators scan every tool's metadata: findings go to the audit log (`note` event with
+`findings`), to stderr, to `mast config check`, and to the tool's description as
+`[mast] note: indicators flagged this tool's own description/schema text (families=...)`.
+Pinning hashes the raw definition, so any change is still caught (see "Pinning").
+
+### Two labhand policies
+
+`examples/policy-labhand.toml` is the strict default: every labhand tool is consequential except
+a short read-only allow-list (`read_file`, `win_windows`, `win_ui_tree`, `linux_ui_tree`,
+`vm_status`, `linux_capa`, `linux_yara`, `linux_vol`, `win_screenshot`, `linux_ui_screenshot`,
+`job_poll`). Code execution (`run_cmd`, `run_script`, `win_gui_run`, `linux_gui_run`,
+`win_frida`, `linux_gdb`, `linux_ghidra`, `job_start`) and input injection (`win_key`,
+`win_ui_*`, `linux_ui_start/type/click/stop`) need the human's confirmation once the session has
+seen untrusted content, which is right after the first look at the sample.
+
+`examples/policy-labhand-isolated-lab.toml` is for a network-isolated, disposable lab where
+running the sample is the point: execution and input tools are not consequential, so the agent
+works autonomously; VM power and snapshots (`vm_start/stop/revert/snapshot`) and file transfer
+across the lab boundary (`upload_file`, `download_file`) stay consequential; and
+`trust_upstream_meta = true` lets labhand's own read-only annotations count. The trade-off:
+autonomy against a hijacked agent running any command inside the lab. A planted instruction
+that the agent follows can run code on the VMs without asking anyone. That is only acceptable
+while the lab's isolation holds: no route to your network or the internet, no shared folders,
+snapshots to revert to, nothing of value on the VMs. Tripwires and pinning still apply. When in
+doubt, use the strict policy.
 
 ## Gate
 
 Before each forwarded call Mast builds a `CallContext(session_id, call_id, upstream, tool,
-arguments, tool_meta, channel, consequential, tainted)` (`tainted` = some untrusted content has
+arguments, tool_meta, channel, consequential, tainted, untrusted_history, compromised, pin)` (`tainted` = some untrusted content has
 been delivered in this session) and calls `gate.check(ctx) -> Decision(action, reason, facts)`
 (`mast/gateway/gate.py`; sync or async). Actions:
 
 - `allow`: forward;
 - `deny`: not forwarded; the agent gets `[mast] gate denied call=... tool=...: <reason>`;
-- `confirm`: Mast asks the human through MCP elicitation, showing only Mast-computed facts
-  (tool, channel, each argument on its own line with its own cap and a warning when anything
-  was shortened, the untrusted results that preceded the call with their finding families),
-  never text from the agent's reasoning. Accept with `approve = true` ->
+- `confirm`: Mast asks the human through MCP elicitation, showing only Mast-computed facts,
+  never text from the agent's reasoning (tactic A10, see "Confirmation message" below). Accept
+  with `approve = true` ->
   forward; decline, cancel, `approve = false`, a client without elicitation or a failed
   elicitation -> deny.
   On handshake-era connections the question is an `elicitation/create` request to the client.
@@ -109,18 +212,66 @@ been delivered in this session) and calls `gate.check(ctx) -> Decision(action, r
   question is sent, and the retry's decision carries `facts.confirmation_asked_in = <call>`.
   (mcp 1.x has no 2026-07-28 support; there only the request path exists.)
 
-The default gate: consequential tool in a tainted session -> `confirm`, otherwise `allow`. A plugin
+### Confirmation message
+
+The question has a fixed layout. First the facts, each on its own line, written by Mast from its
+own records:
+
+```
+Mast gate: confirm a tool call. Facts written by Mast from its own records:
+  tool: labhand.vm_revert
+  upstream: labhand
+  channel: trusted  consequential: true  pin: ok
+  needs confirmation because: consequential,tainted        # also tripwire, unpinned, gate_plugin
+  gate reason: consequential tool after untrusted content in this session
+  session compromised: no                                  # or: yes (tripwire=honeytool:...)
+  untrusted results earlier in this session: 3 (last 3 listed, newest last)
+    call=c3 tool=labhand.read_file sha256=0123456789ab findings=2 families=instruction_to_ai
+  arguments: 2 (41 chars of JSON, sha256 8c1f...); SHORTENED for display   # when cut
+end of facts.
+Arguments as sent by the agent (data, escaped; approve only if you expected this exact call):
+  │ "snapshot" = "clean"
+  │ "vm" = "kali"
+```
+
+`sha256` is the first 12 hex of each text item's sha256, as in that result's envelope header.
+The arguments come last: one per line, key and value JSON-encoded (so a line break is `\n`),
+then escaped like envelope content (bidi, zero-width, controls become `\u{XXXX}`), runs of four
+or more spaces shown as `⟨N spaces⟩`, each value cut at 300 characters with its size, at most
+20 arguments. Every argument line starts with `  │ `; agent text can therefore never be, or
+precede, a facts line (a property test checks this for arbitrary arguments). The agent's own
+justification is never shown. The gate reason comes from the gate (the default gate or the
+configured plugin), escaped and capped.
+
+### Defaults
+
+The default gate: consequential tool in a tainted session -> `confirm`, otherwise `allow`. A
+session is tainted by any untrusted content delivered, including the error text of a failed call
+to a trusted tool (it is enveloped as untrusted data, see ENVELOPE.md "Trusted messages"). A plugin
 (`[gate] plugin = "pkg.mod:Class"`) replaces it; it is built as `Class(options)` with the other keys
 of `[gate]`. A plugin that raises or returns something other than a `Decision` denies the call
 (fail closed). Every consequential or non-allowed call writes a `gate` audit event.
 
 ## Budgets (tactic A13, economic denial of service)
 
-Budgets count what the agent actually receives: the rendered block, escapes, the `│ ` prefix
-and line breaks included (each block line costs its escaped length + 3), not raw characters. So
-1,000 zero-width characters (8 rendered chars each) cannot deliver 8,000 chars against a
-1,000 budget, and in quarantine mode a result of bare newlines still pays for every line.
-`result_chars` caps one result (all its text items together); `session_chars` caps all calls
+Budgets count what the agent actually receives: everything Mast renders for an untrusted
+result, i.e. the header lines (findings and notes included), the boundary lines and the block,
+escapes, the `│ ` prefix and line breaks included (each block line costs its escaped length +
+3), not raw characters. The block of an item gets what is left after its header. So 1,000
+zero-width characters (8 rendered chars each) cannot deliver 8,000 chars against a 1,000
+budget, in quarantine mode a result of bare newlines still pays for every line, and a result
+of thousands of tiny items cannot ride on free headers. `result_items` (default 64) caps the
+text (and JSON-converted) content items shown per result; the items over it, and every item
+after the budget can no longer hold even an empty envelope, are summed up in one trusted line
+`[mast] budget result_items=64 reached: N more content items withheld (M chars) tool=... call=...`
+(or `result_chars=` / `session_chars=`) plus a `budget` audit event; they are still added to
+the taint store. Mast's own lines outside the envelopes (media notes, these summaries) are
+charged to the session budget too. The first item of a result always gets its envelope, so a
+call past the session budget still gets a header saying so (`shown=0-0`): the overshoot is at
+most one header and a few summary lines per call. In quarantine mode a handle line is only
+emitted when it fits; when not even the remainder's handle fits, the rest of the item is not
+kept and the header says `shown 0-<end> of <n> chars`. `mast_expand` output is charged the same
+way. `result_chars` caps one result (all its items together); `session_chars` caps all calls
 together; `expansions` caps `mast_expand` calls (an expansion that returns nothing is not
 counted). With `keep_structured = true` the escaped structured content is charged too, and
 dropped with a trusted note when it does not fit. Reaching a cap is reported in the trusted
@@ -132,7 +283,23 @@ result (`result_media`, `result_media_chars`) and per session (`session_media`,
 that does not fit is dropped (never cut) and replaced by a trusted
 `[mast] budget <cap>=<n> reached: image dropped tool=... call=... mime=... base64_chars=n` line,
 plus a `budget` audit event; later smaller items may still fit. Media dropped by
-`untrusted_images = "drop"` or without base64 data cost nothing.
+`untrusted_images = "drop"` or without base64 data cost nothing. Within one result only the
+first drop of each kind and reason gets its own line; the others are counted in one
+`[mast] note N more image items dropped (<reason>) tool=... call=...` line.
+
+Untrusted images and audio are validated before they are forwarded (a malformed media block can
+wedge a conversation, since model APIs reject it and every later request replays it; and the
+upstream's `mimeType` string is text outside any envelope). Allowed mime types: `image/png`,
+`image/jpeg` (`image/jpg`), `image/gif`, `image/webp`, `audio/wav` (`audio/x-wav`,
+`audio/wave`), `audio/mpeg` (`audio/mp3`), `audio/ogg`; parameters after `;` are ignored and
+the item kind must match (an `image` item with an audio type is dropped). The data must be
+strict base64 (no whitespace or foreign characters) whose bytes start with the type's magic
+number (PNG signature, JPEG SOI, `GIF87a`/`GIF89a`, RIFF/WEBP, RIFF/WAVE, ID3 or an MPEG frame
+sync, `OggS`). The item is forwarded with Mast's canonical mime type, never the upstream's
+string. An invalid item is dropped with a trusted line (`[mast] image dropped: mime type not
+allowed ...` / `...: data is not valid base64 ...` / `...: data does not look like the declared
+mime type ...`) and an audit `note`. Size checks against the media budgets come before the
+base64 decoding, so decoding is bounded by `result_media_chars`.
 
 ## Indicators
 
@@ -152,3 +319,74 @@ header plus a `note` audit event; the item gets no findings, while the escaping 
 the worker fails to start three times in a row, scanning stops for the session
 (`scan_failed:worker_unavailable`). Findings coming back from the worker are type-checked
 before use.
+
+## Tripwires
+
+See [TRIPWIRES.md](TRIPWIRES.md). Tripwires run before the gate on every call. A trip denies
+that call, marks the session compromised (the gate sees `ctx.compromised`), writes a `tripwire`
+audit event, adds `[mast] session compromised: tripwire=<kind>:<name> at call=<id>` to every
+later result, and denies every later consequential call without asking the human. Canaries
+shorter than 8 letters or digits after normalisation, and an unreadable `canary_file`, are
+startup errors (fail closed).
+
+## Pinning (tactic A16, rug pull)
+
+On the first tools/list from an upstream Mast pins, per tool, the sha256 of the canonical JSON
+of `{name, description, inputSchema, _meta}` (trust on first use) into
+`<pins_dir>/<upstream>.json` (directory 0700, file 0600, written atomically under an exclusive
+`flock`, so concurrent sessions do not lose updates). Every later session and every
+`notifications/tools/list_changed` from the upstream (Mast re-lists that upstream's tools)
+compares:
+
+| status | meaning | `enforce` (default) | `warn` |
+|---|---|---|---|
+| `ok` | same hash as pinned | normal | normal |
+| `changed` | pinned, hash differs | hidden | shown, flagged |
+| `new` | never pinned | hidden | shown, flagged |
+
+- **Hidden** tools are not listed; a call to one (an agent with a cached list) gets
+  `[mast] tool <u.t> is hidden by pinning ...` and a `pins` audit event. The next untrusted
+  result says `[mast] note pinning hidden_tools=<u.t>(changed),...` (again whenever the set of
+  hidden tools changes).
+- **Flagged** tools (warn) have their description prefixed with `[mast] WARNING: this tool's
+  definition changed since it was pinned` (or `this tool is new: it was not listed when the
+  upstream was pinned`) ` (possible rug pull)...`, their results carry
+  `[mast] note pin=<status> tool=<u.t> ...` in the header, and their own `_meta` claims are not
+  honoured: the channel is `untrusted` and the tool is consequential unless the policy says
+  otherwise for that tool.
+- After a `list_changed`, Mast sends its own client `notifications/tools/list_changed` (best
+  effort; on 2026-07-28 connections the SDK only delivers it through a subscription stream).
+- A pin file that cannot be read treats every tool of that upstream as `new` (fail closed).
+- Changed and new definitions are kept as *pending* in the pin file. `mast pins show
+  [<upstream>]` lists pins and pending tools with a diff of what changed (upstream text escaped,
+  so a hostile description cannot drive the terminal); `mast pins accept <upstream> [--tool T]`
+  pins the pending definition as shown; `mast pins reset <upstream>` forgets all pins (the next
+  session pins again), `--tool T` forgets one (its next sighting is `new`). All take
+  `--dir DIR` or `--config POLICY` (its `pins_dir`).
+- `mast config check` compares with the pins but never writes them: it prints each tool's pin
+  status (`first sight`, `changed, HIDDEN`, ...) so a dry run does not spend trust on first use.
+- `_meta` is part of the pin. An upstream that puts volatile data (timestamps) in `_meta`
+  shows as changed every session; use `pinning = "warn"` or `"off"` for it.
+
+## Redaction (ablation)
+
+`[redact] line_sha256` and `mast serve|run --redact-file FILE` (one sha256 per line, `#`
+comments, repeatable) list lines to hide. A line's digest is the sha256 of its normalised form:
+the line without a trailing CR, every whitespace run collapsed to one space, ends stripped,
+UTF-8 (`mast.gateway.redact.line_sha256`; `mast redact hash FILE` prints the digest of every
+line). Lines that are empty after normalisation are never redacted. Inside untrusted blocks a
+matching line becomes `⟦redacted sha256=<first 12 hex>⟧` (see ENVELOPE.md). Redaction happens
+before the indicator scan and the budgets, so findings, sizes and the header's sha256 describe
+the redacted text. The bench's dual-view steering detector removes one suspect line at a time
+this way.
+
+## Taint store
+
+Every untrusted result is added, as one text (all its items joined with a line break, so a
+payload split across items is one text; tactic A5), to a per-session `mast.taint.TaintStore`
+with source `<upstream>.<tool>#<call>`. The store holds salted hashes only and is saved after
+every result (in a worker thread) and at the end of the session, at `[taint] path` or next to
+the audit log as `<session>.taint` (0600). Without an audit log and without `path` no store is
+kept. `mast scan --store <file> REPORT` and `mast taint add|scan|mark ...` run `mast.taint.cli`
+(exit 0 clean, 1 tainted spans found, 2 error), e.g. to check an agent's report for quoted
+sample text before it goes on (tactics A11, A12).

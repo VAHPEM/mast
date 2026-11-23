@@ -153,11 +153,30 @@ async def run_stdio(server: Server) -> None:
 
 @contextlib.asynccontextmanager
 async def connect_stdio(command: str, args: list[str], env: dict[str, str] | None,
-                        cwd: str | None, errlog: Any = None):
-    """Start an upstream stdio server and yield an initialized ClientSession."""
-    params = StdioServerParameters(command=command, args=list(args), env=env, cwd=cwd)
+                        cwd: str | None, errlog: Any = None,
+                        on_tools_changed: Callable[[], None] | None = None,
+                        max_message_bytes: int | None = None):
+    """Start an upstream stdio server and yield an initialized ClientSession.
+    ``on_tools_changed`` (synchronous, must not block) is called for every
+    ``notifications/tools/list_changed`` the upstream sends. With ``max_message_bytes`` the
+    upstream runs behind :mod:`mast.gateway.relay`, which discards longer messages before
+    the SDK reads them (so they never occupy Mast's memory)."""
+    if max_message_bytes:
+        from pathlib import Path
+        relay = str(Path(__file__).with_name("relay.py"))
+        params = StdioServerParameters(command=sys.executable,
+                                       args=["-I", relay, "--max-bytes", str(int(max_message_bytes)), "--",
+                                             command, *args], env=env, cwd=cwd)
+    else:
+        params = StdioServerParameters(command=command, args=list(args), env=env, cwd=cwd)
+
+    async def handler(message: Any) -> None:
+        root = getattr(message, "root", message)  # 1.x wraps notifications in ServerNotification
+        if on_tools_changed is not None and isinstance(root, T.ToolListChangedNotification):
+            on_tools_changed()
+
     async with stdio_client(params, errlog=errlog or sys.stderr) as (read, write):
-        async with ClientSession(read, write) as session:
+        async with ClientSession(read, write, message_handler=handler) as session:
             await session.initialize()
             yield session
 
@@ -181,3 +200,16 @@ async def list_all_tools(session: Any) -> list[dict[str, Any]]:
 
 async def call_tool(session: Any, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
     return dump(await session.call_tool(name, arguments))
+
+
+async def notify_tools_changed(session: Any) -> bool:
+    """Best effort: tell the downstream client that Mast's tool list changed. On protocol
+    2026-07-28 connections the SDK only delivers this through a subscription stream."""
+    send = getattr(session, "send_tool_list_changed", None)
+    if send is None:
+        return False
+    try:
+        await send()
+        return True
+    except Exception:  # noqa: BLE001
+        return False

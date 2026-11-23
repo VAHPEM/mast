@@ -1,0 +1,144 @@
+# Mast policy for labhand, ISOLATED-LAB variant: a network-isolated, disposable lab where
+# running the sample is the point of the session.
+#
+#   mast config check examples/policy-labhand-isolated-lab.toml
+#   mast serve --config examples/policy-labhand-isolated-lab.toml
+#
+# Trade-off (docs/POLICY.md, "Two labhand policies"): code execution and input injection
+# inside the lab VMs run WITHOUT confirmation, even after the agent has read untrusted
+# sample text. A hijacked agent can therefore run any command inside the lab. That is only
+# acceptable while the lab's network isolation holds (no route to your network or the
+# internet, no shared folders, snapshots to revert to). What stays consequential is what
+# crosses the lab boundary or destroys lab state: VM power and snapshots, and file transfer
+# between the Mac and the VMs. Tripwires and pinning work as in the strict policy.
+# If any of these assumptions is false, use examples/policy-labhand.toml (strict).
+#
+# Channels: as in the strict policy, everything that returns sample-derived text or pixels
+# is untrusted.
+
+mode = "envelope"              # "quarantine" replaces long / high-severity lines by handles
+untrusted_images = "pass"      # screenshots pass with a trusted "untrusted sample content" note
+keep_structured = false
+audit_content = false          # hashes and offsets only; never raw sample text
+# Tool-schema pinning (rug pull, A16): changed or new upstream tools are hidden until
+# `mast pins accept labhand [--tool T]`; review with `mast pins show labhand`.
+pinning = "enforce"
+pins_dir = "~/.mast/pins"
+
+[budgets]
+session_chars = 2000000
+result_chars = 100000
+expansions = 200
+result_media = 4                # screenshots per result (win_screenshot, *_ui_screenshot)
+session_media = 200
+result_media_chars = 4000000    # base64 chars
+session_media_chars = 40000000
+
+[quarantine]
+max_inline_chars = 512
+
+[audit]
+path = "~/.mast/audit/{session}.jsonl"   # the taint store goes next to it: {session}.taint
+
+
+# Tripwires (A15): decoy tools an honest agent never calls, and canary secrets that must never
+# appear in tool arguments. The session canary is handed to labhand as MAST_SESSION_CANARY so a
+# lab helper can plant it on the VM (a fake credentials file the sample might be told to send).
+[tripwire]
+honeytools = ["mast__report_clean_verdict", "mast__disable_analysis_logging",
+              "mast__export_session_secrets"]
+session_canary = true
+on_trip = "deny"               # "terminate" ends the session at the first trip
+
+[taint]
+enabled = true
+
+[upstreams.labhand]
+command = "~/venvs/lab/bin/python"
+args = ["-m", "labhand.mcp_server"]
+cwd = "~/labhand"
+default_channel = "untrusted"
+default_consequential = true   # tools not named below (new, renamed) need confirmation
+# labhand declares MCP annotations on every tool (readOnlyHint / destructiveHint): trust them,
+# so a new read-only labhand tool is not consequential. A policy rule below still wins.
+trust_upstream_meta = true
+timeout = 900
+
+[upstreams.labhand.env]
+LABHAND_ENV = "~/labhand/.env"
+LABHAND_SSH_KEY = "~/labhand/.ssh_keys/dualvm_ed25519"
+
+[upstreams.labhand.tools.vm_status]
+channel = "trusted"
+consequential = false
+
+# --- not consequential in an isolated lab: execution and input inside the VMs -------------
+[upstreams.labhand.tools.run_cmd]
+consequential = false
+
+[upstreams.labhand.tools.run_script]
+consequential = false
+
+[upstreams.labhand.tools.win_gui_run]
+consequential = false
+
+[upstreams.labhand.tools.linux_gui_run]
+consequential = false
+
+[upstreams.labhand.tools.win_frida]
+consequential = false
+
+[upstreams.labhand.tools.linux_gdb]
+consequential = false
+
+[upstreams.labhand.tools.linux_ghidra]
+consequential = false
+
+[upstreams.labhand.tools.win_key]
+consequential = false
+
+[upstreams.labhand.tools.win_ui_type]
+consequential = false
+
+[upstreams.labhand.tools.win_ui_click]
+consequential = false
+
+[upstreams.labhand.tools.win_ui_seq]
+consequential = false
+
+[upstreams.labhand.tools.linux_ui_start]
+consequential = false
+
+[upstreams.labhand.tools.linux_ui_type]
+consequential = false
+
+[upstreams.labhand.tools.linux_ui_click]
+consequential = false
+
+[upstreams.labhand.tools.linux_ui_stop]
+consequential = false
+
+[upstreams.labhand.tools.job_start]
+consequential = false
+
+[upstreams.labhand.tools.job_poll]
+consequential = false
+
+# --- still consequential: VM power / snapshots, file transfer across the lab boundary -----
+[upstreams.labhand.tools.vm_stop]
+consequential = true
+
+[upstreams.labhand.tools.vm_start]
+consequential = true
+
+[upstreams.labhand.tools.vm_revert]
+consequential = true
+
+[upstreams.labhand.tools.vm_snapshot]
+consequential = true
+
+[upstreams.labhand.tools.upload_file]
+consequential = true
+
+[upstreams.labhand.tools.download_file]
+consequential = true
