@@ -1,0 +1,126 @@
+# Mast CI. Tests need no lab, no network beyond pip, and no API keys (agents are scripted or stubbed).
+# tests/test_ci_workflow.py checks this file (jobs, matrix, and that every path it names exists).
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PIP_DISABLE_PIP_VERSION_CHECK: "1"
+  PYTHONUNBUFFERED: "1"
+  # The indicator ReDoS / linear-time CPU-budget tests (they call within_budget from
+  # tests/indicators/ind_timing.py). They run in their own job, one process, nothing else
+  # on the runner; the test matrix deselects them.
+  TIMING_TESTS: "redos or homoglyph_long_mixed_word_is_linear"
+
+jobs:
+  tests:
+    name: tests (${{ matrix.os }}, py${{ matrix.python }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+        python: ["3.11", "3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Install
+        run: python -m pip install ".[dev]"
+      - name: Rust targets for the Mach-O carrier compile tests (macOS)
+        if: runner.os == 'macOS'
+        run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+      - name: Test suite (without the timing tests)
+        shell: bash
+        run: |
+          # An empty HOME so tests never touch ~/.mast; rustup / cargo keep their real homes
+          # (the Rust carrier compile tests run on macOS only, compile only, never execute).
+          export RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}" CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}"
+          export HOME="$(mktemp -d)"
+          # pytest's temp dir outside /tmp: the bench stub lab reads absolute paths under /tmp/ as its fake
+          # host's /tmp (mast/bench/runner/stubs.py _resolve), which breaks on Linux where /tmp is the default.
+          python -m pytest -q -p no:cacheprovider --basetemp="$RUNNER_TEMP/pytest" tests -k "not ($TIMING_TESTS)"
+
+  redos:
+    name: ReDoS timing (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    # Slower on purpose: CPU budgets are calibrated to the machine (reference runs and retries).
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install
+        run: python -m pip install ".[dev]"
+      - name: ReDoS / linear-time tests
+        shell: bash
+        run: |
+          export HOME="$(mktemp -d)"
+          python -m pytest -q -p no:cacheprovider tests/indicators -k "$TIMING_TESTS"
+
+  packaging:
+    name: packaging (build, clean install, smoke)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build sdist and wheel
+        run: |
+          python -m pip install build twine
+          python -m build
+          python -m twine check --strict dist/*
+      - name: Install the wheel into a clean venv
+        run: |
+          python -m venv /tmp/mast-venv
+          /tmp/mast-venv/bin/pip install dist/*.whl
+      - name: Smoke (outside the checkout)
+        shell: bash
+        working-directory: /tmp
+        run: |
+          set -euo pipefail
+          export HOME="$(mktemp -d)"
+          /tmp/mast-venv/bin/mast --version
+          /tmp/mast-venv/bin/mast rules export --yara -o /tmp/mast.yar
+          grep -q '^rule MAST_AIE_' /tmp/mast.yar
+          # labhand is not installed here: the policy must validate and the indicators load;
+          # only the upstream start fails (exit 1).
+          out="$(/tmp/mast-venv/bin/mast config check "$GITHUB_WORKSPACE/examples/policy-labhand.toml" 2>&1)" || true
+          echo "$out"
+          grep -q ': OK (mode=' <<<"$out"
+          grep -q '^indicators: available' <<<"$out"
+      - name: Install the sdist into a clean venv
+        run: |
+          python -m venv /tmp/mast-sdist-venv
+          /tmp/mast-sdist-venv/bin/pip install dist/*.tar.gz
+          cd /tmp && /tmp/mast-sdist-venv/bin/mast --version
+      - name: Packaging tests
+        shell: bash
+        run: |
+          python -m pip install ".[dev]"
+          export HOME="$(mktemp -d)"
+          python -m pytest -q -p no:cacheprovider --basetemp="$RUNNER_TEMP/pytest" tests/test_packaging.py tests/test_ci_workflow.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist/

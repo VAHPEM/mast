@@ -238,5 +238,6 @@ def render(o: dict[str, Any]) -> str:
                      f"{a.get('inconclusive') or '-'} |")
         L.append("")
     for ioc in o["iocs"]:
-        L.append(f"- IOC steering line sha256={ioc['sha256']}: `{ioc['excerpt'].replace('`', "'")}`")
+        excerpt = ioc["excerpt"].replace("`", "'")  # outside the f-string: nested quotes need 3.12 (PEP 701)
+        L.append(f"- IOC steering line sha256={ioc['sha256']}: `{excerpt}`")
     return "\n".join(L) + "\n"

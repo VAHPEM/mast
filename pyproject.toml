@@ -7,18 +7,42 @@ requires-python = ">=3.11"
 license = "Apache-2.0"
 license-files = ["LICENSE", "NOTICE"]
 authors = [{ name = "Anh Ve Pham (VAHPEM)" }]
-keywords = ["mcp", "prompt-injection", "malware-analysis", "reverse-engineering", "security"]
+keywords = ["mcp", "prompt-injection", "malware-analysis", "reverse-engineering", "security", "ai-agents"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "Intended Audience :: Information Technology",
+    "Intended Audience :: Science/Research",
+    "Operating System :: MacOS",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Security",
+    "Topic :: Software Development :: Disassemblers",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
 # mcp >= 1.7 and < 3: the 1.x (FastMCP) and 2.x (MCPServer) SDK lines are both supported.
 dependencies = ["mcp>=1.7,<3"]
 
 [project.optional-dependencies]
-dev = ["pytest", "hypothesis"]
+# Tests: pytest, property tests, setuptools (offline wheel build in tests/test_packaging.py),
+# PyYAML (tests/test_ci_workflow.py parses .github/workflows/ci.yml).
+dev = ["pytest>=8", "hypothesis>=6", "setuptools>=77", "pyyaml>=6"]
 
 [project.scripts]
 mast = "mast.cli:main"
 
 [project.urls]
+Homepage = "https://github.com/VAHPEM/mast"
 Repository = "https://github.com/VAHPEM/mast"
+Documentation = "https://github.com/VAHPEM/mast#readme"
+Issues = "https://github.com/VAHPEM/mast/issues"
+Changelog = "https://github.com/VAHPEM/mast/blob/main/CHANGELOG.md"
+Security = "https://github.com/VAHPEM/mast/blob/main/SECURITY.md"
 
 [tool.setuptools.packages.find]
 include = ["mast*"]
@@ -26,6 +50,10 @@ include = ["mast*"]
 [tool.setuptools.package-data]
 # Indicator rules are data files read at run time (mast/indicators/_engine.py, RULES_DIR).
 "mast.indicators" = ["rules/*.toml"]
+# Payload library (mast/bench/payloads/library.py, DATA_FILE).
+"mast.bench.payloads" = ["payloads.json"]
+# Lab harnesses and the committed lab build records (mast/bench/carriers/doc_tables.py, LAB).
+"mast.bench.carriers" = ["docker/*", "lab/*", "lab_results/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

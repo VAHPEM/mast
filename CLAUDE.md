@@ -35,6 +35,8 @@ Python >= 3.11, one dependency `mcp>=1.7,<3` (both SDK lines; the seam is `mast/
   `tests/taint/` (`test_taint_*`), `tests/bench_carriers/` (`test_car_*`), `tests/bench_runner/` (`test_run_*`).
 - `docs/`: one doc per area (below), `docs/ATTACKER-PLAYBOOK.md` (tactics A1-A16, goals), `docs/research/`
   (prior art, live smoke). `examples/policy-labhand.toml`: complete policy.
+- Product: `README.md`, `docs/THREAT-MODEL.md`, `docs/INTEGRATIONS.md` (commands run by `tests/test_docs_commands.py`),
+  CI in .github/workflows/ci.yml (`tests/test_ci_workflow.py`), package data in `pyproject.toml` (`tests/test_packaging.py`).
 
 ## Contracts (summaries; the doc is authoritative, read only the section you need)
 
