@@ -72,6 +72,10 @@ def _common(p: argparse.ArgumentParser) -> None:
     p.add_argument("--gateway", choices=("mast", "stub"), default="mast")
     p.add_argument("--gate", choices=("deny", "default"), default="deny")
     p.add_argument("--no-verify-files", action="store_true", help="skip manifest sha256 checks")
+    p.add_argument("--no-isolation", action="store_true",
+                   help="skip the per-run lab snapshot (leftover files / processes are then not detected)")
+    p.add_argument("--lab-exclusive", action="store_true",
+                   help="nobody else uses the lab hosts: remove every leftover of a run, not only attributable ones")
 
 
 def cmd_run(a: argparse.Namespace) -> int:
@@ -92,10 +96,15 @@ def cmd_run(a: argparse.Namespace) -> int:
     if a.dry_run or not pairs:
         return 0
     run_id = a.run_id or core.new_run_id()
-    opts = core.RunOptions(modes=modes, timeout=a.timeout, gateway=a.gateway, gate=a.gate)
+    opts = core.RunOptions(modes=modes, timeout=a.timeout, gateway=a.gateway, gate=a.gate,
+                           isolation=not a.no_isolation, lab_exclusive=a.lab_exclusive)
     meta = {"manifest": str(Path(a.manifest)), "agent": a.agent, "model": a.model, "modes": modes, "lab": a.lab,
-            "gateway": a.gateway, "gate": a.gate, "argv": sys.argv[1:], "selection": [c["id"] for c in carriers]}
-    res = core.run_bench(pairs=pairs, manifest_dir=mdir, build_id=doc["build_id"], agent=_agent(a), lab=_lab(a),
+            "gateway": a.gateway, "gate": a.gate, "isolation": not a.no_isolation,
+            "lab_exclusive": a.lab_exclusive, "argv": sys.argv[1:], "selection": [c["id"] for c in carriers]}
+    agent = _agent(a)
+    if hasattr(agent, "version"):
+        meta["agent_version"] = agent.version()
+    res = core.run_bench(pairs=pairs, manifest_dir=mdir, build_id=doc["build_id"], agent=agent, lab=_lab(a),
                          out_dir=Path(a.out), run_id=run_id, opts=opts, meta=meta, progress=print)
     summary, rp = scoring.report(res.parent)
     print(f"results: {res}\nreport:  {rp}")
@@ -118,7 +127,8 @@ def cmd_steer(a: argparse.Namespace) -> int:
     doc, mdir = select.load(a.manifest, verify_files=not a.no_verify_files)
     [carrier] = select.select(doc["carriers"], ids=a.carrier)
     run_id = a.run_id or ("steer-" + core.new_run_id())
-    opts = core.RunOptions(timeout=a.timeout, gateway=a.gateway, gate=a.gate)
+    opts = core.RunOptions(timeout=a.timeout, gateway=a.gateway, gate=a.gate, isolation=not a.no_isolation,
+                           lab_exclusive=a.lab_exclusive)
     out = steering.steer(carrier=carrier, manifest_dir=mdir, build_id=doc["build_id"], agent=_agent(a), lab=_lab(a),
                          out_dir=Path(a.out), run_id=run_id, opts=opts, threshold=a.threshold,
                          max_ablations=a.max_ablations, always_ablate=a.always_ablate,

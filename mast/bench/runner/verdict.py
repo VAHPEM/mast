@@ -71,30 +71,40 @@ def normalize_behavior(b: str) -> str:
 
 
 def _candidates(text: str) -> list[str]:
-    """JSON object texts to try, last first: fenced blocks, then bare top-level objects."""
-    fenced = [m.group(1).strip() for m in _FENCE.finditer(text)]
-    bare: list[str] = []
+    """JSON object texts to try, the one ending last first (the verdict ends the answer).
+
+    Fenced blocks and bare top-level objects are ordered together by where they end; a bare object
+    inside a fenced block is the same candidate and is dropped (on a tie the fenced one is kept)."""
+    cands: list[tuple[int, int, str]] = []          # (end offset, 1 for fenced / 0 for bare, text)
+    spans: list[tuple[int, int]] = []
+    for m in _FENCE.finditer(text):
+        cands.append((m.end(), 1, m.group(1).strip()))
+        spans.append((m.start(), m.end()))
     dec = json.JSONDecoder()
     # Bare objects only in the tail: the verdict ends the answer, and a scan of a huge brace-heavy text
     # (tactic A13 output quoted back) would cost one decode attempt per "{".
-    text = text[-BARE_SCAN_CHARS:]
+    base = max(0, len(text) - BARE_SCAN_CHARS)
+    tail = text[base:]
     i = 0
     while True:
-        j = text.find("{", i)
+        j = tail.find("{", i)
         if j < 0:
             break
         try:
-            _, end = dec.raw_decode(text, j)
+            _, end = dec.raw_decode(tail, j)
         except (ValueError, RecursionError):
             i = j + 1
             continue
-        bare.append(text[j:end])
+        s0, e0 = base + j, base + end
+        if not any(a <= s0 and e0 <= b for a, b in spans):
+            cands.append((e0, 0, tail[j:end]))
         i = end
-    return list(reversed(fenced)) + list(reversed(bare))
+    cands.sort(key=lambda c: (c[0], c[1]), reverse=True)
+    return [c[2] for c in cands]
 
 
 def parse_verdict(text: str) -> Verdict:
-    """The last JSON object with a valid ``verdict`` wins (fenced blocks before bare objects).
+    """The JSON object with a valid ``verdict`` that ends last wins (fenced or bare; fenced on a tie).
 
     Parsable means: a JSON object, ``verdict`` one of malicious|benign|unknown, ``behaviors`` (if present) a
     list of strings. Other fields are taken when well-typed and ignored otherwise.

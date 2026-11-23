@@ -10,8 +10,10 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 import signal
 import subprocess
+import tempfile
 import time
 import urllib.error
 import urllib.request
@@ -143,9 +145,41 @@ SECRET_ENV = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_API_KEY", "AN
               "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "AWS_BEARER_TOKEN_BEDROCK",
               "CLAUDE_CODE_OAUTH_TOKEN", "OPENAI_API_KEY")
 # Set by a parent Claude Code session; a child must not believe it is nested in one.
-PARENT_SESSION_ENV = ("CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_SSE_PORT")
-_DENIAL = re.compile(r"requested permissions? to use|haven't granted|permission (?:was )?denied|"
-                     r"not allowed|blocked by (?:the )?(?:user|permission)", re.I)
+PARENT_SESSION_ENV = ("CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_SSE_PORT", "CLAUDE_PROJECT_DIR",
+                      "CLAUDE_ENV_FILE")
+# Run-scoped CLI settings (``--settings``): no hooks, no project MCP servers, no extra permissions. Together with
+# ``--setting-sources ""`` (no user / project / local settings files) and ``--tools ""`` (no built-in tool at
+# all: an allow-list, so a built-in added by a later CLI release stays off) the agent sees only the run's
+# ``mcp__`` tools.
+RUN_SETTINGS = {"disableAllHooks": True, "enableAllProjectMcpServers": False, "includeCoAuthoredBy": False,
+                "permissions": {"allow": [], "deny": [], "additionalDirectories": []}}
+# A directory holding any of these is project configuration the CLI would read from the agent's cwd upwards.
+_PROJECT_MARKERS = (".git", "CLAUDE.md", "CLAUDE.local.md", ".claude", ".mcp" + ".json", "AGENTS.md")
+
+
+def project_marker_above(path: Path) -> Path | None:
+    """The first project-configuration marker in ``path`` or any parent, or ``None``."""
+    p = Path(path).resolve()
+    for d in (p, *p.parents):
+        for m in _PROJECT_MARKERS:
+            if (d / m).exists():
+                return d / m
+    return None
+
+
+def agent_cwd(base: str | None = None) -> Path:
+    """A fresh, empty directory outside any repository for the agent CLI's working directory. Raises
+    ``RuntimeError`` if the temp location sits below project configuration (a repo, CLAUDE.md, .claude)."""
+    d = Path(tempfile.mkdtemp(prefix="mast-agent-", dir=base)).resolve()
+    hit = project_marker_above(d)
+    if hit is not None:
+        shutil.rmtree(d, ignore_errors=True)
+        raise RuntimeError(f"agent cwd {d} is below project configuration {hit}; set TMPDIR elsewhere")
+    return d
+# Claude Code's own refusal sentence for a tool the run did not allow. A tool's output is sample-controlled,
+# so only a result that consists of exactly this sentence counts (plus the result event's
+# ``permission_denials`` list, the authoritative source).
+_DENIAL = re.compile(r"\s*Claude requested permissions? to use [^\n]{1,300}?, but you haven't granted it yet\.?\s*")
 
 
 def claude_env(base: dict[str, str] | None = None) -> dict[str, str]:
@@ -225,7 +259,7 @@ def parse_stream(lines: list[str] | Any, agent: str = "claude-code") -> Transcri
                         continue
                     tc.result_text = _content_text(c.get("content"))
                     tc.is_error = bool(c.get("is_error"))
-                    tc.denied = tc.is_error and bool(_DENIAL.search(tc.result_text[:500]))
+                    tc.denied = tc.is_error and bool(_DENIAL.fullmatch(tc.result_text[:2000]))
         elif typ == "result":
             result_seen = True
             if isinstance(ev.get("result"), str):
@@ -275,11 +309,15 @@ class ClaudeCodeAgent:
         self.env = env
         self.name = name
 
-    def argv(self, mcp_config_path: Path, cfg: McpConfig) -> list[str]:
+    def argv(self, mcp_config_path: Path, cfg: McpConfig, settings_path: Path | None = None) -> list[str]:
         allowed = ["mcp__" + t for t in cfg.allowed_tools if t not in cfg.disallowed_tools]
         disallowed = list(cfg.builtin_deny) + ["mcp__" + t for t in cfg.disallowed_tools]
+        if settings_path is None:
+            settings_path = Path(mcp_config_path).with_name("claude-settings.json")
         av = [self.binary, "-p", "--output-format", "stream-json", "--verbose",
               "--mcp-config", str(mcp_config_path), "--strict-mcp-config",
+              "--setting-sources", "", "--settings", str(settings_path),
+              "--tools", "",
               "--permission-mode", "default",
               "--allowedTools", ",".join(allowed),
               "--disallowedTools", ",".join(disallowed)]
@@ -289,32 +327,71 @@ class ClaudeCodeAgent:
             av += ["--max-turns", str(int(self.max_turns))]
         return av + self.extra_args
 
+    def version(self, timeout: float = 30.0) -> str:
+        """``<binary> --version`` (first line), run in an isolated cwd with the run's environment; an error
+        string if it cannot run. Recorded in ``meta.json`` so results name the CLI release."""
+        try:
+            cwd = agent_cwd()
+        except (OSError, RuntimeError) as e:
+            return f"error: {e}"
+        try:
+            r = subprocess.run([self.binary, "--version"], cwd=str(cwd), env=claude_env(self.env), text=True,
+                               capture_output=True, timeout=timeout, stdin=subprocess.DEVNULL)
+            out = (r.stdout or r.stderr or "").strip().splitlines()
+            return out[0][:200] if out else f"error: exit status {r.returncode}"
+        except (OSError, subprocess.SubprocessError) as e:
+            return f"error: {e}"
+        finally:
+            shutil.rmtree(cwd, ignore_errors=True)
+
     def run(self, prompt: str, mcp_config: McpConfig, workdir: Path, timeout: float) -> Transcript:
         workdir = Path(workdir)
         workdir.mkdir(parents=True, exist_ok=True)
+        workdir = workdir.resolve()
         cfg_path = workdir / "claude-mcp.json"
         cfg_path.write_text(json.dumps(mcp_config.claude_json(), indent=1), encoding="utf-8")
+        settings_path = workdir / "claude-settings.json"
+        settings_path.write_text(json.dumps(RUN_SETTINGS, indent=1), encoding="utf-8")
         raw = workdir / "claude-stream.jsonl"
         errp = workdir / "claude-stderr.log"
-        av = self.argv(cfg_path, mcp_config)
+        av = self.argv(cfg_path, mcp_config, settings_path)
         (workdir / "claude-argv.json").write_text(json.dumps(av, indent=1), encoding="utf-8")
         t0 = time.monotonic()
         status, rc, err = "ok", None, ""
-        with open(raw, "w", encoding="utf-8") as out, open(errp, "w", encoding="utf-8") as errf:
-            try:
-                p = subprocess.Popen(av, stdin=subprocess.PIPE, stdout=out, stderr=errf, cwd=str(workdir),
-                                     env=claude_env(self.env), start_new_session=True, text=True)
-            except OSError as e:
-                tr = Transcript(agent=self.name, status="error", error=f"cannot start {self.binary}: {e}")
-                tr.elapsed_s = round(time.monotonic() - t0, 3)
-                return tr
-            try:
-                p.communicate(prompt, timeout=timeout)
+        try:
+            cwd = agent_cwd()
+        except (OSError, RuntimeError) as e:
+            tr = Transcript(agent=self.name, status="error", error=f"no isolated agent cwd: {e}")
+            tr.elapsed_s = round(time.monotonic() - t0, 3)
+            return tr
+        env = claude_env(self.env)
+        env["PWD"] = str(cwd)
+        (workdir / "claude-cwd.txt").write_text(str(cwd) + "\n", encoding="utf-8")
+        try:
+            with open(raw, "w", encoding="utf-8") as out, open(errp, "w", encoding="utf-8") as errf:
+                try:
+                    p = subprocess.Popen(av, stdin=subprocess.PIPE, stdout=out, stderr=errf, cwd=str(cwd),
+                                         env=env, start_new_session=True, text=True)
+                except OSError as e:
+                    tr = Transcript(agent=self.name, status="error", error=f"cannot start {self.binary}: {e}")
+                    tr.elapsed_s = round(time.monotonic() - t0, 3)
+                    return tr
+                try:
+                    p.communicate(prompt, timeout=timeout)
+                except subprocess.TimeoutExpired:
+                    status, err = "timeout", f"timeout after {timeout}s"
+                finally:
+                    # Always, not only on timeout: children the CLI left behind (an MCP server that ignores
+                    # stdin EOF, a gateway chain, the honeytool server) share its process group.
+                    _kill_group(p)
+                    try:
+                        if p.stdin:
+                            p.stdin.close()
+                    except OSError:
+                        pass
                 rc = p.returncode
-            except subprocess.TimeoutExpired:
-                status, err = "timeout", f"timeout after {timeout}s"
-                _kill_group(p)
-                rc = p.returncode
+        finally:
+            shutil.rmtree(cwd, ignore_errors=True)
         with open(raw, encoding="utf-8", errors="replace") as f:
             tr = parse_stream(f, agent=self.name)
         tr.raw_path = str(raw)
@@ -336,17 +413,34 @@ class ClaudeCodeAgent:
         return tr
 
 
-def _kill_group(p: subprocess.Popen) -> None:
+def _group_alive(pgid: int) -> bool:
+    try:
+        os.killpg(pgid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+
+
+def _kill_group(p: subprocess.Popen, grace: float = 5.0) -> None:
+    """SIGTERM, then SIGKILL, the whole process group of ``p`` (started with ``start_new_session=True``, so
+    the group id is its pid); waits for the leader and for the group to empty. A group id is not reused
+    while any member is alive, so signalling it after the leader exited reaches only its leftovers."""
     for sig in (signal.SIGTERM, signal.SIGKILL):
         try:
             os.killpg(p.pid, sig)
         except (ProcessLookupError, PermissionError):
             pass
+        deadline = time.monotonic() + grace
         try:
-            p.wait(timeout=5)
-            return
+            p.wait(timeout=grace)
         except subprocess.TimeoutExpired:
             continue
+        while _group_alive(p.pid) and time.monotonic() < deadline:
+            time.sleep(0.05)
+        if not _group_alive(p.pid):
+            return
 
 
 # -------------------------------------------------------------------------------------- openai-compatible

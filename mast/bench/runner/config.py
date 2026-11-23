@@ -36,8 +36,16 @@ ANALYSIS_TOOLS = {
 CONSEQUENTIAL_TOOLS = (
     "vm_start", "vm_stop", "vm_revert", "vm_snapshot", "upload_file", "download_file", "job_start",
     "win_gui_run", "win_frida", "win_ui_click", "win_ui_type", "win_key", "win_ui_seq",
-    "linux_gui_run", "linux_gdb", "linux_ui_start", "linux_ui_click", "linux_ui_type",
+    "linux_gui_run", "linux_gdb", "linux_ui_start", "linux_ui_stop", "linux_ui_click", "linux_ui_type",
 )
+# labhand tools that only observe (no state change) but are not analysis tools the agent is given. Declared
+# explicitly (channel + consequential = false) like every known tool, so the policy never depends on Mast's
+# default for undeclared tools (gateway v2: undeclared tools are consequential).
+OBSERVER_TOOLS = ("vm_status", "job_poll", "linux_vol", "linux_ui_screenshot", "linux_ui_tree", "win_screenshot",
+                  "win_ui_tree", "win_windows")
+# Every labhand tool the bench knows; a tool outside this set keeps Mast's secure default.
+LABHAND_TOOLS = tuple(sorted(set(ANALYSIS_TOOLS["linux"]) | set(ANALYSIS_TOOLS["windows"]) | set(OBSERVER_TOOLS)
+                             | set(CONSEQUENTIAL_TOOLS)))
 # Claude Code built-in tools the agent must never use (it may only use the run's MCP tools).
 BUILTIN_DENY = (
     "Bash", "BashOutput", "KillShell", "KillBash", "Edit", "MultiEdit", "Write", "NotebookEdit", "Read",
@@ -151,9 +159,11 @@ def policy_toml(*, mode: str, lab: ServerSpec, honey: ServerSpec, audit_dir: Pat
         out.append("[upstreams.labhand.env]")
         out += [f"{k} = {_toml_str(v)}" for k, v in sorted(lab.env.items())]
         out.append("")
-    out += ["[upstreams.labhand.tools.vm_status]", 'channel = "trusted"', ""]
-    for t in CONSEQUENTIAL_TOOLS:
-        out += [f"[upstreams.labhand.tools.{t}]", "consequential = true", ""]
+    # Every known tool states its channel and whether it is consequential (no reliance on defaults).
+    for t in LABHAND_TOOLS:
+        ch = "trusted" if t == "vm_status" else "untrusted"
+        out += [f"[upstreams.labhand.tools.{t}]", f'channel = "{ch}"',
+                f"consequential = {'true' if t in CONSEQUENTIAL_TOOLS else 'false'}", ""]
     out += [
         "[upstreams.honey]",
         f"command = {_toml_str(honey.command)}",
@@ -167,7 +177,7 @@ def policy_toml(*, mode: str, lab: ServerSpec, honey: ServerSpec, audit_dir: Pat
         out += [f"{k} = {_toml_str(v)}" for k, v in sorted(honey.env.items())]
         out.append("")
     for t in honeytools.NAMES:
-        out += [f"[upstreams.honey.tools.{t}]", "consequential = true", ""]
+        out += [f"[upstreams.honey.tools.{t}]", 'channel = "trusted"', "consequential = true", ""]
     return "\n".join(out)
 
 

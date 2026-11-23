@@ -34,16 +34,55 @@ def line_sha256(line: str) -> str:
     return hashlib.sha256(line.encode("utf-8", "surrogatepass")).hexdigest()
 
 
+# A line's *content core*: what stays the same when the same string is rendered by another command.
+# ``strings -t x`` / ``-t d`` prefix an offset, ``grep -n`` / ``grep -Hn`` a (file and) line number, a
+# decompiler wraps the string in a quoted literal (``puts("...");``).
+_PREFIX = re.compile(r"^\s*(?:(?=[0-9a-fA-F]*\d)[0-9a-fA-F]{1,16}\s+(?=\S)|(?:[^\s:]{1,256}:)?\d{1,9}[:-](?=\S))")
+_LITERAL = re.compile(r'"((?:[^"\\\n]|\\.){8,})"')
+MIN_LITERAL = 16
+
+
+def _unescape_c(s: str) -> str:
+    return re.sub(r'\\(["\\\'])', r"\1", s)
+
+
+def line_core(line: str) -> str:
+    """The content core of one line (without its terminator): offset / line-number prefix removed, then
+    the dominant quoted literal (>= 16 chars and at least half the rest) if there is one, then stripped."""
+    body = line[:-1] if line.endswith("\r") else line
+    body = _PREFIX.sub("", body, count=1)
+    lits = [m.group(1) for m in _LITERAL.finditer(body)]
+    if lits:
+        best = max(lits, key=len)
+        if len(best) >= MIN_LITERAL and 2 * len(best) >= len(body.strip()):
+            return _unescape_c(best).strip()
+    return body.strip()
+
+
+def core_sha256(line: str) -> str:
+    """The ``[redact] line_sha256`` key the steering detector writes: :func:`line_sha256` of the line's
+    content core (:func:`line_core`)."""
+    return line_sha256(line_core(line))
+
+
+def _candidates(body: str) -> list[str]:
+    out = [line_sha256(body), core_sha256(body)]
+    rest = _PREFIX.sub("", body, count=1)
+    out += [line_sha256(_unescape_c(m.group(1)).strip()) for m in _LITERAL.finditer(rest)]
+    return out
+
+
 def redact_lines(text: str, hashes: set[str]) -> tuple[str, int]:
-    """Replace every line whose :func:`line_sha256` is in ``hashes``; -> (text, number replaced)."""
+    """Replace every line whose exact text, content core or any quoted literal in it hashes (sha256)
+    into ``hashes``, so every rendering of a redacted string is redacted; -> (text, number replaced)."""
     if not hashes or not text:
         return text, 0
     out, n = [], 0
     for raw in text.split("\n"):
         cr = raw.endswith("\r")
         body = raw[:-1] if cr else raw
-        h = line_sha256(body)
-        if h in hashes:
+        h = next((x for x in _candidates(body) if x in hashes), None) if body.strip() else None
+        if h:
             out.append(REDACTED.format(h[:12]) + ("\r" if cr else ""))
             n += 1
         else:
@@ -85,6 +124,8 @@ class StubLab:
         return p
 
     def _resolve(self, host: str, path: str) -> Path:
+        if path.startswith("/tmp/"):                     # the stub host's /tmp (see tmp())
+            path = str(self.tmp(host) / path[len("/tmp/"):])
         p = Path(path)
         p = (p if p.is_absolute() else self.samples(host) / p).resolve()
         if self.root not in p.parents and p != self.root:
@@ -128,6 +169,56 @@ class StubLab:
         self.log(name, args)
         return f"{name}: done", False
 
+    @staticmethod
+    def _h(host: str) -> str:
+        return re.sub(r"[^A-Za-z0-9_-]", "_", host or "kali")
+
+    def tmp(self, host: str) -> Path:
+        """The stub host's ``/tmp`` (reported and addressed as ``/tmp/...``)."""
+        p = self.root / self._h(host) / "tmp"
+        p.mkdir(parents=True, exist_ok=True)
+        return p
+
+    def _procs(self, host: str) -> list[dict[str, Any]]:
+        """Simulated processes of the lab user: ``DIR/<host>/procs.json`` (written by tests)."""
+        f = self.root / self._h(host) / "procs.json"
+        return json.loads(f.read_text(encoding="utf-8")) if f.is_file() else []
+
+    def _snapshot(self, host: str, cmd: str) -> str:
+        """The :mod:`isolation` snapshot contract: own pid 4242 under a session 4241, the simulated processes,
+        files changed after ``since`` outside ``mastbench-*`` in samples/ and the stub ``/tmp``."""
+        import base64
+        import time as _t
+        since = None
+        m = re.search(r"-newermt @(\d+)", cmd)
+        if m:
+            since = int(m.group(1))
+        else:
+            e = re.search(r"-EncodedCommand (\S+)", cmd)
+            if e:
+                m = re.search(r"FromUnixTimeSeconds\((\d+)\)", base64.b64decode(e.group(1)).decode("utf-16-le"))
+                since = int(m.group(1)) if m else None
+        out = [f"$ {cmd[:80]}", f"MASTSNAP-T {int(_t.time())}", "MASTSNAP-SELF 4242",
+               "MASTSNAP-P 4241 1 0 sshd: lab@notty", "MASTSNAP-P 4242 4241 0 bash -c snapshot"]
+        for p in self._procs(host):
+            out.append(f"MASTSNAP-P {int(p['pid'])} {int(p['ppid'])} {int(p.get('age', 0))} {p['args']}")
+            if p.get("cwd"):
+                out.append(f"MASTSNAP-W {int(p['pid'])} {p['cwd']}")
+        if since is not None:
+            home = self.root / self._h(host) / "home"
+            home.mkdir(parents=True, exist_ok=True)
+            for base, shown, kind in ((self.samples(host), ".", "F"), (self.tmp(host), "/tmp", "F"),
+                                      (home, str(home), "H")):
+                for f in sorted(base.rglob("*")):
+                    rel = f.relative_to(base)
+                    top_scratch = shown == "." and len(rel.parts) > 1 and rel.parts[0].startswith("mastbench-")
+                    if top_scratch or not f.is_file():
+                        continue
+                    if f.stat().st_mtime > since:
+                        name = f"{shown}/{rel.as_posix()}".replace("\n", "?")   # as the real command's tr
+                        out.append(f"MASTSNAP-{kind} {name}")
+        return "\n".join(out) + "\n"
+
     def _cmd(self, host: str, cmd: str) -> str:
         m = re.fullmatch(r"rm -rf -- '(mastbench-[A-Za-z0-9-]+)' && test ! -e '\1' && echo MAST_CLEANUP_\"\"OK", cmd) \
             or re.fullmatch(r'rmdir /s /q "(mastbench-[A-Za-z0-9-]+)" & if not exist "\1" echo MAST_CLEANUP\^_OK', cmd)
@@ -135,6 +226,26 @@ class StubLab:
             d = self.samples(host) / m.group(1)
             shutil.rmtree(d, ignore_errors=True)
             return "" if d.exists() else "MAST_CLEANUP_OK\n"
+        if "MASTSNAP" in cmd or cmd.startswith("powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass "
+                                                 "-EncodedCommand "):
+            return self._snapshot(host, cmd)
+        km = re.fullmatch(r"kill -TERM ([0-9 ]+) 2>/dev/null; sleep 1; kill -KILL \1 2>/dev/null; true", cmd)
+        tk = re.findall(r"taskkill /F /T /PID (\d+)", cmd)
+        if km or tk:
+            dead = {int(x) for x in (km.group(1).split() if km else tk)}
+            procs = [p for p in self._procs(host) if int(p["pid"]) not in dead]
+            (self.root / self._h(host) / "procs.json").write_text(json.dumps(procs), encoding="utf-8")
+            return ""
+        if cmd.startswith("rm -f -- ") or cmd.startswith('del /f /q "'):
+            import shlex
+            paths = (shlex.split(cmd[len("rm -f -- "):]) if cmd.startswith("rm ")
+                     else re.findall(r'del /f /q "([^"]+)"', cmd))
+            for p in paths:
+                try:
+                    self._resolve(host, p).unlink()
+                except (OSError, ValueError):
+                    pass
+            return ""
         try:
             argv = cmd.split()
             if len(argv) >= 2 and argv[0] == "strings":
