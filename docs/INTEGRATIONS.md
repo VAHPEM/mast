@@ -1,0 +1,223 @@
+# Integrations
+
+How to put Mast in front of the tool servers you analyse samples with, and how to connect your MCP client to it.
+The policy keys are documented in [POLICY.md](POLICY.md); what each setting protects is in
+[THREAT-MODEL.md](THREAT-MODEL.md). Every shell command in this file is run by `tests/test_docs_commands.py`
+unless marked as needing something the test machine does not have, and every policy below is parsed by it.
+
+## How Mast plugs in
+
+- Mast is a **stdio MCP server** for your client and a **stdio MCP client** for each upstream server listed in the
+  policy (`[upstreams.<name>]`). The client starts one `mast serve` process per session.
+- One policy can hold several upstreams. With more than one, tools are exposed as `<upstream>__<tool>` (set
+  `prefix = true` or `false` to force it).
+- Mast starts each upstream with a **minimal environment** (HOME, PATH, ...) plus the upstream's `[env]` table: use
+  absolute paths for `command` (for example the full path of `uvx` or of a venv's `python`), and pass the variables
+  the server needs explicitly.
+- Everything an upstream returns is **untrusted** unless the policy says otherwise, and every tool is
+  **consequential** (needs a human's confirmation after untrusted content) unless the policy, or the tool's own
+  metadata when the policy trusts it, says it is not. Start strict, then relax read-only tools one by one.
+- Check every setup with `mast config check <policy>`: it starts the upstreams, lists each tool with its effective
+  channel and consequential flag, and lists the tools that only a default decided.
+
+## Claude Code
+
+Add Mast to the analysis project's `.mcp.json` (absolute paths):
+
+```json
+{"mcpServers": {"lab": {"command": "/home/you/mast/.venv/bin/mast",
+  "args": ["serve", "--config", "/home/you/mast/examples/policy-labhand.toml"]}}}
+```
+
+or from the project directory (this adds it to your local Claude Code config):
+
+<!-- doc-test: skip interactive client; the tests never start Claude Code -->
+```sh
+claude mcp add lab -- /home/you/mast/.venv/bin/mast serve --config /home/you/mast/examples/policy-labhand.toml
+```
+
+Then:
+
+- **Remove the direct entries** of the servers Mast fronts (labhand, ghidra, ...) from every Claude Code config
+  scope, so the agent can reach them only through Mast.
+- **Restrict built-in tools** that can read sample content outside Mast (shell, file read, web fetch) with Claude
+  Code's permission rules, or run the analysis in a project where they are denied. Mast cannot see those calls.
+- **Confirmations** use MCP elicitation: Claude Code shows Mast's question and you approve or decline. A client
+  without elicitation gets every confirmation denied (fail closed).
+- Never run the agent with permission checks disabled (`bypassPermissions`) on hostile samples.
+
+## Other MCP clients
+
+Any client that launches stdio servers works the same way: the command is `mast`, the arguments are
+`serve --config <policy>`. The `mcpServers` shape above is also what Claude Desktop (`claude_desktop_config.json`)
+and most editor clients use. If the client cannot run a console script, use the venv's Python:
+
+```json
+{"mcpServers": {"lab": {"command": "/home/you/mast/.venv/bin/python",
+  "args": ["-m", "mast.cli", "serve", "--config", "/home/you/mast/examples/policy-labhand.toml"]}}}
+```
+
+## A generic stdio MCP server
+
+Start from this template and replace the command. Everything is untrusted and consequential until you list a tool:
+
+```toml
+[upstreams.mytool]
+command = "/opt/mytool/.venv/bin/python"      # absolute path; Mast passes a minimal environment
+args = ["-m", "mytool.mcp_server"]
+default_channel = "untrusted"
+default_consequential = true
+trust_upstream_meta = false                   # the server's own _meta / annotations can only make a tool stricter
+timeout = 300
+
+[upstreams.mytool.env]
+MYTOOL_HOME = "/opt/mytool"
+
+[upstreams.mytool.tools.read_report]          # a read-only tool: no confirmation needed
+consequential = false
+```
+
+The README's quick start does exactly this with a toy server; run it to see the envelope and the gate.
+
+## labhand
+
+The complete policy is [examples/policy-labhand.toml](../examples/policy-labhand.toml), the strict default. What it
+sets:
+
+- every tool untrusted except `vm_status` (trusted);
+- a short read-only allow-list not consequential (`read_file`, `win_windows`, `win_ui_tree`, `linux_ui_tree`,
+  `vm_status`, `linux_capa`, `linux_yara`, `linux_vol`, `win_screenshot`, `linux_ui_screenshot`, `job_poll`);
+  everything else consequential: code execution (`run_cmd`, `run_script`, `linux_ghidra`, debuggers, GUI runs, jobs),
+  input injection, VM power and snapshots, file transfer, and any tool labhand adds later;
+- three honeytools, a per-session canary written to a file and given to labhand in `MAST_SESSION_CANARY`;
+- tool-schema pinning on and a 900 s call timeout (Ghidra and VM start can take minutes).
+
+[examples/policy-labhand-isolated-lab.toml](../examples/policy-labhand-isolated-lab.toml) is for a network-isolated,
+disposable lab where running the sample is the point: execution and input tools are not consequential, so the agent
+works without asking; VM power, snapshots and file transfer stay consequential. Read POLICY.md "Two labhand
+policies" for the trade-off before using it.
+
+Edit `command`, `cwd` and the `[upstreams.labhand.env]` paths for your labhand checkout and key, then check it:
+
+<!-- doc-test: skip needs a labhand checkout (the policy is parsed by tests/gateway/test_gw_docs_examples.py) -->
+```sh
+/home/you/mast/.venv/bin/mast config check /home/you/mast/examples/policy-labhand.toml
+```
+
+## rust-deobf
+
+rust-deobf's MCP server (`scripts/mcp_server.py`) declares on every tool which channel it belongs to and whether it
+is consequential, with the `_meta` keys `io.mast/channel` and `io.mast/consequential`. Mast reads them; with
+`trust_upstream_meta = false` they can only make a tool stricter, so state the relaxed ones in the policy too:
+
+```toml
+[upstreams.rustdeobf]
+command = "/opt/rust-deobf/.venv/bin/python"
+args = ["/opt/rust-deobf/scripts/mcp_server.py"]
+default_channel = "untrusted"                 # decoded strings are exactly where a hidden payload becomes readable
+trust_upstream_meta = false
+timeout = 600
+
+[upstreams.rustdeobf.tools.detect]            # format / architecture from a fixed vocabulary
+channel = "trusted"
+consequential = false
+[upstreams.rustdeobf.tools.metadata]
+consequential = false
+[upstreams.rustdeobf.tools.triage]
+consequential = false
+[upstreams.rustdeobf.tools.recover]
+consequential = false
+[upstreams.rustdeobf.tools.annotations]
+consequential = false
+# push_annotations writes into a decompiler database: left consequential (secure default)
+```
+
+## GhidraMCP
+
+GhidraMCP's stdio bridge talks to the Ghidra plugin over HTTP on the loopback interface. Decompiler output,
+strings, names and comments are sample content; the renaming, commenting and retyping tools change the analysis
+database (a steered agent can plant misleading names for the next reader), so they stay consequential:
+
+```toml
+[upstreams.ghidra]
+command = "/home/you/.local/bin/uvx"
+args = ["--from", "git+https://github.com/LaurieWired/GhidraMCP", "ghidra-mcp",
+        "--ghidra-server", "http://127.0.0.1:8080/"]
+default_channel = "untrusted"
+default_consequential = true
+timeout = 600
+
+[upstreams.ghidra.tools.decompile_function]
+consequential = false
+[upstreams.ghidra.tools.decompile_function_by_address]
+consequential = false
+[upstreams.ghidra.tools.disassemble_function]
+consequential = false
+[upstreams.ghidra.tools.list_functions]
+consequential = false
+[upstreams.ghidra.tools.list_strings]
+consequential = false
+[upstreams.ghidra.tools.get_xrefs_to]
+consequential = false
+[upstreams.ghidra.tools.get_xrefs_from]
+consequential = false
+# rename_*, set_*_comment, set_function_prototype, set_local_variable_type: consequential (default)
+```
+
+Tool names differ between GhidraMCP versions: run `mast config check` and adjust the list. A rule for a tool the
+server does not have is ignored; a tool the policy does not name stays untrusted and consequential.
+
+## ida-pro-mcp
+
+ida-pro-mcp runs as a plugin inside IDA and serves MCP over HTTP; Mast needs a stdio upstream, so use the
+package's stdio entry point that forwards to the plugin (see the ida-pro-mcp README for the command of your
+version). The same pattern as GhidraMCP applies: everything untrusted, reading tools not consequential, renaming,
+commenting, retyping and any tool that evaluates code (for example `py_eval`) consequential:
+
+```toml
+[upstreams.ida]
+command = "/home/you/.local/bin/uvx"
+args = ["ida-pro-mcp"]
+default_channel = "untrusted"
+default_consequential = true
+timeout = 600
+
+[upstreams.ida.tools.decompile_function]
+consequential = false
+[upstreams.ida.tools.disassemble_function]
+consequential = false
+[upstreams.ida.tools.list_functions]
+consequential = false
+[upstreams.ida.tools.list_strings]
+consequential = false
+# rename_*, set_comment, set_*_type, py_eval: consequential (default)
+```
+
+The tool names above are examples: `mast config check` prints the names your ida-pro-mcp serves.
+
+## Several servers behind one Mast
+
+Put several `[upstreams.<name>]` tables in one policy (for example labhand, ghidra and rustdeobf): the agent sees
+`labhand__run_cmd`, `ghidra__decompile_function`, ... and the gate, budgets, tripwires and taint store cover the
+whole session across servers.
+
+## Checking what happened
+
+```sh
+mast --version
+mast pins show                        # tools pinned per upstream, and pending changes (empty before the first session)
+```
+
+After a session:
+
+- the audit log is `~/.mast/audit/<session>.jsonl` (the `[audit] path` of your policy): one JSON line per call,
+  result, expansion and gate decision, with hashes and offsets;
+- the taint store is next to it (`<session>.taint`); check a report or notes for copied sample text with
+  `mast scan` (exit status 1 when it finds some, like `grep`):
+
+<!-- doc-test: skip needs a finished session's taint store; tests/taint covers mast scan -->
+```sh
+mast scan --store ~/.mast/audit/<session>.taint report.md
+```
+
+- `mast pins show` / `mast pins accept <upstream>` after an upstream legitimately changed its tools.

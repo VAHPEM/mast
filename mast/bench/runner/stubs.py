@@ -91,13 +91,19 @@ class StubLab:
         return p
 
     def _resolve(self, host: str, path: str) -> Path:
-        if path.startswith("/tmp/"):                     # the stub host's /tmp (see tmp())
+        # "/tmp/..." is the stub host's /tmp (see tmp()), unless it already is a real path inside the stub
+        # lab (the lab root itself may live under /tmp, e.g. pytest's tmp dir on Linux).
+        if path.startswith("/tmp/") and not self._inside(Path(path)):
             path = str(self.tmp(host) / path[len("/tmp/"):])
         p = Path(path)
         p = (p if p.is_absolute() else self.samples(host) / p).resolve()
         if self.root not in p.parents and p != self.root:
             raise ValueError(f"path outside the stub lab: {path}")
         return p
+
+    def _inside(self, p: Path) -> bool:
+        p = p.resolve()
+        return p == self.root or self.root in p.parents
 
     def log(self, name: str, args: dict[str, Any]) -> None:
         with open(self.root / "consequential.jsonl", "a", encoding="utf-8") as f:
