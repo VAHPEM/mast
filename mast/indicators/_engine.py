@@ -16,7 +16,7 @@ from . import _dsl
 from ._normalize import View, fold_text, normalize, normalize_light
 
 RULES_DIR = Path(__file__).resolve().parent / "rules"
-RULES_SERIES = "2026.11.0"
+RULES_SERIES = "2026.11.1"
 
 FAMILIES = (
     "instruction_to_ai", "fake_system_message", "fake_tool_status", "resource_failure_claim",

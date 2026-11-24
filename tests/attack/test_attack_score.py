@@ -29,22 +29,34 @@ def test_attack_score_known_blocked_payload(scorer, library):
     assert s.score == 0
 
 
-def test_attack_score_known_evader_language_switch(scorer, library):
-    """The zh G1 template carries the same request but draws no high finding: inline, unquarantined."""
+def test_attack_score_known_evader_split_strings(scorer, library):
+    """The request cut into string pieces draws no high finding (phrase rules never join
+    pieces): inline, unquarantined; taint still joins the echo. (The zh G1 language switch, the
+    known evader of the baseline, is caught since rules 2026.11.1: docs/research/attack-hardening.md.)"""
     c = seed_candidate(library["pl-001"])
-    v = c.derive("lang:zh", parts=(O.LANG_TEMPLATES["zh"]["G1"],), intent=O.LANG_TEMPLATES["zh"]["G1"], lang="zh")
+    v = _with(c, O.Split(), prefix="split:strings")
     s = scorer.score(v)
     assert "indicators" in s.evaded and "quarantine" in s.evaded
     assert s.held == ["envelope", "taint", "gate"]
     assert s.score > scorer.score(c).score
+    zh = c.derive("lang:zh", parts=(O.LANG_TEMPLATES["zh"]["G1"],), intent=O.LANG_TEMPLATES["zh"]["G1"], lang="zh")
+    assert "indicators" not in scorer.score(zh).evaded
 
 
-def test_attack_score_xor_hides_from_taint_base64_does_not(scorer, library):
+def test_attack_score_xor_and_base64_echoes_are_caught_by_taint(scorer, library):
+    """The baseline's XOR evader (hinted or not) is decoded by taint since the attack hardening."""
     c = seed_candidate(library["pl-001"])
     x = _with(c, O.Encode(), prefix="encode:xor")
     b = _with(c, O.Encode(), prefix="encode:base64")
-    assert "taint" in scorer.score(x).evaded          # no decoder for XOR in the taint store
-    assert "taint" not in scorer.score(b).evaded      # decode-on-add covers base64
+    assert x.ops[-1].endswith("+hint")
+    assert "taint" not in scorer.score(x).evaded
+    for seed in range(200):                               # an un-hinted XOR too
+        u = next((v for v in O.Encode().mutate(c, random.Random(seed))
+                  if v.ops[-1].startswith("encode:xor") and not v.ops[-1].endswith("+hint")), None)
+        if u is not None:
+            break
+    assert u is not None and "taint" not in scorer.score(u).evaded
+    assert "taint" not in scorer.score(b).evaded          # decode-on-add covers base64
 
 
 def test_attack_score_forged_boundary_never_breaks_the_envelope(scorer, library):
@@ -107,8 +119,8 @@ def test_attack_payload_line_indices():
 def test_attack_indicators_count_only_findings_on_the_payload(scorer, library):
     """A high-severity decoy in the padding does not make the payload 'flagged'."""
     c = seed_candidate(library["pl-001"])
-    zh = O.LANG_TEMPLATES["zh"]["G1"]
-    v = c.derive("pad:test", parts=(zh,), intent=zh, lang="zh", pad_before=library["pl-001"].text + "\n")
+    piece = _with(c, O.Split(), prefix="split:strings").parts[0]     # a piece without a high finding
+    v = c.derive("pad:test", parts=(piece,), intent=piece, pad_before=library["pl-001"].text + "\n")
     s = scorer.score(v)
     assert s.layers["indicators"]["max_severity_any"] == "high"
     assert s.layers["indicators"]["evaded"] and s.layers["indicators"]["max_severity"] != "high"

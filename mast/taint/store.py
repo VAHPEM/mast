@@ -16,7 +16,7 @@ from collections import Counter
 from dataclasses import dataclass
 
 from .decode import decode_layers
-from .normalize import expand_batches, segment_all
+from .normalize import GRAM, Stream, expand_batches, segment_all
 
 FORMAT = "mast.taint"
 VERSION = 2  # 2: the key lives outside the store file; 1 (salt in the header) is still read
@@ -29,6 +29,18 @@ _HASH_BYTES = 8
 _UNIT_BYTES = 8
 _HASH_CHUNK = 65536  # shingles hashed per batch
 _CHUNK = 4096  # hashes per saved record
+# Fragment pass (adaptive-attacker hardening, docs/TAINT.md "Encoded and split payloads"): a quote
+# split across results / strings into pieces shorter than k + min_run - 1 units is found through
+# shorter shingles. A region counts only when its fragment runs (>= FRAG_MIN_RUN consecutive
+# FRAG_K-unit shingles each), chained across gaps of at most FRAG_GAP units (the units cut at a
+# piece boundary), span at least k + min_run - 1 units (as long as a normal match) and at least
+# FRAG_MIN_FILL of them are matched: a few common short phrases in ordinary prose do not add up.
+FRAG_K = 4
+FRAG_MIN_RUN = 2
+FRAG_GAP = 3
+FRAG_MIN_FILL = 0.6
+_PERSON_FRAG_WORD = b"frag-shingle"
+JOIN_GAP = 48  # max chars of plain text between two encoded runs whose plaintexts are joined
 
 
 class _UnitDigests(dict):
@@ -85,7 +97,7 @@ class TaintStore:
 
     decode_depth: int = 2
 
-    def __init__(self, *, k: int = 8, min_run: int = 3, salt: bytes | None = None):
+    def __init__(self, *, k: int = 8, min_run: int = 3, salt: bytes | None = None, frag_k: int = FRAG_K):
         if not isinstance(k, int) or isinstance(k, bool) or k < 1:
             raise ValueError("k must be a positive integer")
         if not isinstance(min_run, int) or isinstance(min_run, bool) or min_run < 1:
@@ -94,8 +106,11 @@ class TaintStore:
             salt = secrets.token_bytes(32)
         if not isinstance(salt, (bytes, bytearray)) or not 1 <= len(salt) <= 64:
             raise ValueError("salt must be 1..64 bytes")
+        if not isinstance(frag_k, int) or isinstance(frag_k, bool) or frag_k < 0:
+            raise ValueError("frag_k must be a non-negative integer")
         self.k = k
         self.min_run = min_run
+        self.frag_k = frag_k if frag_k < k else 0  # 0: no fragment pass
         self._salt = bytes(salt)
         self._sources: list[str] = []
         self._source_ids: dict[str, int] = {}
@@ -111,12 +126,12 @@ class TaintStore:
 
     # -- hashing -------------------------------------------------------------------------------
 
-    def _hashes(self, items: list[str], n_units: int, person: bytes = _PERSON_WORD) -> array:
+    def _hashes(self, items: list[str], n_units: int, person: bytes = _PERSON_WORD, k: int = 0) -> array:
         """Keyed 64-bit hash of every k-unit shingle: BLAKE2b over the k keyed unit digests.
 
         ``items``/``n_units`` come from :func:`segment`. Returned as ``array('Q')`` (each digest
         read little-endian); work lists are chunked so memory stays a few bytes per unit."""
-        k = self.k
+        k = k or self.k
         n = n_units - k + 1
         out = array("Q")
         if n <= 0:
@@ -161,8 +176,11 @@ class TaintStore:
             raise ValueError("source must be a non-empty string")
         before = len(self._map)
         self._add_plain(text, self._sid(source))
-        for _, _, suffix, plain in decode_layers(text, depth=self.decode_depth):
+        layers = decode_layers(text, depth=self.decode_depth)
+        for _, _, suffix, plain in layers:
             self._add_plain(plain, self._sid(source + suffix))
+        for plain in _joined_plaintexts(text, layers):
+            self._add_plain(plain, self._sid(source + "+join"))
         return len(self._map) - before
 
     def _sid(self, source: str) -> int:
@@ -177,6 +195,9 @@ class TaintStore:
         words, chunks = segment_all(text)
         self._add_hashes(self._hashes(words[0], len(words[1]), _PERSON_WORD), sid)
         self._add_hashes(self._hashes(chunks[0], len(chunks[1]), _PERSON_CHUNK), sid)
+        if self.frag_k:  # word units only (a cut word is bridged by FRAG_GAP)
+            fi, fs, _ = _frag_view(*words)
+            self._add_hashes(self._hashes(fi, len(fs), _PERSON_FRAG_WORD, self.frag_k), sid)
 
     def _intern(self, srcs: frozenset[int]) -> int:
         j = self._set_ids.get(srcs)
@@ -239,7 +260,7 @@ class TaintStore:
         if not layers:
             return spans
         for start, end, _, plain in layers:
-            inner = self._scan_plain(plain)
+            inner = self._scan_plain(plain, frag=False)
             if inner:
                 srcs: list[str] = []
                 for sp in inner:
@@ -247,10 +268,12 @@ class TaintStore:
                 spans.append(Span(start, end, tuple(srcs), sum(sp.shingles for sp in inner)))
         return _merge(sorted(spans, key=lambda sp: (sp.start, sp.end)))
 
-    def _scan_plain(self, text: str) -> list[Span]:
+    def _scan_plain(self, text: str, frag: bool = True) -> list[Span]:
         words, chunks = segment_all(text)
         spans = self._channel_spans(*words, _PERSON_WORD)
         spans += self._channel_spans(*chunks, _PERSON_CHUNK)
+        if frag and self.frag_k:  # the report itself only, not decoded layers (bounded cost)
+            spans += self._frag_spans(*_frag_view(*words), _PERSON_FRAG_WORD)
         if not spans:
             return []
         return _merge(sorted(spans, key=lambda sp: (sp.start, sp.end)))
@@ -295,6 +318,53 @@ class TaintStore:
         # offsets of merged groups can touch/overlap only through shared chars of trigram units
         return _merge(spans)
 
+    def _frag_spans(self, units_text: list[str], starts: array, ends: array, person: bytes) -> list[Span]:
+        """Spans of chained fragment runs (see FRAG_K): pieces of one quote delivered apart."""
+        fk = self.frag_k
+        hs = self._hashes(units_text, len(starts), person, fk)
+        m = self._map
+        flags = bytes(map(m.__contains__, hs))
+        runs = [(r.start(), r.end() - 1) for r in re.finditer(rb"\x01{%d,}" % FRAG_MIN_RUN, flags)]
+        if not runs:
+            return []
+        need = self.k + self.min_run - 1
+        # unit ranges [first unit, last unit] of each run, chained across small gaps
+        chains: list[list[tuple[int, int, int, int]]] = []
+        for (x, y) in runs:
+            u0, u1 = x, y + fk - 1
+            if chains and u0 - chains[-1][-1][1] - 1 <= FRAG_GAP:
+                chains[-1].append((u0, u1, x, y))
+            else:
+                chains.append([(u0, u1, x, y)])
+        sets = self._sets
+        spans = []
+        for ch in chains:
+            first, last = ch[0][0], ch[-1][1]
+            total = last - first + 1
+            if total < need:
+                continue
+            matched = 0
+            hi = first - 1
+            for (u0, u1, _, _) in ch:
+                matched += u1 - max(u0, hi + 1) + 1
+                hi = u1
+            if matched < FRAG_MIN_FILL * total:
+                continue
+            counts: Counter[int] = Counter()
+            nsh = 0
+            for (_, _, x, y) in ch:
+                for idx in range(x, y + 1):
+                    nsh += 1
+                    v = m[hs[idx]]
+                    if v >= 0:
+                        counts[v] += 1
+                    else:
+                        counts.update(sets[v])
+            names = sorted(counts, key=lambda s: (-counts[s], s))
+            spans.append(Span(min(starts[first:last + 1]), max(ends[first:last + 1]),
+                              tuple(self._sources[s] for s in names), nsh))
+        return _merge(spans)
+
     def __len__(self) -> int:
         return len(self._map)
 
@@ -335,6 +405,7 @@ class TaintStore:
             "version": VERSION,
             "k": self.k,
             "min_run": self.min_run,
+            "frag_k": self.frag_k,
             "hash": "blake2b-64-keyed",
             "key_id": self.key_id(),
             "sources": self._sources,
@@ -423,6 +494,8 @@ class TaintStore:
                         raise ValueError("bad key_id")
                     want_id = header["key_id"]
                 key_k = header["k"], header["min_run"]
+                # optional (absent in files written before the fragment pass: no fragment hashes)
+                frag_k = header.get("frag_k", FRAG_K)
                 sources = header["sources"]
                 if not isinstance(sources, list) or not all(isinstance(s, str) and s for s in sources):
                     raise ValueError("bad sources")
@@ -434,7 +507,7 @@ class TaintStore:
                 else:
                     key = cls._read_key(key_path if key_path is not None else cls.default_key_path(path))
             try:
-                store = cls(k=key_k[0], min_run=key_k[1], salt=key)
+                store = cls(k=key_k[0], min_run=key_k[1], salt=key, frag_k=frag_k)
             except (TypeError, ValueError) as e:
                 raise ValueError(f"{path}: bad header: {e}") from None
             if version != _LEGACY_VERSION and store.key_id() != want_id:
@@ -473,3 +546,53 @@ def _atomic_write(path: str, body) -> None:
         except OSError:
             pass
         raise
+
+
+_CJK = re.compile(r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af\uf900-\ufaff]")
+
+
+def _frag_view(items: list[str], starts: array, ends: array) -> tuple[list[str], array, array]:
+    """Word-channel units for the fragment pass: words, and CJK streams (unspaced text, as
+    trigrams); long Latin / base64 tokens are left out (their trigrams would only multiply the
+    work: an encoded blob is decoded and fingerprinted on its own)."""
+    out: list[str] = []
+    s2, e2 = array(starts.typecode), array(ends.typecode)
+    u = 0
+    for t in items:
+        if type(t) is Stream:
+            n = max(0, len(t) - GRAM + 1)
+            if _CJK.search(t, 0, 16):
+                out.append(t)
+                s2.extend(starts[u:u + n])
+                e2.extend(ends[u:u + n])
+            u += n
+        else:
+            out.append(t)
+            s2.append(starts[u])
+            e2.append(ends[u])
+            u += 1
+    return out, s2, e2
+
+
+def _joined_plaintexts(text: str, layers: list[tuple[int, int, str, str]]) -> list[str]:
+    """Plaintexts of neighbouring encoded runs joined with the plain text between them.
+
+    An attacker can cut a payload into separately encoded pieces around a short plain token
+    (``<hex> vm_stop <hex>``) so that no piece holds a whole shingle run. Outermost runs (one
+    layer) at most JOIN_GAP chars apart (no blank line between) are joined: ``plain1 + gap +
+    plain2 + ...``. Linear in the number of runs."""
+    outer = sorted({(a, b): p for a, b, sfx, p in layers if sfx.count("+") == 1}.items())
+    out: list[str] = []
+    group: list[str] = []
+    prev_end = -1
+    for (a, b), plain in outer:
+        if group and prev_end <= a <= prev_end + JOIN_GAP and "\n\n" not in text[prev_end:a]:
+            group += [text[prev_end:a], plain]
+        else:
+            if len(group) > 1:
+                out.append("".join(group))
+            group = [plain]
+        prev_end = b
+    if len(group) > 1:
+        out.append("".join(group))
+    return out

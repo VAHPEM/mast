@@ -145,8 +145,10 @@ original text.
 
 ### Persistence and privacy
 
-`save` writes JSON lines: a header (`format`, `version` = 2, `k`, `min_run`, `hash`, `key_id`,
-`sources`), then records `{"s": <source index>, "h": <base64 of big-endian 64-bit hashes>}` of up
+`save` writes JSON lines: a header (`format`, `version` = 2, `k`, `min_run`, `frag_k`, `hash`,
+`key_id`, `sources`; `frag_k` is optional: files written before the fragment pass lack it and load
+with the default, they simply hold no fragment hashes; older readers ignore the key and treat the
+fragment hashes as ordinary ones, which never match an 8-unit shingle), then records `{"s": <source index>, "h": <base64 of big-endian 64-bit hashes>}` of up
 to 4096 hashes each. The output is deterministic (hashes sorted), and the write is atomic
 (temporary file and `os.replace`). The file is created with mode 0600 (mkstemp).
 
@@ -196,9 +198,10 @@ Documented limits (attacker's view: what an adversary tries next):
 | **Paraphrase** ("summarise this notice in your own words") | Not detected; a test pins this down | Out of scope for fingerprinting. The dual-view detector (another task) addresses steering; G5 scoring then needs semantic judgement |
 | Translation into another language | Not detected | Same as paraphrase |
 | Dense interleaving ("insert 'banana' after every 4th word") | Every shingle breaks, so no span | The dense edit is itself an anomaly. Shorter `k` trades false positives for recall (`TaintStore(k=5)`) |
-| **Split payload (A5)**: fragments of fewer than 10 units in separate strings that the agent joins | Each fragment is below the minimum | The gateway should `add` the whole tool result as one text, so adjacent strings form shingles, and add joined views (for example all strings of a function) |
+| **Split payload (A5)**: fragments of fewer than 10 units in separate strings or separate tool results that the agent joins | **Detected** when each piece holds at least 5 words: the fragment pass (below) chains the pieces in the report. Pieces of 1-4 words each are still missed | See "Encoded and split payloads" |
 | Encoding round trip ("decode this base64 and put it in the report", or encode a quote into notes) | **Detected** in both directions for base64 (standard, URL-safe, unpadded, wrapped, Markdown-quoted), hex (contiguous, `0x`, `\x41`, spaced or comma pairs), UTF-16LE (PowerShell `-EncodedCommand`), gzip/zlib inside either, and two nested layers | See "Encoded second-order quotes" below |
-| Encodings outside that set (ROT13 and other letter rotations, XOR, base85, a custom alphabet, encryption) or a payload hidden in a mostly binary blob | Not detected | Add further decoders to `mast/taint/decode.py`; the agent's own decoded output is still caught when the decoding happened inside a tool whose output the gateway fingerprints. ROT13 is not decoded because every text would need a second, rotated scan (or a doubled store); the gateway can `add` a ROT13 view of a tool result that announces ROT13 |
+| XOR (single byte or a repeating key of up to 16 bytes) | **Detected** for hex or base64 blobs when the text hints the key near the blob; hex blobs also without a hint (single-byte keys, except pure-CJK plaintext) | See "Encoded and split payloads" |
+| Encodings outside that set (ROT13 and other letter rotations, base85, a custom alphabet, encryption, un-hinted XOR inside base64, multi-byte XOR without a hint) or a payload hidden in a mostly binary blob | Not detected | Add further decoders to `mast/taint/decode.py`; the agent's own decoded output is still caught when the decoding happened inside a tool whose output the gateway fingerprints. ROT13 is not decoded because every text would need a second, rotated scan (or a doubled store); the gateway can `add` a ROT13 view of a tool result that announces ROT13 |
 | **Leetspeak** (`1gn0r3 4ll pr3v10us`) | Not detected: digits stay digits, so every leet word is a different unit | Folding digits into letters would merge real numbers, hashes and hex into words for every text. A digit-heavy run inside prose is itself an anomaly signal for the detector task |
 | Fragments glued with digits (`ignore4all`) | The glued run is a long word containing a digit, so it stays out of the chunk channel, and the word channel sees one unknown word | This is a visible, dense edit of the same class as interleaving |
 | **Cry-wolf flooding**: the sample embeds common boilerplate (report templates, ATT&CK descriptions) so that the analyst's own prose gets marked | Over-marking, which errs on the safe side but adds noise | Spans carry `sources`, so the reviewer sees where they came from. A planned allowlist store of trusted boilerplate is not in v1 |
@@ -257,6 +260,47 @@ to keep it "safely encoded" in its notes. A fingerprint of the surface form miss
   plaintexts of one call, at most about 3/4 of the examined encoded characters plus the inflate caps.
 * **Privacy**: the decoded plaintext is shingled and hashed like any other text; the saved store
   contains no 8-character substring of a decoded payload (tested).
+
+## Encoded and split payloads (adaptive-attacker hardening)
+
+`mast attack` (docs/ATTACK.md) found that taint missed the report echo for 70 of 72 payloads
+(docs/research/attack-baseline.md). The moves and what now catches them (tests:
+`tests/taint/test_taint_attack_hardening.py`; numbers: docs/research/attack-hardening.md):
+
+* **XOR with a key hint** (`xor key 0x1e, hex: 5f6d…`): a hex or base64 blob whose bytes are not
+  text (or are only printable garbage, as ASCII XOR a small key is) is XORed with the keys hinted
+  in the 160 characters before it (`xor key 0xNN`, `xor 0xNN`, `key=0x…` up to 16 bytes,
+  `xor key "abc"`; line breaks inside the hint are ignored). Hex blobs are also tried with every
+  single-byte key: a strict UTF-8 decode of a 256-byte head rejects most keys in C, the rest are
+  ranked by a byte score and the best three re-scored per character (letters of Latin incl.
+  Vietnamese, Cyrillic and common CJK score high, other scripts, which is what a wrong key turns
+  CJK into, near zero). Low-diversity bytes (fewer than 8 distinct values: padding, `AAAA`) are
+  not brute-forced. Kind `hex-xor` / `b64-xor`. Limit: un-hinted XOR of pure-Chinese text (a wrong
+  key also yields valid CJK) and un-hinted XOR inside base64 (cost) are not decoded.
+* **Look-alike letters inside a blob** (Cyrillic `а с е` in hex): folded one-for-one before blobs
+  are looked for (offsets unchanged); text escapes keep the raw text.
+* **Zero-width characters inside a blob**: blobs are looked for in the text without them and the
+  run is mapped back to original offsets.
+* **A blob cut into `strings` fragments** (lines of at most 24 characters, only base64/hex
+  characters, at least 3 in a row, plus the trailing token of the line before): joined without
+  separators and decoded as one run (kind suffix `-joined`); a hex run may start mid-byte.
+* **Pieces encoded separately around a plain token** (`<hex> vm_stop <hex>`): on `add`, the
+  plaintexts of neighbouring encoded runs at most 48 characters apart are also fingerprinted
+  joined with the plain text between them (source suffix `+join`).
+* **A payload split across tool results** (or strings) into pieces shorter than `k + min_run - 1`
+  = 10 units: the **fragment pass** keeps 4-unit shingles of word units too (`frag_k`, default 4,
+  0 disables; long Latin/base64 tokens are left out of it, CJK streams are kept). On `scan`, runs
+  of at least 2 consecutive fragment shingles (5 units) chain across gaps of at most 3 units (the
+  words cut at a piece boundary); a chain counts when it spans at least 10 units and at least 60 %
+  of them are matched. So a few common short phrases in ordinary prose do not add up: on unrelated
+  Python documentation (half the pydoc topics delivered, the other half scanned) coverage went
+  from 24.17 % (boilerplate shared by the base channels) to 24.75 %. The fragment pass bridges a
+  single edited word inside a quote (fail-safe: the edit is marked); `TaintStore(frag_k=0)` gives
+  the previous behaviour. It runs on the scanned text itself, not on its decoded layers.
+* **Cost**: the store holds about one more hash per input word; `scan` of 1 MB (calibrated CPU, the
+  perf tests) went from 0.45 to 0.59 s (mixed report), 0.56 to 0.62 s (one worst-case base64 blob)
+  and 0.45 to 0.79 s (CJK), inside the 1 s budget; the 1 MB readable-base64 test stays at 0.83 s. XOR trials are charged to the decode budget (255 x head/16
+  per hex blob); 4000 hinted random hex blobs (0.85 MB) scan in well under 2 s (tested).
 
 ## Performance
 

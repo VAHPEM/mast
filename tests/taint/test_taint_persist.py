@@ -90,7 +90,7 @@ def test_persist_file_holds_only_header_and_hash_records(tmp_path):
     st.save(str(p))
     lines = p.read_text(encoding="utf-8").splitlines()
     header = json.loads(lines[0])
-    assert set(header) == {"format", "version", "k", "min_run", "hash", "key_id", "sources"}
+    assert set(header) == {"format", "version", "k", "min_run", "frag_k", "hash", "key_id", "sources"}
     assert header["hash"] == "blake2b-64-keyed" and header["key_id"] == st.key_id()
     assert st._salt.hex() not in p.read_text(encoding="utf-8")
     n = 0
