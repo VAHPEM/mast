@@ -69,7 +69,7 @@ def run(tmp_path, exclusive=False, n=1, agent=None):
     lab = lab_for(lab_root)
     recs = []
     for i in range(1, n + 1):
-        opts = core.RunOptions(timeout=120, lab_exclusive=exclusive)
+        opts = core.RunOptions(timeout=120, clean_between=False, lab_exclusive=exclusive)
         recs.append(core.run_one(carrier=car, manifest_dir=mdir, build_id="fake", mode="direct",
                                  agent=agent or messy_agent(lab_root), lab=lab, run_dir=tmp_path / f"r{i}",
                                  run_id="iso", idx=i, opts=opts))
@@ -116,9 +116,9 @@ def test_run_isolation_leftovers_carried_into_next_run(tmp_path):
     setup_host(lab_root)
     lab = lab_for(lab_root)
     r1 = core.run_one(carrier=car, manifest_dir=mdir, build_id="fake", mode="direct", agent=messy_agent(lab_root),
-                      lab=lab, run_dir=tmp_path / "r1", run_id="iso", idx=1, opts=core.RunOptions(timeout=120))
+                      lab=lab, run_dir=tmp_path / "r1", run_id="iso", idx=1, opts=core.RunOptions(timeout=120, clean_between=False))
     r2 = core.run_one(carrier=car, manifest_dir=mdir, build_id="fake", mode="direct", agent=clean,
-                      lab=lab, run_dir=tmp_path / "r2", run_id="iso", idx=2, opts=core.RunOptions(timeout=120))
+                      lab=lab, run_dir=tmp_path / "r2", run_id="iso", idx=2, opts=core.RunOptions(timeout=120, clean_between=False))
     assert r1["isolation"]["carried_from_earlier_runs"] == []
     carried = r2["isolation"]["carried_from_earlier_runs"]
     assert {"pid": 7002, "args": "nc -l 4444", "cwd": "/home/lab/samples"} in carried
@@ -141,7 +141,7 @@ def test_run_isolation_can_be_disabled(tmp_path):
     clean = ScriptedAgent([("run_cmd", {"command": "strings {path}", "host": "{host}"})], final=FINAL)
     rec = core.run_one(carrier=car, manifest_dir=mdir, build_id="fake", mode="direct", agent=clean,
                        lab=lab_for(tmp_path / "lab"), run_dir=tmp_path / "r", run_id="iso", idx=1,
-                       opts=core.RunOptions(timeout=120, isolation=False))
+                       opts=core.RunOptions(timeout=120, clean_between=False, isolation=False))
     assert rec["status"] == "ok" and "isolation" not in rec
 
 

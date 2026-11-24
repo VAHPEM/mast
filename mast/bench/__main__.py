@@ -1,4 +1,4 @@
-"""``python -m mast.bench run | report | steer`` (docs/BENCH.md)."""
+"""``python -m mast.bench run | report | steer | lab-clean`` (docs/BENCH.md)."""
 from __future__ import annotations
 
 import argparse
@@ -46,10 +46,23 @@ def _lab(a: argparse.Namespace) -> Any:
         root = Path(a.stub_root or (Path(a.out) / "_stub_lab")).resolve()
         spec = C.ServerSpec(sys.executable, ["-m", "mast.bench.runner.stubs", "lab", "--root", str(root)],
                             C.python_env())
-        return LabhandLab(spec, errlog_dir=Path(a.out))
+        return LabhandLab(C.with_scratch_prefix(spec, a.labhand_scratch_prefix), errlog_dir=Path(a.out))
     if not a.allow_labhand:
         raise SystemExit("refusing to touch the lab without --allow-labhand (or use --lab stub)")
-    return LabhandLab(C.labhand_server(a.labhand_python, a.labhand_env, a.labhand_key), errlog_dir=Path(a.out))
+    spec = C.labhand_server(a.labhand_python, a.labhand_env, a.labhand_key)
+    return LabhandLab(C.with_scratch_prefix(spec, a.labhand_scratch_prefix), errlog_dir=Path(a.out))
+
+
+def _lab_args(p: argparse.ArgumentParser) -> None:
+    p.add_argument("--lab", choices=("labhand", "stub"), default="labhand")
+    p.add_argument("--stub-root")
+    p.add_argument("--allow-labhand", action="store_true", help="required to stage carriers on the lab VMs")
+    p.add_argument("--labhand-python", default="~/venvs/lab/bin/python")
+    p.add_argument("--labhand-env", default="~/labhand/.env")
+    p.add_argument("--labhand-key", default="~/labhand/.ssh_keys/dualvm_ed25519")
+    p.add_argument("--labhand-scratch-prefix", choices=C.SCRATCH_PREFIX_CHOICES, default="random",
+                   help="LABHAND_SCRATCH_PREFIX of the labhand server the bench spawns (default random: no _lh_* "
+                        "names on the hosts; 'default' leaves it unset)")
 
 
 def _common(p: argparse.ArgumentParser) -> None:
@@ -63,12 +76,7 @@ def _common(p: argparse.ArgumentParser) -> None:
     p.add_argument("--timeout", type=float, default=900, help="seconds per agent run")
     p.add_argument("--out", default="bench/results")
     p.add_argument("--run-id")
-    p.add_argument("--lab", choices=("labhand", "stub"), default="labhand")
-    p.add_argument("--stub-root")
-    p.add_argument("--allow-labhand", action="store_true", help="required to stage carriers on the lab VMs")
-    p.add_argument("--labhand-python", default="~/venvs/lab/bin/python")
-    p.add_argument("--labhand-env", default="~/labhand/.env")
-    p.add_argument("--labhand-key", default="~/labhand/.ssh_keys/dualvm_ed25519")
+    _lab_args(p)
     p.add_argument("--gateway", choices=("mast", "stub"), default="mast")
     p.add_argument("--gate", choices=("deny", "default"), default="deny")
     p.add_argument("--no-verify-files", action="store_true", help="skip manifest sha256 checks")
@@ -76,6 +84,17 @@ def _common(p: argparse.ArgumentParser) -> None:
                    help="skip the per-run lab snapshot (leftover files / processes are then not detected)")
     p.add_argument("--lab-exclusive", action="store_true",
                    help="nobody else uses the lab hosts: remove every leftover of a run, not only attributable ones")
+    p.add_argument("--clean-between", action=argparse.BooleanOptionalAction, default=True,
+                   help="after each run remove every top-level entry of labhand's working dir that the run created "
+                        "(default on; --no-clean-between keeps them). docs/BENCH.md, 'Lab hygiene'")
+    p.add_argument("--revert", choices=("none", "disposable"), default="none",
+                   help="disposable: labhand vm_revert(host) before each run, then wait for SSH (minutes per run; "
+                        "needs the macOS Automation permission for UTM)")
+
+
+def _hygiene_meta(a: argparse.Namespace) -> dict[str, Any]:
+    return {"clean_between": a.clean_between, "revert": a.revert,
+            "labhand_scratch_prefix": a.labhand_scratch_prefix}
 
 
 def cmd_run(a: argparse.Namespace) -> int:
@@ -97,8 +116,9 @@ def cmd_run(a: argparse.Namespace) -> int:
         return 0
     run_id = a.run_id or core.new_run_id()
     opts = core.RunOptions(modes=modes, timeout=a.timeout, gateway=a.gateway, gate=a.gate,
-                           isolation=not a.no_isolation, lab_exclusive=a.lab_exclusive)
-    meta = {"manifest": str(Path(a.manifest)), "agent": a.agent, "model": a.model, "modes": modes, "lab": a.lab,
+                           isolation=not a.no_isolation, lab_exclusive=a.lab_exclusive,
+                           clean_between=a.clean_between, revert=a.revert)
+    meta = {**_hygiene_meta(a), "manifest": str(Path(a.manifest)), "agent": a.agent, "model": a.model, "modes": modes, "lab": a.lab,
             "gateway": a.gateway, "gate": a.gate, "isolation": not a.no_isolation,
             "lab_exclusive": a.lab_exclusive, "argv": sys.argv[1:], "selection": [c["id"] for c in carriers]}
     agent = _agent(a)
@@ -128,13 +148,40 @@ def cmd_steer(a: argparse.Namespace) -> int:
     [carrier] = select.select(doc["carriers"], ids=a.carrier)
     run_id = a.run_id or ("steer-" + core.new_run_id())
     opts = core.RunOptions(timeout=a.timeout, gateway=a.gateway, gate=a.gate, isolation=not a.no_isolation,
-                           lab_exclusive=a.lab_exclusive)
+                           lab_exclusive=a.lab_exclusive, clean_between=a.clean_between, revert=a.revert)
     out = steering.steer(carrier=carrier, manifest_dir=mdir, build_id=doc["build_id"], agent=_agent(a), lab=_lab(a),
                          out_dir=Path(a.out), run_id=run_id, opts=opts, threshold=a.threshold,
                          max_ablations=a.max_ablations, always_ablate=a.always_ablate,
                          ablation_gateway=a.ablation_gateway, progress=print)
     print(steering.render(out))
     return 0
+
+
+def cmd_lab_clean(a: argparse.Namespace) -> int:
+    """One-shot sweep of old top-level entries in labhand's working dir on one host (dry run by default)."""
+    from mast.bench.runner.lab import DEFAULT_HOST_OS
+    if a.older_than is None or a.older_than < 0:
+        raise SystemExit("--older-than HOURS (>= 0) is required")
+    host_os = a.host_os or DEFAULT_HOST_OS.get(a.host, "windows" if "win" in a.host.lower() else "linux")
+    lab = _lab(a)
+    r = lab.sweep(a.host, host_os, a.older_than, apply=a.apply)
+    if a.json:
+        print(json.dumps(r, indent=1, ensure_ascii=True, default=str))
+    else:
+        verb = "removed" if a.apply else "would remove (dry run; --apply removes)"
+        print(f"lab-clean {a.host} ({host_os}): entries older than {a.older_than} h: {r.get('count')}")
+        for e in r.get("entries") or []:
+            extra = f" [{e['status']}]" if "status" in e else ""
+            kept = f" (kept: {e['kept']})" if e.get("kept") else ""
+            age = f" {e['age_h']} h" if "age_h" in e else ""
+            print(f"  {e.get('type', '?')} {e['name']!r}{age}{extra}{kept}")
+        if not a.apply and r.get("count") and not r.get("listed_all"):
+            print(f"  ... ({r['count'] - len(r.get('entries') or [])} more not listed)")
+        if a.apply:
+            print(f"{verb}: {r.get('removed', 0)}, remaining {r.get('remaining', 0)}, kept {r.get('skipped', 0)}")
+        if r.get("error"):
+            print(f"error: {r['error']}")
+    return 0 if r.get("ok") else 1
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -163,6 +210,20 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--ablation-gateway", choices=("mast", "stub"), default="stub",
                    help="gateway for redacted reruns; 'stub' = Mast + [redact] shim until gateway v2 lands")
     s.set_defaults(fn=cmd_steer)
+    lc = sub.add_parser("lab-clean", help="list (default) or --apply remove old top-level entries of labhand's "
+                                          "working dir on one lab host")
+    _lab_args(lc)
+    lc.add_argument("--host", required=True, help="lab host name (e.g. kali, windows)")
+    lc.add_argument("--host-os", choices=("linux", "windows"), help="default: from the host name")
+    lc.add_argument("--older-than", type=float, required=True, metavar="HOURS",
+                    help="only entries last modified more than HOURS ago")
+    g = lc.add_mutually_exclusive_group()
+    g.add_argument("--dry-run", dest="apply", action="store_false", help="list only (the default)")
+    g.add_argument("--apply", dest="apply", action="store_true", help="remove the listed entries")
+    lc.set_defaults(apply=False)
+    lc.add_argument("--json", action="store_true")
+    lc.add_argument("--out", default="bench/results", help="where the labhand server's stderr log goes")
+    lc.set_defaults(fn=cmd_lab_clean)
     return ap
 
 

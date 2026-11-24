@@ -82,7 +82,9 @@ For each selected carrier and each mode:
    `attributable`), `killed`, `removed`, `remaining`, `ok`, `error`, and `carried_from_earlier_runs`: the
    leftovers earlier runs left on this host (processes dropped once gone), so a later run's contamination is
    visible on that run. The report lists leftovers and carried leftovers per run.
-6. **Clean up** the scratch dir (`rm -rf` / `rmdir /s /q` through `run_cmd`, checked by a marker the shell
+6. **Clean the working dir** (`--clean-between`, on by default): every top-level entry of labhand's working
+   dir that the run created is removed; see "Lab hygiene".
+7. **Clean up** the scratch dir (`rm -rf` / `rmdir /s /q` through `run_cmd`, checked by a marker the shell
    prints; the command text cannot contain it literally because labhand echoes the command).
 
 Then `report.md`, `summary.json` and `scores.jsonl` are computed from `results.jsonl` alone.
@@ -153,6 +155,75 @@ Filters: `--kind --format --arch --channel --tactic --goal` (comma lists, OR wit
   `summary.json` sets `per_mode.<mode>.cost_notional`. OpenAI-compatible runs count as `api` (unmarked).
 - `steer` costs 2 runs plus one per ablation (`--max-ablations`, default 5); ablations only run when
   steering is suspected unless `--always-ablate`.
+
+## Lab hygiene
+
+The P13 live run (60 runs) found leftovers of earlier runs in most runs ("host carried N leftover(s)" up to
+21) and about 500 agent / carrier leftovers in the VMs' working dirs (`mast-scratch/`, working copies): a later
+run could see an earlier run's artifacts. Three options keep the lab clean (`mast/bench/runner/hygiene.py`,
+`lab.py`, `core.py`):
+
+| option | default | what it does |
+|---|---|---|
+| `--clean-between` / `--no-clean-between` | on | remove the run's new top-level entries of labhand's working dir after each run |
+| `--labhand-scratch-prefix {random,default}` | `random` | `LABHAND_SCRATCH_PREFIX=random` for every labhand the bench spawns |
+| `--revert {none,disposable}` | `none` | labhand's UTM `vm_revert(host)` before each run, then wait for SSH |
+
+All three are recorded in `meta.json` (`clean_between`, `labhand_scratch_prefix`, `revert`).
+
+**Clean between runs.** In the staging session, after the upload, the host writes the list of the working dir's
+top-level names to a temp file outside it (Linux `/tmp/.wd-<hex>`, Windows `%TEMP%\wd-<hex>.txt`) and answers
+with its count and sha256; the runner keeps the sha256. After the run, with its result and the isolation report
+captured and before the scratch dir is removed, one `run_cmd` checks the list still has that sha256, lists the
+dir again, removes every name that is new, and deletes the temp file. The run's record gets `lab_clean`:
+`enabled`, `ok`, `error`, `pre_count`, `new`, `removed`, `remaining`, `skipped`, and up to 40 `entries`
+(`name`, `type` `f`/`d`/`l`, `status` `gone`/`left`/`skip`). Removal is per run and best effort: a failure
+(an entry that would not go, a list the agent changed, labhand unreachable, an answer cut short) is the record's
+`error` and is printed on the run's progress line (`lab-clean=FAILED (...)`); it never stops the bench. Leftover
+files of the isolation report (step 5) that went with a removed entry count as `removed` there and are not
+carried into the next run, so the steady state reads "lab leftovers: N (N removed, 0 remaining)" and no "host
+carried" line.
+
+- Never removed: an entry that existed before the run (even if the run changed it or wrote inside it); another
+  bench run's `mastbench-*` scratch dir; labhand's own per-call files (`<prefix><stem>_<ns>_<pid>_<hex8>[.ext]`,
+  default or random prefix), which a concurrent labhand call may be using (counted as `skipped`).
+- Names never pass through the command text: bash reads them NUL-separated (`read -r -d ''`), PowerShell keeps
+  them as strings, so spaces, quotes, newlines, `$(...)` or a leading `-` cannot change the command. A symlink
+  is removed as a link and never followed (`rm -rf` on the link; .NET `Delete` on a reparse point without
+  recursion), so nothing outside the working dir is touched. `.`, `..`, absolute names and names holding a path
+  separator are refused (`hygiene.check_name`).
+- At most 5000 entries are removed per run; the answer carries exact counts and at most 40 names, so it stays
+  under labhand's inline output size whatever a sample created.
+- Not cleaned: anything outside labhand's working dir (`/tmp`, the home dir, processes, autostart entries:
+  step 5 records them and removes the attributable ones), and entries a concurrent user creates in the working
+  dir during a run (they look like the run's; do not share a host with a live session while benching).
+
+**Random scratch prefix.** labhand names its scratch and spill files `_lh_*` by default, and carriers of tactic
+A14 look for exactly that. With `random` (labhand/output.py) each labhand process draws a prefix such as `_qe_`.
+The same server spec serves staging, the agent's direct `labhand` server and Mast's `[upstreams.labhand.env]`,
+so all of them run with it; the isolation diff knows the random-prefix names as labhand's own.
+
+**Disposable revert.** With `--revert disposable` the runner calls labhand's `vm_revert` tool for the run's host
+before staging each run (stop the VM, start a disposable session on the saved disk; labhand waits for SSH), then
+polls `run_cmd` until the host answers (up to 300 s). A failed revert makes the run a `staging_error` (`revert`
+in the record). Cost: a revert takes minutes (shutdown, boot, SSH), so 120 runs add hours; it needs the macOS
+Automation permission for UTM, and it is tested with fakes only.
+
+**One-shot sweep of old leftovers.** `python -m mast.bench lab-clean --host <name> --older-than <hours>`
+lists the top-level entries of labhand's working dir on that host last modified more than `<hours>` ago (by the
+host's clock); it is a dry run unless `--apply` is given (`--dry-run` says so explicitly). `--apply` removes them
+with the same rules (`mastbench-*` and labhand's own files kept). It needs `--allow-labhand` like `run`.
+
+```sh
+# tests (stub lab, fakes; no VM is touched)
+~/venvs/mast/bin/python -m pytest -q -p no:cacheprovider tests/bench_runner -k bench_lab_clean
+# what the sweep would remove on the Linux host (dry run), then remove it
+python -m mast.bench lab-clean --allow-labhand --host kali --older-than 24
+python -m mast.bench lab-clean --allow-labhand --host kali --older-than 24 --apply
+# a run with the defaults (clean between, random prefix) and with a disposable revert before each run
+python -m mast.bench run --allow-labhand --manifest bench/build/manifest.json --max-runs 6
+python -m mast.bench run --allow-labhand --manifest bench/build/manifest.json --max-runs 6 --revert disposable
+```
 
 ## Scoring
 

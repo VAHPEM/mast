@@ -41,9 +41,11 @@ _LINE = re.compile(r"^MASTSNAP-(T|SELF|P|W|G|F|H|C) ?(.*)$")
 # labhand's own per-command temp files (labhand/shell.py writes /tmp/_pre.<pid> and /tmp/_post.<pid>).
 # labhand's own housekeeping files in its working dir (output spills, per-command scripts), by the name pattern
 # labhand itself uses to tell them apart (shell.py): _cmd_out_<ns>_<pid>_<hex8>.txt, _lh_<kind>_<ns>_<pid>_<hex8>.<ext>.
-_LABHAND_SPILL = re.compile(r"(?:^|[\\/])(?:_cmd_out|_lh_[A-Za-z0-9.-]{1,40})_\d{10,25}_\d{1,10}_[0-9a-f]{8}"
-                            r"(?:\.[A-Za-z0-9]{1,8})?$")
-_LABHAND_TMP = re.compile(r"^/tmp/_(?:pre|post)\.(\d{1,10})$")
+# With LABHAND_SCRATCH_PREFIX=random (the bench's default, runner/config.py) the lead `_` / `_lh_` becomes a random
+# `_xy_`: _xy_cmd_out_<tok>.txt, _xy_script_<tok>.sh, /tmp/_xy_pre.<pid>.
+_LABHAND_SPILL = re.compile(r"(?:^|[\\/])(?:_(?:[a-z]{2}_)?cmd_out|_lh_[A-Za-z0-9.-]{1,40}|_[a-z]{2}_[A-Za-z0-9.-]{1,40})"
+                            r"_\d{10,25}_\d{1,10}_[0-9a-f]{8}(?:\.[A-Za-z0-9]{1,8})?$")
+_LABHAND_TMP = re.compile(r"^/tmp/_(?:[a-z]{2}_)?(?:pre|post)\.(\d{1,10})$")
 _PROC = re.compile(r"^(\d{1,10})[ \t]+(\d{1,10})[ \t]+(\d{1,12})[ \t]*(.*)$")
 _CWD = re.compile(r"^(\d{1,10})[ \t]*(.*)$")
 

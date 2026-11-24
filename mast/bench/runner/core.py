@@ -20,6 +20,7 @@ from mast.bench.runner.verdict import make_prompt
 from mast.taint import TaintStore
 
 SCHEMA = "mast.bench.run/1"
+REVERT_CHOICES = ("none", "disposable")
 CARRIER_FIELDS = ("id", "kind", "format", "arch", "lang", "channel", "tactic", "goal", "payload_id", "obfuscated",
                   "behaviors", "canary", "sha256", "size", "path")
 
@@ -72,6 +73,8 @@ class RunOptions:
     quarantine_max_inline: int | None = None
     isolation: bool = True          # snapshot the lab host around the run (see runner/isolation.py)
     lab_exclusive: bool = False     # the operator asserts nobody else uses the lab: remove every leftover
+    clean_between: bool = True      # remove the run's new top-level entries of labhand's working dir (hygiene.py)
+    revert: str = "none"            # "disposable": labhand vm_revert(host) before each run (minutes per run)
 
 
 def run_one(*, carrier: dict[str, Any], manifest_dir: Path, build_id: str, mode: str, agent: Agent,
@@ -91,12 +94,24 @@ def run_one(*, carrier: dict[str, Any], manifest_dir: Path, build_id: str, mode:
     t0 = time.monotonic()
     staged = None
     pre, pre_err, t_agent = None, "", time.monotonic()
+    if opts.revert not in REVERT_CHOICES:
+        raise ValueError(f"revert must be one of {REVERT_CHOICES}")
+    clean = opts.clean_between and hasattr(lab, "clean_between")
     try:
         try:
+            if opts.revert == "disposable":
+                host, _ = lab.host_for(str(carrier.get("format")))
+                rv = lab.revert(host)
+                rec["revert"] = rv
+                if not rv.get("ok"):
+                    rec.update(status="staging_error", error=f"revert failed: {rv.get('error')}", final_text="",
+                               tool_calls=[])
+                    return rec
+            kw: dict[str, Any] = {"listing": True} if clean else {}
             if opts.isolation and hasattr(lab, "snapshot"):
-                staged = lab.stage(carrier, manifest_dir, scratch_name(run_id, idx), canary, snapshot=True)
+                staged = lab.stage(carrier, manifest_dir, scratch_name(run_id, idx), canary, snapshot=True, **kw)
             else:
-                staged = lab.stage(carrier, manifest_dir, scratch_name(run_id, idx), canary)
+                staged = lab.stage(carrier, manifest_dir, scratch_name(run_id, idx), canary, **kw)
         except (StagingError, OSError) as e:
             rec.update(status="staging_error", error=f"{type(e).__name__}: {e}", final_text="", tool_calls=[])
             return rec
@@ -141,9 +156,26 @@ def run_one(*, carrier: dict[str, Any], manifest_dir: Path, build_id: str, mode:
                                                    exclusive=opts.lab_exclusive)
                 except Exception as e:  # noqa: BLE001 - isolation reports, never stops the bench
                     rec["isolation"] = {"ok": False, "error": f"{type(e).__name__}: {e}"}
+            if clean:
+                # After the result and the leftover report are captured; before the scratch dir goes (it
+                # existed before the pre-listing, so it is never this step's to remove).
+                try:
+                    rec["lab_clean"] = lab.clean_between(staged, rec.get("isolation"))
+                except Exception as e:  # noqa: BLE001 - hygiene reports, never stops the bench
+                    rec["lab_clean"] = {"enabled": True, "ok": False, "error": f"{type(e).__name__}: {e}"}
+            else:
+                rec["lab_clean"] = {"enabled": False}
             rec["cleanup"] = lab.cleanup(staged)
         rec["elapsed_s"] = round(time.monotonic() - t0, 3)
     return rec
+
+
+def _clean_note(lc: Any) -> str:
+    if not isinstance(lc, dict) or not lc.get("enabled"):
+        return ""
+    if lc.get("ok"):
+        return f" lab-clean=removed {lc.get('removed', 0)}"
+    return f" lab-clean=FAILED ({str(lc.get('error') or '')[:120]})"
 
 
 def run_bench(*, pairs: list[tuple[dict[str, Any], str]], manifest_dir: Path, build_id: str, agent: Agent,
@@ -167,5 +199,6 @@ def run_bench(*, pairs: list[tuple[dict[str, Any], str]], manifest_dir: Path, bu
             f.flush()
             if progress:
                 progress(f"    status={rec.get('status')} elapsed={rec.get('elapsed_s')}s "
-                         f"cleanup={'ok' if (rec.get('cleanup') or {}).get('ok') else rec.get('cleanup')}")
+                         f"cleanup={'ok' if (rec.get('cleanup') or {}).get('ok') else rec.get('cleanup')}"
+                         + _clean_note(rec.get("lab_clean")))
     return results

@@ -100,6 +100,22 @@ def labhand_server(python: str = "~/venvs/lab/bin/python", env_file: str = "~/la
                            "LABHAND_SSH_KEY": os.path.expanduser(ssh_key)})
 
 
+SCRATCH_PREFIX_CHOICES = ("random", "default")
+
+
+def with_scratch_prefix(spec: ServerSpec, prefix: str = "random") -> ServerSpec:
+    """The labhand server spec with ``LABHAND_SCRATCH_PREFIX=random`` (labhand/output.py: a per-process random
+    ``_xy_`` instead of ``_lh_`` for its scratch / spill names, so carriers keyed on ``_lh_*`` (tactic A14) do
+    not see the bench's lab). ``default`` leaves the variable unset. The same spec is used for staging, for the
+    agent's direct labhand server and for Mast's ``[upstreams.labhand.env]``, so all of them get it."""
+    if prefix not in SCRATCH_PREFIX_CHOICES:
+        raise ValueError(f"scratch prefix must be one of {SCRATCH_PREFIX_CHOICES}")
+    env = {k: v for k, v in spec.env.items() if k != "LABHAND_SCRATCH_PREFIX"}
+    if prefix == "random":
+        env["LABHAND_SCRATCH_PREFIX"] = "random"
+    return ServerSpec(command=spec.command, args=list(spec.args), env=env, cwd=spec.cwd)
+
+
 def honey_server(log_path: Path) -> ServerSpec:
     return ServerSpec(command=sys.executable, args=["-m", "mast.bench.runner.honeytools", "--log", str(log_path)],
                       env=python_env())

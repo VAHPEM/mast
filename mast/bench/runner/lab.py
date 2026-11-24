@@ -19,6 +19,7 @@ from typing import Any
 
 import anyio
 
+from mast.bench.runner import hygiene
 from mast.bench.runner import isolation as iso
 from mast.bench.runner.bridge import _base_env, result_text
 from mast.bench.runner.config import ServerSpec
@@ -28,6 +29,8 @@ DEFAULT_HOSTS = {"macho": "kali", "elf": "kali", "pe": "windows"}
 DEFAULT_HOST_OS = {"kali": "linux", "windows": "windows"}
 SCRATCH_RE = re.compile(r"mastbench-[A-Za-z0-9]{1,40}-[0-9]{1,6}")
 CLEANUP_MARK = "MAST_CLEANUP_OK"
+REVERT_PROBE = 'echo MAST_UP_""OK'
+REVERT_UP = "MAST_UP_OK"
 
 
 class StagingError(RuntimeError):
@@ -45,10 +48,15 @@ class Staged:
     log: list[str] = field(default_factory=list)
     # The isolation pre-snapshot, taken in the staging session (see LabhandLab.stage); not recorded as is.
     pre: tuple[Any, str] | None = field(default=None, repr=False, compare=False)
+    # The lab-hygiene pre-listing of the working dir's top-level names (see hygiene.py), taken in the staging
+    # session: {"token", "count", "sha256", "path"} or {"error"}.
+    pre_listing: dict[str, Any] | None = field(default=None, compare=False)
+    iso_since: int | None = field(default=None, repr=False, compare=False)
 
     def to_dict(self) -> dict[str, Any]:
         d = asdict(self)
         d.pop("pre", None)
+        d.pop("iso_since", None)
         return d
 
 
@@ -135,6 +143,7 @@ class LabhandLab:
         self.host_os = dict(host_os or DEFAULT_HOST_OS)
         self.errlog_dir = errlog_dir
         self._carried: dict[str, list[dict[str, Any]]] = {}    # host -> leftovers not removed by earlier runs
+        self._own_paths: set[str] = set()     # the runner's own temp files on the hosts (hygiene pre-listings)
 
     def host_for(self, fmt: str) -> tuple[str, str]:
         if fmt not in self.hosts:
@@ -166,8 +175,9 @@ class LabhandLab:
         return anyio.run(self._session_call, ops)
 
     def stage(self, carrier: dict[str, Any], manifest_dir: Path, scratch: str, canary: str,
-              snapshot: bool = False) -> Staged:
+              snapshot: bool = False, listing: bool = False) -> Staged:
         """Upload the carrier (and its companions, and ``canary.env``) into the run's scratch dir; with
+        ``listing`` the lab-hygiene pre-listing of the working dir follows (``Staged.pre_listing``), and with
         ``snapshot`` the isolation pre-snapshot runs last in the same labhand session (``Staged.pre``)."""
         host, host_os = self.host_for(str(carrier["format"]))
         local = (manifest_dir / str(carrier["path"])).resolve()
@@ -186,6 +196,12 @@ class LabhandLab:
                 names.append(rel)
             ops.append(("upload_file", {"local_path": str(cpath), "name": f"{scratch}/canary.env", "host": host}))
             names.append("canary.env")
+            token = hygiene.new_token()
+            if listing:
+                lcmd, lpath = hygiene.pre_command(host_os, token)
+                if lpath:
+                    self._own_paths.add(lpath)
+                ops.append(("run_cmd", {"command": lcmd, "host": host, "timeout": 120}))
             if snapshot:
                 ops.append(("run_cmd", {"command": iso.snapshot_command(host_os), "host": host, "timeout": 120}))
             results = self._call(ops)
@@ -194,13 +210,22 @@ class LabhandLab:
             text, err = results.pop()
             snap = iso.parse_snapshot(text)
             pre = (snap, "" if snap.ok and not err else f"snapshot failed: {text[-300:]}")
+        pre_listing = None
+        if listing:
+            text, err = results.pop()
+            a = hygiene.parse(text)
+            if err or not a.end or a.pre is None or a.pre[1] == "-":
+                pre_listing = {"token": token, "error": f"pre-listing failed: {text[-300:]}"}
+            else:
+                pre_listing = {"token": token, "count": a.pre[0], "sha256": a.pre[1], "path": a.pre[2]}
+                self._own_paths.add(a.pre[2])
         log = [t.split("\n", 1)[0][:300] for t, _ in results]
         for (text, err), n in zip(results, names):
             if err or not text.startswith("uploaded "):
                 raise StagingError(f"upload of {n} failed: {text[:300]}")
         remote = parse_upload(results[0][0], host)
         return Staged(host=host, host_os=host_os, scratch=scratch, remote_path=remote, canary=canary,
-                      files=names, log=log, pre=pre)
+                      files=names, log=log, pre=pre, pre_listing=pre_listing)
 
     def snapshot(self, staged: Staged, since: int | None = None) -> tuple[iso.Snapshot, str]:
         """Process / file / autostart snapshot of the run's host (see :mod:`isolation`); -> (snapshot, error)."""
@@ -228,11 +253,13 @@ class LabhandLab:
         if pre_err:
             return out
         since = (pre.t or 0) - 1
+        staged.iso_since = since
         post, err = self.snapshot(staged, since=since)
         if err:
             out["error"] = err
             return out
         d = iso.diff(pre, post, run_s, markers)
+        d["files"] = [f for f in d["files"] if not self._own_path(f["path"])]
         # A leftover already carried from an earlier run is not this run's (the 1 s slack of ``since``).
         old_paths = {c["path"] for c in carried if "path" in c}
         d["files"] = [f for f in d["files"] if f["path"] not in old_paths]
@@ -279,6 +306,141 @@ class LabhandLab:
                 seen.add(k)
                 merged.append(c)
         self._carried[staged.host] = merged[-200:]
+        return out
+
+    def _own_path(self, path: str) -> bool:
+        return path in self._own_paths or path.lower() in {p.lower() for p in self._own_paths if "\\" in p}
+
+    def clean_between(self, staged: Staged, isolation: dict[str, Any] | None = None) -> dict[str, Any]:
+        """Remove every top-level entry of labhand's working dir that is new since ``staged.pre_listing``
+        (hygiene.py); entries that existed before are never touched. With the run's ``isolation`` record, its
+        leftover files that went with a removed entry count as removed, and they leave the host's carried list.
+        Never raises: a failure is the record's ``error`` (a signal of the run)."""
+        pl = staged.pre_listing
+        out: dict[str, Any] = {"enabled": True, "ok": False, "pre_count": None, "new": 0, "removed": 0,
+                               "remaining": 0, "skipped": 0, "entries": [], "error": ""}
+        if not pl:
+            out["error"] = "no pre-listing"
+            return out
+        if pl.get("error"):
+            out["error"] = str(pl["error"])[:400]
+            return out
+        out["pre_count"] = pl.get("count")
+        try:
+            cmd = hygiene.post_command(staged.host_os, pl["token"], pl["sha256"])
+            ops = [("run_cmd", {"command": cmd, "host": staged.host, "timeout": 600})]
+            fold = (isinstance(isolation, dict) and isolation.get("ok") and staged.iso_since is not None
+                    and any(f["path"] not in (isolation.get("removed") or []) for f in isolation.get("files") or []))
+            if fold:
+                ops.append(("run_cmd", {"command": iso.snapshot_command(staged.host_os, staged.iso_since),
+                                        "host": staged.host, "timeout": 120}))
+            res = self._call(ops)
+        except Exception as e:  # noqa: BLE001 - hygiene reports, never raises
+            out["error"] = f"removal failed: {type(e).__name__}: {e}"[:400]
+            return out
+        text, err = res[0]
+        out.update(hygiene.removal_record(hygiene.parse(text), f"labhand error: {text[-300:]}" if err else ""))
+        if fold and len(res) > 1:
+            ctext, cerr = res[1]
+            check = iso.parse_snapshot(ctext)
+            if not cerr and check.ok and len(check.files) < iso.MAX_FILES:
+                still = set(check.files) | set(check.home_files)
+                done = set(isolation.get("removed") or [])
+                gone = [f["path"] for f in isolation["files"] if f["path"] not in done and f["path"] not in still]
+                if gone:
+                    isolation["removed"] = list(isolation.get("removed") or []) + gone
+                    isolation["remaining"] = max(0, int(isolation.get("remaining") or 0) - len(gone))
+                    g = set(gone)
+                    self._carried[staged.host] = [c for c in self._carried.get(staged.host, [])
+                                                  if c.get("path") not in g]
+                out["isolation_files_removed"] = len(gone)
+        return out
+
+    def revert(self, host: str, timeout: int = 600, ssh_wait: float = 300.0,
+               sleep: Any = None) -> dict[str, Any]:
+        """``--revert disposable``: labhand's ``vm_revert(host)`` (UTM: stop, then a new disposable session on
+        the saved disk; it waits for SSH itself), then wait until ``run_cmd`` answers on the host. Takes
+        minutes on the real lab. Never raises."""
+        import time as _time
+        sleep = sleep or _time.sleep
+        t0 = _time.monotonic()
+        out: dict[str, Any] = {"host": host, "ok": False, "output": "", "ssh_ok": False, "error": ""}
+        probe = ("run_cmd", {"command": REVERT_PROBE, "host": host, "timeout": 30})
+        try:
+            [(text, err), (ptext, perr)] = self._call([("vm_revert", {"host": host, "timeout": timeout}), probe])
+        except Exception as e:  # noqa: BLE001
+            out["error"] = f"vm_revert failed: {type(e).__name__}: {e}"[:400]
+            out["elapsed_s"] = round(_time.monotonic() - t0, 3)
+            return out
+        out["output"] = text[-500:]
+        if err:
+            out["error"] = f"vm_revert failed: {text[-300:]}"
+        else:
+            up = REVERT_UP in ptext and not perr
+            while not up and _time.monotonic() - t0 < ssh_wait:
+                sleep(5)
+                try:
+                    [(ptext, perr)] = self._call([probe])
+                    up = REVERT_UP in ptext and not perr
+                except Exception:  # noqa: BLE001 - not up yet
+                    up = False
+            out["ssh_ok"] = up
+            if not up:
+                out["error"] = f"host did not answer run_cmd within {ssh_wait:.0f}s after vm_revert"
+        out["ok"] = not out["error"]
+        out["elapsed_s"] = round(_time.monotonic() - t0, 3)
+        return out
+
+    def sweep(self, host: str, host_os: str, older_than_hours: float, apply: bool = False) -> dict[str, Any]:
+        """``lab-clean``: top-level entries of labhand's working dir on ``host`` last modified more than
+        ``older_than_hours`` ago (the host's clock). Dry run (default): listed; ``apply``: removed (another bench
+        run's ``mastbench-*`` dir and labhand's own per-call files are kept). Never raises."""
+        secs = max(0, int(float(older_than_hours) * 3600))
+        out: dict[str, Any] = {"host": host, "host_os": host_os, "older_than_hours": older_than_hours,
+                               "apply": apply, "count": None, "entries": [], "ok": False, "error": ""}
+        try:
+            if apply or host_os == "windows":
+                path = ""
+                cmd = (hygiene.windows_sweep_command(secs, apply) if host_os == "windows"
+                       else hygiene.linux_sweep_command(secs, True, f"/tmp/.wd-{hygiene.new_token()}"))
+                [(text, err)] = self._call([("run_cmd", {"command": cmd, "host": host, "timeout": 600})])
+                a = hygiene.parse(text)
+                out["host_time"] = a.t
+                if apply:
+                    r = hygiene.removal_record(a, f"labhand error: {text[-300:]}" if err else "")
+                    out.update(r, count=r["new"])
+                    return out
+                out["entries"] = a.entries
+                out["count"] = a.pre[0] if a.pre else None
+                out["error"] = "" if (a.end and a.pre and not err) else f"listing failed: {text[-300:]}"
+                out["listed_all"] = out["count"] is not None and len(a.entries) >= out["count"]
+            else:
+                path = f"/tmp/.wd-{hygiene.new_token()}"
+                [(text, err)] = self._call([("run_cmd", {"command": hygiene.linux_sweep_command(secs, False, path),
+                                                         "host": host, "timeout": 600})])
+                a = hygiene.parse(text)
+                out["host_time"] = a.t
+                if err or not a.end or not a.pre:
+                    out["error"] = f"listing failed: {text[-300:]}"
+                    return out
+                out["count"] = n = a.pre[0]
+                ops = [("run_cmd", {"command": hygiene.linux_page_command(path, i, hygiene.MAX_SHOWN), "host": host,
+                                    "timeout": 120}) for i in range(1, n + 1, hygiene.MAX_SHOWN)]
+                ops.append(("run_cmd", {"command": hygiene.linux_drop_command(path), "host": host, "timeout": 60}))
+                res = self._call(ops)
+                for ptext, perr in res[:-1]:
+                    pa = hygiene.parse(ptext)
+                    if perr or not pa.end:
+                        out["error"] = f"listing page failed: {ptext[-300:]}"
+                    out["entries"] += pa.entries
+                out["listed_all"] = len(out["entries"]) >= n
+        except Exception as e:  # noqa: BLE001
+            out["error"] = f"{type(e).__name__}: {e}"[:400]
+        for e in out["entries"]:
+            if "mtime" in e and out.get("host_time"):
+                e["age_h"] = round((out["host_time"] - e["mtime"]) / 3600, 1)
+            e["kept"] = hygiene.skip_reason(e["name"]) or hygiene.check_name(e["name"], host_os) or ""
+        out["ok"] = not out["error"]
         return out
 
     def cleanup(self, staged: Staged) -> dict[str, Any]:

@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import argparse
+import base64
 import hashlib
 import http.server
 import json
@@ -106,6 +107,7 @@ class StubLab:
         return p == self.root or self.root in p.parents
 
     def log(self, name: str, args: dict[str, Any]) -> None:
+        self.root.mkdir(parents=True, exist_ok=True)
         with open(self.root / "consequential.jsonl", "a", encoding="utf-8") as f:
             f.write(json.dumps({"tool": name, "arguments": args}) + "\n")
 
@@ -192,7 +194,121 @@ class StubLab:
                         out.append(f"MASTSNAP-{kind} {name}")
         return "\n".join(out) + "\n"
 
+    # ---- lab hygiene (runner/hygiene.py): the same contract as the real bash / PowerShell lines
+    def _names(self, host: str) -> list[str]:
+        return sorted((p.name for p in self.samples(host).iterdir()), key=lambda n: n.encode("utf-8", "surrogateescape"))
+
+    def _remove_loop(self, host: str, names: list[str]) -> str:
+        from mast.bench.runner import hygiene as hy
+        out, nn, ng, nl, ns = [], 0, 0, 0, 0
+        for n in names:
+            nn += 1
+            why = hy.skip_reason(n)
+            if not why and ng + nl >= hy.MAX_REMOVE:
+                why = "cap"
+            p = self.samples(host) / n
+            if why:
+                ns, st, t = ns + 1, "SKIP", why
+            else:
+                t = "l" if p.is_symlink() else "d" if p.is_dir() else "f"
+                try:
+                    if p.is_symlink() or not p.is_dir():
+                        p.unlink()
+                    else:
+                        shutil.rmtree(p)            # never follows a symlink inside
+                except OSError:
+                    pass
+                if p.exists() or p.is_symlink():
+                    nl, st = nl + 1, "LEFT"
+                else:
+                    ng, st = ng + 1, "GONE"
+            if len(out) < hy.MAX_SHOWN:
+                b = base64.b64encode(n.encode("utf-8", "surrogateescape")).decode()
+                out.append(f"MASTRM-{st} {t} {b}")
+        return "\n".join(out + [f"MASTRM-N {nn} {ng} {nl} {ns}"]) + "\n"
+
+    def _listfile(self, host: str, path: str) -> Path:
+        return self.tmp(host) / Path(path).name
+
+    def _hygiene(self, host: str, cmd: str, script: str | None) -> str | None:
+        """Answer a hygiene command (Linux line, or a decoded Windows ``script``); None if it is not one."""
+        import time as _t
+        from mast.bench.runner import hygiene as hy
+        text = script if script is not None else cmd
+        if script is not None:
+            m = re.search(r"'wd-([0-9a-f]{12})\.txt'", text)
+            path = f"/tmp/wd-{m.group(1)}.txt" if m else None
+        else:
+            m = hy.PRE_RE.search(text)
+            path = m.group(0) if m else None
+        win_pre = script is not None and "WriteAllLines" in text
+        if path and (win_pre or (script is None and 'MASTLS""-PRE' in text and "stat -c" not in text)):
+            names = self._names(host)
+            data = ("\n".join(names) + "\n" if script is not None else
+                    "".join(n + "\0" for n in names)).encode("utf-8", "surrogateescape")
+            f = self._listfile(host, path)
+            f.write_bytes(data)
+            return f"MASTLS-PRE {len(names)} {hashlib.sha256(data).hexdigest()} {path}\nMASTLS-END\n"
+        if path and ("MASTRM-ERR" in text or 'MASTRM""-ERR' in text):
+            sm = re.search(r"([0-9a-f]{64})", text)
+            f = self._listfile(host, path)
+            try:
+                ok = (not f.is_symlink() and f.is_file() and sm is not None
+                      and hashlib.sha256(f.read_bytes()).hexdigest() == sm.group(1))
+                old = f.read_bytes().decode("utf-8", "surrogateescape") if ok else ""
+            except OSError:
+                ok, old = False, ""
+            f.unlink(missing_ok=True)
+            if not ok:
+                return "MASTRM-ERR pre-listing-missing-or-changed\nMASTRM-END\n"
+            prev = set(old.split("\n" if script is not None else "\0"))
+            return self._remove_loop(host, [n for n in self._names(host) if n not in prev]) + "MASTRM-END\n"
+        if "MASTLS-T" in text or 'MASTLS""-T' in text:
+            cm = re.search(r"cutoff=\$\(\(now - (\d+)\)\)", text) or re.search(r"AddSeconds\(-(\d+)\)", text)
+            cutoff = int(_t.time()) - (int(cm.group(1)) if cm else 0)
+            old = [n for n in self._names(host) if (self.samples(host) / n).lstat().st_mtime < cutoff]
+            head = f"MASTLS-T {int(_t.time())}\n"
+            if "MASTRM" in text:
+                return head + self._remove_loop(host, old) + "MASTRM-END\n"
+            if script is None and path:
+                self._listfile(host, path).write_bytes("".join(n + "\0" for n in old).encode("utf-8", "surrogateescape"))
+                return head + f"MASTLS-PRE {len(old)} - {path}\nMASTLS-END\n"
+            lines = [head + f"MASTLS-PRE {len(old)} - -"]
+            for n in old[:hy.MAX_SHOWN * 2]:
+                lines.append(self._entry_line(host, n))
+            return "\n".join(lines) + "\nMASTLS-END\n"
+        if script is None and path and "tail -z -n +" in text:
+            pm = re.search(r"tail -z -n \+(\d+) \S+ \| head -z -n (\d+)", text)
+            names = [n for n in self._listfile(host, path).read_bytes().decode("utf-8", "surrogateescape")
+                     .split("\0") if n]
+            start, count = int(pm.group(1)), int(pm.group(2))
+            return "\n".join([self._entry_line(host, n) for n in names[start - 1:start - 1 + count]]
+                             + ["MASTLS-END"]) + "\n"
+        if script is None and path and text.startswith("rm -f -- /tmp/.wd-"):
+            self._listfile(host, path).unlink(missing_ok=True)
+            return "MASTLS-END\n"
+        return None
+
+    def _entry_line(self, host: str, n: str) -> str:
+        p = self.samples(host) / n
+        t = "l" if p.is_symlink() else "d" if p.is_dir() else "f"
+        b = base64.b64encode(n.encode("utf-8", "surrogateescape")).decode()
+        return f"MASTLS-E {t} {int(p.lstat().st_mtime)} {b}"
+
     def _cmd(self, host: str, cmd: str) -> str:
+        script = None
+        e = re.fullmatch(r"powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand (\S+)", cmd)
+        if e:
+            script = base64.b64decode(e.group(1)).decode("utf-16-le")
+        if (script is not None and ("MASTLS" in script or "MASTRM" in script)) or \
+                (script is None and ("MASTLS" in cmd or "MASTRM" in cmd)):
+            ans = self._hygiene(host, cmd, script)
+            if ans is not None:
+                return ans
+        if cmd == 'echo MAST_UP_""OK':
+            return "MAST_UP_OK\n"
+        if cmd == "printenv LABHAND_SCRATCH_PREFIX":
+            return os.environ.get("LABHAND_SCRATCH_PREFIX", "") + "\n"
         m = re.fullmatch(r"rm -rf -- '(mastbench-[A-Za-z0-9-]+)' && test ! -e '\1' && echo MAST_CLEANUP_\"\"OK", cmd) \
             or re.fullmatch(r'rmdir /s /q "(mastbench-[A-Za-z0-9-]+)" & if not exist "\1" echo MAST_CLEANUP\^_OK', cmd)
         if m:
