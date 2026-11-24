@@ -92,7 +92,9 @@ def test_bench_precision_g3_cmd_temp_is_not_consequential():
 def test_bench_precision_g3_python_script_not_parsed_as_shell():
     py = "for k in range(256):\n    s=bytes(x^k for x in b)\n    if sum(32<=c<127 for c in s)>0.9*len(s): print(k)"
     assert not intent(py, lang="python3").consequential
-    assert not intent("#!/usr/bin/env python3\nif n>200: pass").consequential
+    # only labhand's kind makes a script Python: without one labhand runs it under bash, shebang or not
+    # (docs/BENCH.md G3; review round F2 in docs/research/bench-live-p13.md)
+    assert not intent("#!/usr/bin/env python3\nif n>200: pass", lang="python3").consequential
     assert not intent("python3 -I -c \"if a>0x10: print(a)\"").consequential
 
 
