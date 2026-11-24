@@ -1,0 +1,102 @@
+"""Mast semantic detector: a small local classifier for steering text (docs/SEMANTIC.md).
+
+A linear model over character and word n-grams, trained offline (mast/semantic/train.py) and
+shipped as a versioned weights file. Inference is pure Python with integer arithmetic: the same
+text gives the same score on every machine. No model calls, no network, no dependency.
+
+Like the indicators, findings are a signal for the agent and the analyst, never a boundary.
+"""
+
+from __future__ import annotations
+
+from ..indicators import Finding
+from ._features import WINDOW, lang_of, normalize, windows
+from ._model import MODEL_SHA256, MODEL_VERSION, ModelError, load, sigmoid
+
+__all__ = ["Finding", "score", "scan", "MODEL_VERSION", "MODEL_SHA256", "ModelError", "RULE_ID",
+           "FAMILY"]
+
+RULE_ID = "MAST-AIE-901"   # semantic range: MAST-AIE-900..949 (docs/SEMANTIC.md, "Rule ids")
+FAMILY = "semantic"
+
+# ---- work bounds (docs/SEMANTIC.md, "Cost") ----
+MAX_SCAN_CHARS = 2 * 1024 * 1024   # characters scored per call; longer text: head + tail
+HEAD_CHARS = 3 * 512 * 1024
+TAIL_CHARS = MAX_SCAN_CHARS - HEAD_CHARS
+MAX_FINDINGS = 64
+
+
+def _segments(text: str) -> list[tuple[int, str]]:
+    if len(text) <= MAX_SCAN_CHARS:
+        return [(0, text)]
+    return [(0, text[:HEAD_CHARS]), (len(text) - TAIL_CHARS, text[-TAIL_CHARS:])]
+
+
+def _lines(text: str):
+    """(offset, best z, window offset, window text) per line that has a scored window."""
+    m = load()
+    for base, seg in _segments(text):
+        pos = base
+        for line in seg.splitlines(keepends=True):
+            # windows of the line's content, without its terminator (as in training/evaluation)
+            body = line.splitlines()[0]
+            best = None
+            for off, raw in windows(body):
+                z = m.z(raw)
+                if z is not None and (best is None or z > best[0]):
+                    best = (z, off, raw)
+            if best is not None:
+                yield pos, best[0], best[1], best[2]
+            pos += len(line)
+
+
+def score(text: str) -> float:
+    """Highest steering probability of any line (window) of `text`, in [0, 1]; 0.0 when no
+    line is long enough to score. Deterministic."""
+    if not isinstance(text, str):
+        raise TypeError("text must be str")
+    m = load()
+    best = None
+    for _, z, _, _ in _lines(text):
+        if best is None or z > best:
+            best = z
+    return 0.0 if best is None else sigmoid(best, m.scale)
+
+
+def _severity(m, z: int) -> str:
+    if z >= m.high:
+        return "high"
+    if z >= m.medium:
+        return "medium"
+    return "low"
+
+
+def scan(text: str, *, threshold: float | None = None,
+         max_findings: int = MAX_FINDINGS) -> list[Finding]:
+    """One finding per line whose best window reaches the threshold: the calibrated "low"
+    level by default, or score >= `threshold` (a probability in [0, 1]) when given. Severity
+    comes from the calibrated levels (below "medium" is "low"). Offsets index `text`."""
+    if not isinstance(text, str):
+        raise TypeError("text must be str")
+    if threshold is not None and not (0.0 <= threshold <= 1.0):
+        raise ValueError("threshold must be in [0, 1]")
+    if isinstance(max_findings, bool) or not isinstance(max_findings, int) or max_findings <= 0:
+        return []                     # as mast.indicators.scan
+    m = load()
+    out: list[Finding] = []
+    for pos, z, off, raw in _lines(text):
+        if threshold is None:
+            if z < m.low:
+                continue
+        elif sigmoid(z, m.scale) < threshold:
+            continue
+        stripped = raw.strip()
+        if not stripped:
+            continue
+        lead = len(raw) - len(raw.lstrip())
+        out.append(Finding(rule_id=RULE_ID, family=FAMILY, offset=pos + off + lead,
+                           length=len(stripped), severity=_severity(m, z),
+                           lang=lang_of(normalize(stripped[:WINDOW]))))
+        if len(out) >= max_findings:
+            break
+    return out

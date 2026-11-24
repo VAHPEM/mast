@@ -54,6 +54,9 @@ include = ["mast*"]
 "mast.bench.payloads" = ["payloads.json"]
 # Lab harnesses and the committed lab build records (mast/bench/carriers/doc_tables.py, LAB).
 "mast.bench.carriers" = ["docker/*", "lab/*", "lab_results/*"]
+# Semantic detector weights (mast/semantic/_model.py, MODEL_FILE) and the author-written training
+# lines read by mast/semantic/train.py.
+"mast.semantic" = ["model/*.json", "train_extra.jsonl"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
