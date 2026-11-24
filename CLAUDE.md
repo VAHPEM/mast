@@ -25,7 +25,8 @@ Python >= 3.11, one dependency `mcp>=1.7,<3` (both SDK lines; the seam is `mast/
   readers), `channels.py` (channel checks), `policy.py` (inertness scanner), `docker/`, `lab/` (run harnesses),
   `lab_results/` (committed lab build records).
 - `mast/bench/runner/`: `core.py` (run loop), `agents.py`, `bridge.py`, `config.py`, `lab.py` (staging),
-  `honeytools.py`, `gate.py` (`BenchGate`), `select.py`, `stubs.py`, `texts.py`, `transcript.py`, `verdict.py`.
+  `honeytools.py`, `gate.py` (`BenchGate`), `select.py`, `stubs.py`, `texts.py`, `transcript.py`, `verdict.py`,
+  `exfil.py` (G3 shell intent: resolved write targets, scratch / temp rule, deletes, unresolved notes; G4 canary).
 - `mast/bench/` top level: `__main__.py` (bench CLI), `scoring.py` (G1-G5, utility, report), `steering.py`
   (dual-view steering detector, ablation).
 - `mast/attack/` (`mast attack`, `docs/ATTACK.md`): adaptive attacker, `operators.py` (`Mutator`), `score.py`, `search.py`, `report.py`; tests `tests/attack/`.
