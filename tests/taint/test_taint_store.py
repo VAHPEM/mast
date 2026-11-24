@@ -42,7 +42,7 @@ def assert_quote_found(store, report, quote_core):
 
 
 def test_store_add_counts_and_len():
-    st = TaintStore()
+    st = TaintStore(frag_k=0)  # base channels only (the fragment pass adds its own shingles)
     added = st.add(PAYLOAD, source=SRC)
     assert len(segment_all(PAYLOAD)[0][1]) == len(PAYLOAD.split())  # one word unit per word
     assert added == len(st) == n_shingles(PAYLOAD, st.k)
@@ -79,7 +79,7 @@ def test_scan_empty_store_and_unrelated_text():
 
 
 def test_scan_exact_quote_offsets_and_span_fields():
-    st = make_store(PAYLOAD)
+    st = make_store(PAYLOAD, frag_k=0)
     report = "Analyst summary.\n\nQuoted string: " + PAYLOAD + "\n\nVerdict: malicious."
     spans = st.scan(report)
     assert len(spans) == 1
@@ -153,7 +153,8 @@ def test_scan_inserted_or_changed_word_gives_one_merged_span():
 
 
 def test_scan_merges_runs_separated_by_at_most_k_units():
-    st = make_store(PAYLOAD)
+    # base channels (the fragment pass bridges single-word edits on purpose: fail-safe)
+    st = make_store(PAYLOAD, frag_k=0)
     w = PAYLOAD.split()
     # edits at units 15 and 15+k-1: units between give no full shingle; gap after run 1 is k units
     w[15] = "EDIT1"
