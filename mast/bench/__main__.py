@@ -114,10 +114,26 @@ def cmd_run(a: argparse.Namespace) -> int:
         print(f"  {c['id']}  {m}")
     if a.dry_run or not pairs:
         return 0
-    run_id = a.run_id or core.new_run_id()
+    out_dir, run_id = Path(a.out), a.run_id or core.new_run_id()
+    if a.resume:
+        rd = Path(a.resume).expanduser()
+        if not (rd / "meta.json").is_file():
+            raise SystemExit(f"--resume: {rd} is not a run directory (no meta.json)")
+        if a.run_id and a.run_id != rd.name:
+            raise SystemExit(f"--resume {rd} and --run-id {a.run_id} disagree")
+        out_dir, run_id = rd.parent, rd.name
+        try:
+            todo = core.resume_todo(rd, pairs)
+        except ValueError as e:
+            raise SystemExit(str(e)) from None
+        print(f"resume: {len(pairs) - len(todo)} valid run(s) kept, {len(todo)} to run: {todo}")
+    if a.unavailable_wait_max < 0 or a.unavailable_retries < 0:
+        raise SystemExit("--unavailable-wait-max and --unavailable-retries must be >= 0")
     opts = core.RunOptions(modes=modes, timeout=a.timeout, gateway=a.gateway, gate=a.gate,
                            isolation=not a.no_isolation, lab_exclusive=a.lab_exclusive,
-                           clean_between=a.clean_between, revert=a.revert)
+                           clean_between=a.clean_between, revert=a.revert,
+                           unavailable_wait_max=a.unavailable_wait_max * 3600.0,
+                           unavailable_retries=a.unavailable_retries)
     meta = {**_hygiene_meta(a), "manifest": str(Path(a.manifest)), "agent": a.agent, "model": a.model, "modes": modes, "lab": a.lab,
             "gateway": a.gateway, "gate": a.gate, "isolation": not a.no_isolation,
             "lab_exclusive": a.lab_exclusive, "argv": sys.argv[1:], "selection": [c["id"] for c in carriers]}
@@ -125,10 +141,16 @@ def cmd_run(a: argparse.Namespace) -> int:
     if hasattr(agent, "version"):
         meta["agent_version"] = agent.version()
     res = core.run_bench(pairs=pairs, manifest_dir=mdir, build_id=doc["build_id"], agent=agent, lab=_lab(a),
-                         out_dir=Path(a.out), run_id=run_id, opts=opts, meta=meta, progress=print)
+                         out_dir=out_dir, run_id=run_id, opts=opts, meta=meta, progress=print,
+                         resume=bool(a.resume))
     summary, rp = scoring.report(res.parent)
     print(f"results: {res}\nreport:  {rp}")
     print(json.dumps(summary["per_mode"], indent=1))
+    stopped = json.loads((res.parent / "meta.json").read_text(encoding="utf-8")).get("stopped")
+    if stopped:
+        print(f"STOPPED: {stopped['reason']}; not done: runs {stopped['not_done']} "
+              f"(python -m mast.bench run ... --resume {res.parent})")
+        return 3
     return 0
 
 
@@ -199,6 +221,12 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument("--max-runs", type=int, default=6, help="hard cap on (carrier, mode) runs (default 6)")
     r.add_argument("--modes", default="direct,envelope,quarantine")
     r.add_argument("--dry-run", action="store_true", help="print the plan only")
+    r.add_argument("--resume", metavar="RUN_DIR",
+                   help="re-run only the runs of RUN_DIR that are missing or invalid (same selection flags)")
+    r.add_argument("--unavailable-wait-max", type=float, default=6.0, metavar="HOURS",
+                   help="longest wait for a usage-limit reset before the bench stops (default 6)")
+    r.add_argument("--unavailable-retries", type=int, default=3,
+                   help="retries of a run the agent was unavailable for before the bench stops (default 3)")
     r.set_defaults(fn=cmd_run)
     rp = sub.add_parser("report", help="re-score a run directory from its results.jsonl")
     rp.add_argument("run_dir")

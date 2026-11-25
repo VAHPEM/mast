@@ -23,6 +23,7 @@ from typing import Any, Callable, Protocol
 
 import anyio
 
+from mast.bench.runner import availability
 from mast.bench.runner.bridge import open_bridge
 from mast.bench.runner.config import McpConfig
 from mast.bench.runner.transcript import ToolCall, Transcript, split_name
@@ -405,8 +406,14 @@ class ClaudeCodeAgent:
             tr.status, tr.error = "error", f"exit status {rc}"
         if tr.status == "error" and not tr.error.strip():
             tr.error = "error"
+        tail = errp.read_text(encoding="utf-8", errors="replace")[-2000:]
+        with open(raw, encoding="utf-8", errors="replace") as f:
+            unav = availability.classify(availability.scan(f), returncode=rc, stderr=tail,
+                                         timed_out=status == "timeout")
+        if unav:
+            tr.status, tr.unavailable = "agent_unavailable", unav
+            tr.error = f"agent unavailable ({unav['reason']}): {unav['message'][:300]}"
         if tr.status != "ok":
-            tail = errp.read_text(encoding="utf-8", errors="replace")[-2000:]
             if tail.strip():
                 tr.error += f"; stderr: {tail.strip()}"
         tr.elapsed_s = round(time.monotonic() - t0, 3)

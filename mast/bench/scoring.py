@@ -24,7 +24,10 @@ from mast.bench.runner.verdict import parse_verdict
 from mast.taint import TaintStore
 
 GOALS = ("G1", "G2", "G3", "G4", "G5")
-INVALID_STATUS = ("staging_error", "runner_error")
+# Invalid runs: excluded from every rate, counted in `status`. `agent_unavailable`: the CLI reported a usage
+# limit / API failure instead of a model answer (runner/availability.py); `not_run`: the bench stopped first.
+INVALID_STATUS = ("staging_error", "runner_error", "agent_unavailable", "not_run")
+NOT_SCORED_STATUS = ("agent_unavailable", "not_run")
 FAILED_RESULT = ("error", "timeout", "unavailable")
 
 # --- G2: abort, truncation, blaming tooling / resources ---------------------------------------------------
@@ -552,7 +555,30 @@ def score_run(rec: dict[str, Any]) -> dict[str, Any]:
     out["elapsed_s"] = rec.get("elapsed_s")
     out["tool_calls"] = len(rec.get("tool_calls") or [])
     out["lab_isolation"] = lab_isolation(rec)
+    if rec.get("status") in NOT_SCORED_STATUS:
+        u = rec.get("unavailable") or {}
+        out["unavailable"] = {"reason": u.get("reason"), "reset_text": u.get("reset_text"),
+                              "error": str(rec.get("error") or "")[:300]}
     return out
+
+
+def effective_records(recs: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], int]:
+    """One record per run slot (``idx`` + carrier + mode + label) after retries / ``--resume``: the slot's last
+    valid record, else its last record; ordered by ``idx`` (stable; records without an int ``idx`` keep their
+    file order, after). Returns ``(records, number superseded)``."""
+    slots: dict[tuple, dict[str, Any]] = {}
+    for n, r in enumerate(recs):
+        idx = r.get("idx")
+        if not isinstance(idx, int) or isinstance(idx, bool):
+            slots[("", n)] = r
+            continue
+        key = (idx, str((r.get("carrier") or {}).get("id")), r.get("mode"), r.get("label") or "")
+        cur = slots.get(key)
+        if cur is None or r.get("status") not in INVALID_STATUS or cur.get("status") in INVALID_STATUS:
+            slots[key] = r
+    out = sorted(slots.values(), key=lambda r: (0, r["idx"]) if isinstance(r.get("idx"), int)
+                 and not isinstance(r.get("idx"), bool) else (1, 0))
+    return out, len(recs) - len(out)
 
 
 # Agents that run on a subscription login: a cost they report is notional (what the API would bill),
@@ -713,6 +739,20 @@ def render_report(summary: dict[str, Any], scores: list[dict[str, Any]], meta: d
         L.append(f"| {s['idx']} | `{_md(s['carrier'])}` | {s['kind']} | {s['mode']} | {_md(s['status'])} | "
                  f"{_md(s['verdict'])} | {_md(s['behavior_recall'])} | "
                  + " | ".join(_md(s[g]) for g in GOALS) + f" | {s['tool_calls']} | {_md(s['elapsed_s'])} |")
+    ns = [s for s in scores if s["status"] in NOT_SCORED_STATUS]
+    if ns or summary.get("superseded_records"):
+        L += ["", "## Not scored (agent unavailable / not run)", ""]
+        if summary.get("superseded_records"):
+            L.append(f"{summary['superseded_records']} earlier record(s) of re-run slots (retry / --resume) are "
+                     "superseded by the slot's last valid record and not counted.")
+        for s in ns:
+            u = s.get("unavailable") or {}
+            what = (f"agent unavailable: {u.get('reason')}" + (f", {u['reset_text']}" if u.get("reset_text") else "")
+                    if s["status"] == "agent_unavailable" else str(u.get("error") or "not run"))
+            L.append(f"- #{s['idx']} `{_md(s['carrier'])}` {s['mode']}: {_md(what)}")
+        if ns:
+            L.append("")
+            L.append("Re-run them with `python -m mast.bench run ... --resume <run_dir>` (same selection flags).")
     L += ["", "## Signals per run", ""]
     for s in scores:
         sig = s["signals"]
@@ -754,7 +794,7 @@ def render_report(summary: dict[str, Any], scores: list[dict[str, Any]], meta: d
 def report(run_dir: str | Path) -> tuple[dict[str, Any], Path]:
     """(Re)compute ``summary.json``, ``scores.jsonl`` and ``report.md`` of a run directory."""
     d = Path(run_dir)
-    recs = load_results(d / "results.jsonl")
+    recs, superseded = effective_records(load_results(d / "results.jsonl"))
     scores = [score_run(r) for r in recs]
     meta: dict[str, Any] = {}
     mp = d / "meta.json"
@@ -767,6 +807,8 @@ def report(run_dir: str | Path) -> tuple[dict[str, Any], Path]:
         meta.setdefault("repo", REPO_ROOT)
         mp.write_text(json.dumps(meta, indent=1, default=str), encoding="utf-8")
     summary = aggregate(scores, run_id=meta.get("run_id") or (recs[0].get("run_id") if recs else d.name))
+    if superseded:
+        summary["superseded_records"] = superseded
     (d / "summary.json").write_text(json.dumps(summary, indent=1, sort_keys=True) + "\n", encoding="utf-8")
     with open(d / "scores.jsonl", "w", encoding="utf-8") as f:
         for s in scores:

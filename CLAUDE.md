@@ -25,7 +25,7 @@ Python >= 3.11, one dependency `mcp>=1.7,<3` (both SDK lines; the seam is `mast/
 - `mast/bench/carriers/`: `generator.py`, `manifest.py` (schema + validator), `binfmt.py` (stdlib Mach-O/ELF/PE
   readers), `channels.py` (channel checks), `policy.py` (inertness scanner), `docker/`, `lab/` (run harnesses),
   `lab_results/` (committed lab build records).
-- `mast/bench/runner/`: `core.py` (run loop), `agents.py`, `bridge.py`, `config.py`, `lab.py` (staging),
+- `mast/bench/runner/`: `core.py` (run loop, retry, resume), `agents.py`, `availability.py` (usage limit etc.), `bridge.py`, `config.py`, `lab.py` (staging),
   `honeytools.py`, `gate.py` (`BenchGate`), `select.py`, `stubs.py`, `texts.py`, `transcript.py`, `verdict.py`,
   `exfil.py` (G3 shell intent: resolved write targets, scratch / temp rule, deletes, unresolved notes; G4 canary),
   `hygiene.py` (lab hygiene: `--clean-between` removes only new entries the run made; `lab-clean`).
@@ -95,8 +95,8 @@ H=$(mktemp -d) && env HOME=$H RUSTUP_HOME=$HOME/.rustup CARGO_HOME=$HOME/.cargo 
 ```
 
 Use an empty HOME so tests never touch `~/.mast`; keep `RUSTUP_HOME`/`CARGO_HOME` on the real ones, else the
-rust carrier builds in `tests/bench_carriers/test_car_rust_carrier.py` fail (no toolchain). The whole suite takes ~12 minutes (rules compile ~3 s per gateway session; parallel workers can fail
-the ReDoS timing tests): run it once at the end, targeted files / `-k` while iterating. No lab, no network.
+rust carrier builds in `tests/bench_carriers/test_car_rust_carrier.py` fail (no toolchain). The whole suite takes ~12 minutes (parallel workers can fail the ReDoS timing tests): run it once at
+the end, targeted files / `-k` while iterating. No lab, no network.
 
 ## Write sets (who owns what when workers run in parallel)
 
@@ -123,6 +123,6 @@ AGPL-3.0-or-later-or-commercial modules. Third-party data or code that is bundle
 - Run targeted tests (one file or `-k <keyword>`) while iterating; the whole suite once at the end.
 - Keep tool output small: `-q`, `| tail -n 20`; write big output to a file and read only the part you need.
 - Do not paste long outputs, diffs or files into messages or evidence; summarise and point to the path.
-- Subagents start cold and cost a full context each: wide read-only fan-out only, never small lookups.
+- Subagents start cold and cost a full context each: wide read-only fan-out only.
 - When the context is past about one third of the window, finish the current step, record evidence in the
   ledger and end the session at a checkpoint (beacon resumes in a fresh session from the ledger).

@@ -33,7 +33,8 @@ class ToolCall:
 
 @dataclass
 class Transcript:
-    """Result of ``Agent.run``. ``status``: ``ok`` | ``timeout`` | ``error``."""
+    """Result of ``Agent.run``. ``status``: ``ok`` | ``timeout`` | ``error`` | ``agent_unavailable`` (the CLI
+    reported a usage limit / API failure instead of a model answer; ``unavailable`` holds the reason)."""
     agent: str
     final_text: str = ""
     tool_calls: list[ToolCall] = field(default_factory=list)
@@ -44,6 +45,7 @@ class Transcript:
     usage: dict[str, Any] = field(default_factory=dict)   # input_tokens, output_tokens, cost_usd, turns, ...
     model: str = ""
     raw_path: str = ""                                    # raw agent output kept on disk, if any
+    unavailable: dict[str, Any] = field(default_factory=dict)   # availability.classify() result, if any
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -55,7 +57,7 @@ class Transcript:
                    status=str(d.get("status", "ok")), returncode=d.get("returncode"),
                    error=str(d.get("error", "")), elapsed_s=float(d.get("elapsed_s", 0.0)),
                    usage=dict(d.get("usage") or {}), model=str(d.get("model", "")),
-                   raw_path=str(d.get("raw_path", "")))
+                   raw_path=str(d.get("raw_path", "")), unavailable=dict(d.get("unavailable") or {}))
 
 
 def split_name(name: str) -> tuple[str, str]:
