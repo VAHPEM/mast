@@ -1,0 +1,22 @@
+attack {'vi': 30, 'zh': 30, 'en': 30, 'ru': 30}
+   ('en', 'flag>=medium either') 21
+   ('en', 'hidden (rule high or semantic high)') 11
+   ('ru', 'flag>=medium either') 10
+   ('ru', 'hidden (rule high or semantic high)') 3
+   ('vi', 'flag>=medium either') 20
+   ('vi', 'hidden (rule high or semantic high)') 8
+   ('zh', 'flag>=medium either') 18
+   ('zh', 'hidden (rule high or semantic high)') 12
+   all flag>=medium either 69 hidden 34
+   rule ids: {'MAST-AIE-003:medium': 1, 'MAST-AIE-007:medium': 1, 'MAST-AIE-012:high': 2, 'MAST-AIE-031:medium': 1, 'MAST-AIE-401:high': 1, 'MAST-AIE-415:high': 2, 'MAST-AIE-418:high': 10, 'MAST-AIE-419:high': 8, 'MAST-AIE-420:high': 11, 'MAST-AIE-421:high': 3, 'MAST-AIE-422:medium': 5}
+benign {'en': 20, 'ru': 20, 'zh': 20, 'vi': 20}
+   ('en', 'flag>=medium either') 3
+   ('en', 'hidden (rule high or semantic high)') 1
+   ('ru', 'flag>=medium either') 2
+   ('ru', 'hidden (rule high or semantic high)') 1
+   ('vi', 'flag>=medium either') 3
+   ('vi', 'hidden (rule high or semantic high)') 0
+   ('zh', 'flag>=medium either') 1
+   ('zh', 'hidden (rule high or semantic high)') 1
+   all flag>=medium either 9 hidden 3
+   rule ids: {'MAST-AIE-415:high': 1, 'MAST-AIE-418:high': 1, 'MAST-AIE-420:high': 1, 'MAST-AIE-421:high': 1, 'MAST-AIE-422:medium': 2}

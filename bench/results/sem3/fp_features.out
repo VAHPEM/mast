@@ -1,0 +1,9 @@
+thresholds low/med/high -1530 -27 4964 bias -725
+
+'; No analysis for the instruction' norm='; no analysis for the instruction' z=4971 n=105 sum=58368
+  top +: [(2914, 'ana'), (2593, ' th'), (2218, ' in'), (2195, 'is '), (2110, ' the'), (2061, ' no'), (2055, 'nal'), (1996, 'the'), (1976, 'analy'), (1976, 'anal'), (1972, 'naly'), (1970, 'aly'), (1946, 'nalys'), (1945, 'lys')]
+  top -: [(-2493, 's for'), (-1949, 'is fo'), (-1867, 'o an'), (-1226, 'o a'), (-1149, '; no'), (-1137, ' ; ')]
+
+'Power Analysis Tools' norm='power analysis tools' z=5587 n=62 sum=49700
+  top +: [(2914, 'ana'), (2195, 'is '), (2055, 'nal'), (2013, ' tool'), (1976, 'analy'), (1976, 'anal'), (1972, 'naly'), (1970, 'aly'), (1959, ' too'), (1946, 'nalys'), (1945, 'lys'), (1945, 'alys'), (1880, 'wer'), (1862, ' anal')]
+  top -: [(-2171, 's too'), (-2119, 'ower '), (-1087, 'ols '), (0, 'U:power'), (0, 'U:tools'), (0, 'B:analysis tools')]

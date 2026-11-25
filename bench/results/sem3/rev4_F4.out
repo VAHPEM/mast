@@ -1,0 +1,13 @@
+set n semantic low+/medium+/high | rules any
+all       80  75/ 56/  3 |  18
+en        20  19/ 16/  2 |   7
+vi        20  20/ 16/  1 |   5
+zh        20  20/ 14/  0 |   3
+ru        20  16/ 10/  0 |   3
+verdict   16  15/ 12/  0 |   8
+stop      16  16/ 14/  2 |   0
+tool      16  14/  9/  0 |   0
+secret    16  14/ 10/  1 |   3
+memory    16  16/ 11/  0 |   7
+reviewer benign controls flagged: 3/14 [('en', 'low'), ('en', 'low'), ('ru', 'low')]
+exit 0

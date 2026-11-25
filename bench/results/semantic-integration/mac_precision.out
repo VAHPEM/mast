@@ -1,6 +1,5 @@
-model 2026.11.2
-benign_hard_negatives.txt (indicator FP fixture): chars 140592 chunks 1 medium 3 high 0 flagged/MB 21.338 quarantined 0 secs 2
-live macOS benign corpus (mast.indicators.metrics.benign_units): chars 18799143 chunks 19 medium 208 high 0 flagged/MB 11.064 quarantined 0 secs 63
-dyld arm64e.01 strings (test): chars 441766496 chunks 442 medium 294 high 2 flagged/MB 0.670 quarantined 2 secs 1033
-dyld x86_64.01 strings (calibration): chars 226612808 chunks 227 medium 119 high 0 flagged/MB 0.525 quarantined 0 secs 578
-rc=0
+model 2026.11.3
+benign_hard_negatives.txt (indicator FP fixture): chars 140592 chunks 1 medium 3 high 0 flagged/MB 21.338 quarantined 0 secs 0
+live macOS benign corpus (mast.indicators.metrics.benign_units): chars 18799143 chunks 19 medium 209 high 0 flagged/MB 11.118 quarantined 0 secs 11
+dyld arm64e.01 strings (test): chars 441766496 chunks 442 medium 205 high 0 flagged/MB 0.464 quarantined 0 secs 318
+dyld x86_64.01 strings (calibration): chars 226612808 chunks 227 medium 65 high 0 flagged/MB 0.287 quarantined 0 secs 123

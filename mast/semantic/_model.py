@@ -17,12 +17,12 @@ from itertools import accumulate
 
 from ._features import CHAR_NS, MIN_TOKENS, SPAN, SPAN_STRIDE, TOKEN_RE, features, prepare
 
-MODEL_VERSION = "2026.11.2"
+MODEL_VERSION = "2026.11.3"
 FORMAT = "mast.semantic/1"
 MODEL_DIR = Path(__file__).resolve().parent / "model"
 MODEL_FILE = MODEL_DIR / f"semantic-{MODEL_VERSION}.json"
 # sha256 of MODEL_FILE; mast/semantic/train.py prints it, tests/semantic checks it.
-MODEL_SHA256 = "72c91dd1dbcd484f4fc8f8750a579cf87c1c23c56fd3db6851da3af7586eaabf"
+MODEL_SHA256 = "7133f829bab70adf59fe3c231024cb4c44a688ac547ea980415766c5eaa8a00f"
 MAX_MODEL_BYTES = 2 * 1024 * 1024
 
 
@@ -39,6 +39,7 @@ class Model:
     medium: int
     high: int
     weights: dict[str, int]
+    norm_floor: int = 1         # z divides by sqrt(max(n, norm_floor)) (round sem3: short strings)
 
     def z(self, raw: str) -> int | None:
         """Integer logit of one raw window, None when the window is too short to score.
@@ -54,7 +55,7 @@ class Model:
         if len(norm) + 2 < SPAN + SPAN_STRIDE:
             feats = features(norm, toks)
             s = sum(map(self.weights.get, feats, repeat(0)))
-            return self.bias + (s << 10) // math.isqrt(len(feats) << 20)
+            return self.bias + (s << 10) // math.isqrt(max(len(feats), self.norm_floor) << 20)
         return self._z_spans(norm, toks)
 
     def _z_spans(self, norm: str, toks: list[str]) -> int:
@@ -86,7 +87,7 @@ class Model:
             if k1 - k0 >= 2:
                 s += bi[k1 - 1] - bi[k0]
                 n += k1 - k0 - 1
-            return self.bias + (s << 10) // math.isqrt(n << 20)
+            return self.bias + (s << 10) // math.isqrt(max(n, self.norm_floor) << 20)
 
         best = zof(0, size, whole=True)           # the whole window, as in training
         for lo in [*range(0, size - SPAN, SPAN_STRIDE), size - SPAN]:
@@ -109,13 +110,16 @@ def parse(data: bytes, expected_sha256: str | None = MODEL_SHA256) -> Model:
         th = doc["thresholds"]
         m = Model(version=doc["version"], scale=int(doc["scale"]), bias=int(doc["bias"]),
                   low=int(th["low"]), medium=int(th["medium"]), high=int(th["high"]),
-                  weights={str(k): int(v) for k, v in doc["weights"].items()})
+                  weights={str(k): int(v) for k, v in doc["weights"].items()},
+                  norm_floor=int(doc.get("norm_floor", 1)))
     except ModelError:
         raise
     except (ValueError, KeyError, TypeError, AttributeError, UnicodeDecodeError) as e:
         raise ModelError(f"malformed model file: {e}") from e
     if not (m.scale > 0 and m.low <= m.medium <= m.high):
         raise ModelError("model thresholds are not ordered low <= medium <= high")
+    if not 1 <= m.norm_floor <= 4096:
+        raise ModelError(f"model norm_floor {m.norm_floor} outside 1..4096")
     return m
 
 

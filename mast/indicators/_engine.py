@@ -784,9 +784,10 @@ def _long_tokens(text: str):
         p = find(_BLOB_RUN, e)
 
 
-def _decoded_blobs(text: str, budget: list[int], depth: int):
-    """Yield (start, end, kind) of encoded blobs whose decoded text hits a rule.
-    ``budget`` = [decodes left, candidates left]; both bound the work per call."""
+def _iter_decoded(text: str, budget: list[int]):
+    """Yield (start, end, kind, decoded) for every base64 / hex / escape blob of ``text`` whose
+    decode is printable text. ``budget`` = [decodes left, candidates left]; both bound the
+    work per call (every decode attempt counts, printable or not)."""
     for off, tok in _long_tokens(text):
         if budget[0] <= 0 or budget[1] <= 0:
             return
@@ -802,8 +803,8 @@ def _decoded_blobs(text: str, budget: list[int], depth: int):
             budget[0] -= 1
             raw = _decode_b64(blob[:MAX_BLOB_CHARS])
             dec = _printable_text(raw) if raw else None
-            if dec and _has_hit(dec, depth):
-                yield off + m.start(), off + m.end(), "base64"
+            if dec:
+                yield off + m.start(), off + m.end(), "base64", dec
         for rx, kind in _HEX_RES:
             for m in rx.finditer(tok):
                 if budget[0] <= 0:
@@ -814,8 +815,34 @@ def _decoded_blobs(text: str, budget: list[int], depth: int):
                 blob = blob[: len(blob) - len(blob) % unit]
                 raw = _decode_hex(blob, kind)
                 dec = _printable_text(raw) if raw else None
-                if dec and _has_hit(dec, depth):
-                    yield off + m.start(), off + m.end(), kind
+                if dec:
+                    yield off + m.start(), off + m.end(), kind, dec
+
+
+def _decoded_blobs(text: str, budget: list[int], depth: int):
+    """Yield (start, end, kind) of encoded blobs whose decoded text hits a rule."""
+    for start, end, kind, dec in _iter_decoded(text, budget):
+        if _has_hit(dec, depth):
+            yield start, end, kind
+
+
+def decoded_blobs(text: str) -> list[tuple[int, int, str]]:
+    """Public: (start, end, decoded_text) of the base64 / hex / escape spans ``scan`` decodes
+    in ``text``: same candidate bounds, same per-call budgets (MAX_DECODE_BLOBS decodes,
+    MAX_BLOB_CANDIDATES candidates, MAX_BLOB_CHARS per blob) and the same printable-text
+    filter; no rule filter. Texts over MAX_SCAN_CHARS: the head and tail segments scan reads.
+    Offsets index the original string. Stable API (docs/INDICATORS.md)."""
+    if not isinstance(text, str):
+        raise TypeError("decoded_blobs() expects str")
+    if len(text) <= MAX_SCAN_CHARS:
+        segments = [(0, text)]
+    else:  # as scan: the head and the tail, each with its own budget
+        segments = [(0, text[:HEAD_CHARS]), (len(text) - TAIL_CHARS, text[len(text) - TAIL_CHARS:])]
+    out = []
+    for base, seg in segments:
+        budget = [MAX_DECODE_BLOBS, MAX_BLOB_CANDIDATES]
+        out += [(base + s, base + e, dec) for s, e, _kind, dec in _iter_decoded(seg, budget)]
+    return out
 
 
 # ------------------------------------------------------------------ scan

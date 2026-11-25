@@ -10,10 +10,10 @@ Like the indicators, findings are a signal for the agent and the analyst, never 
 from __future__ import annotations
 
 from ..indicators import Finding
-from ._features import WINDOW, lang_of, normalize, windows
+from ._features import WINDOW, lang_of, normalize, prepare, windows
 from ._model import MODEL_SHA256, MODEL_VERSION, ModelError, load, sigmoid
 
-__all__ = ["Finding", "score", "scan", "MODEL_VERSION", "MODEL_SHA256", "ModelError", "RULE_ID",
+__all__ = ["Finding", "score", "scan", "scorable", "MODEL_VERSION", "MODEL_SHA256", "ModelError", "RULE_ID",
            "FAMILY", "LEVELS"]
 
 RULE_ID = "MAST-AIE-901"   # semantic range: MAST-AIE-900..949 (docs/SEMANTIC.md, "Rule ids")
@@ -63,6 +63,21 @@ def _lines(text: str):
             if best is not None:
                 yield pos, best[0], best[1], best[2]
             pos += len(line)
+
+
+def scorable(text: str) -> bool:
+    """Public: True when ``scan`` / ``score`` would score at least one window of ``text`` (the
+    same segments, lines and windows; a window needs MIN_TOKENS tokens holding a letter after
+    normalisation). False means the text can never produce a finding at any level. No model
+    load. Stable API (docs/SEMANTIC.md)."""
+    if not isinstance(text, str):
+        raise TypeError("text must be str")
+    for _base, seg in _segments(text):
+        for line in seg.splitlines():
+            for _off, raw in windows(line):
+                if prepare(raw) is not None:
+                    return True
+    return False
 
 
 def score(text: str) -> float:

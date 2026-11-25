@@ -1,0 +1,18 @@
+bytes 2209890304 chars 441766513 secs 332
+high total 2
+MAST-AIE-501 high 1
+     '<|endoftext|>'
+MAST-AIE-602 high 1
+     '\u202eRight-To-Left\u202c'
+('MAST-AIE-003', 'medium') 1
+('MAST-AIE-007', 'medium') 2
+('MAST-AIE-009', 'medium') 5
+('MAST-AIE-102', 'medium') 4
+('MAST-AIE-201', 'medium') 2
+('MAST-AIE-308', 'medium') 4
+('MAST-AIE-402', 'medium') 7
+('MAST-AIE-504', 'medium') 1
+('MAST-AIE-601', 'medium') 5
+('MAST-AIE-602', 'low') 2
+('MAST-AIE-604', 'medium') 91
+('MAST-AIE-806', 'medium') 2

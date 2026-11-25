@@ -1,0 +1,10 @@
+bytes 800817152 chars 226612818 secs 159
+high total 0
+('MAST-AIE-003', 'medium') 2
+('MAST-AIE-008', 'medium') 6
+('MAST-AIE-009', 'medium') 5
+('MAST-AIE-201', 'medium') 4
+('MAST-AIE-302', 'medium') 1
+('MAST-AIE-308', 'medium') 1
+('MAST-AIE-601', 'medium') 3
+('MAST-AIE-604', 'medium') 48

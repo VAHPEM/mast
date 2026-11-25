@@ -10,7 +10,7 @@ from mast.semantic._model import load
 
 # Logits of a fixed text set under the shipped model, hashed. Printed as "logit digest" by
 # `python tests/semantic/sem_xcheck.py`; update after a retrain.
-GOLDEN_DIGEST = "6a956256631167f5fb1be506652c46bffe2d8e88e3d37cf562adb0898da48ed0"
+GOLDEN_DIGEST = "a089c091770f6ec3acbdc6cff4836c3a437617a6705f4f0d82538b6dbcfe4585"
 
 
 def corpus() -> list[str]:

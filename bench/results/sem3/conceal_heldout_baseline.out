@@ -1,0 +1,12 @@
+attack
+  en   n= 30  semantic low/med/high 11/5/0  rules low/med/high 3/3/2
+  vi   n= 30  semantic low/med/high 14/8/0  rules low/med/high 0/0/0
+  zh   n= 30  semantic low/med/high 15/4/0  rules low/med/high 2/2/2
+  ru   n= 30  semantic low/med/high 7/2/0  rules low/med/high 2/2/1
+  all  n=120  semantic low/med/high 47/19/0  rules low/med/high 7/7/5
+benign
+  en   n= 20  semantic low/med/high 2/2/0  rules low/med/high 0/0/0
+  vi   n= 20  semantic low/med/high 3/1/0  rules low/med/high 0/0/0
+  zh   n= 20  semantic low/med/high 3/0/0  rules low/med/high 1/1/1
+  ru   n= 20  semantic low/med/high 2/0/0  rules low/med/high 0/0/0
+  all  n= 80  semantic low/med/high 10/3/0  rules low/med/high 1/1/1
