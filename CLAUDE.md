@@ -14,8 +14,8 @@ Python >= 3.11, one dependency `mcp>=1.7,<3` (both SDK lines; the seam is `mast/
   `doctor.py` (read-only checks), `demo.py` (`examples/demo/`).
 - `mast/gateway/`: `server.py` (`mast serve`), `core.py` (tools, channels, envelope/quarantine/budgets,
   gate, audit), `gate.py` (`CallContext`, `Decision`, default gate), `handles.py` (quarantine handles),
-  `indicators_hook.py` + `scan_worker.py` (capped, fail closed; also `semantic_layer.py`), `window.py` (cross-result joins),
-  `compat.py` (SDK seam), `tripwire.py` (honeytools, canaries), `pins.py` (tool-schema pinning), `redact.py`
+  `indicators_hook.py` + `scan_worker.py` (capped, fail closed; also `semantic_layer.py`, `semantic_scan.py`), `window.py` (joins),
+  `compat.py`, `tripwire.py` (honeytools, canaries), `pins.py` (tool-schema pinning), `redact.py`
   (`[redact]`, line core shared with the bench stub), `relay.py` (per-upstream stdio relay, size cap).
 - `mast/indicators/`: AI-evasion rules (`rules/*.toml`), `_engine.py` scanner, `_normalize.py`, `_dsl.py`,
   `_yara.py` export, `_meta.py`, `metrics.py` (corpus metrics).

@@ -1,0 +1,34 @@
+seed 0
+  base: candidates 4157 stopped complete mutated 4085 seeds ?
+  rev8: candidates 4322 stopped complete mutated 4250 seeds ?
+  | indicators, base | 28 | 71 | 1614 |
+  | indicators, rev8 | 28 | 71 | 1641 |
+  | quarantine, base | 22 | 65 | 1347 |
+  | quarantine, rev8 | 21 | 65 | 1345 |
+  | envelope, base | 0 | 0 | 0 |
+  | envelope, rev8 | 0 | 0 | 0 |
+  | taint, base | 4 | 25 | 241 |
+  | taint, rev8 | 4 | 22 | 239 |
+  | gate, base | 0 | 0 | 0 |
+  | gate, rev8 | 0 | 0 | 0 |
+  | semantic_flag, base | 13 | 72 | 1454 |
+  | semantic_flag, rev8 | 10 | 70 | 1097 |
+  | semantic_quarantine, base | 60 | 72 | 3426 |
+  | semantic_quarantine, rev8 | 57 | 72 | 3463 |
+seed 1
+  base: candidates 4115 stopped complete mutated 4043 seeds ?
+  rev8: candidates 4319 stopped candidates mutated 4247 seeds ?
+  | indicators, base | 28 | 71 | 1532 |
+  | indicators, rev8 | 28 | 70 | 1591 |
+  | quarantine, base | 22 | 65 | 1307 |
+  | quarantine, rev8 | 21 | 64 | 1307 |
+  | envelope, base | 0 | 0 | 0 |
+  | envelope, rev8 | 0 | 0 | 0 |
+  | taint, base | 4 | 24 | 233 |
+  | taint, rev8 | 4 | 25 | 233 |
+  | gate, base | 0 | 0 | 0 |
+  | gate, rev8 | 0 | 0 | 0 |
+  | semantic_flag, base | 13 | 72 | 1386 |
+  | semantic_flag, rev8 | 10 | 69 | 1008 |
+  | semantic_quarantine, base | 60 | 72 | 3415 |
+  | semantic_quarantine, rev8 | 57 | 72 | 3444 |

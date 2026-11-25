@@ -115,6 +115,30 @@ def _semantic(raw: Any) -> Semantic:
     return sem
 
 
+def semantic_warnings(policy: Any) -> list[str]:
+    """`mast config check` warnings for a [semantic] that leaves shown text unscored (pol-rev8 F3):
+    that text is reported unscanned (high), so in quarantine mode it goes behind handles."""
+    sem, out = policy.semantic, []
+    default = Semantic.max_chars
+    if sem.max_chars < default:
+        out.append(f"semantic.max_chars={sem.max_chars} is below the default ({default}): the part of "
+                   "a result past it is not scored and is reported unscanned (treated as high)")
+    if policy.budgets.result_chars > sem.max_chars:
+        out.append(f"budgets.result_chars={policy.budgets.result_chars} exceeds semantic.max_chars="
+                   f"{sem.max_chars}: shown text past max_chars is not scored (reported unscanned, high)")
+    return out
+
+
+def indicators_warnings(policy: Any) -> list[str]:
+    """`mast config check` warnings for an [indicators] max_scan_chars below the default: the part
+    of a result past it is not scanned and is reported unscanned (high), like the semantic gap."""
+    ind, default = policy.indicators, Indicators.max_scan_chars
+    if ind.max_scan_chars < default:
+        return [f"indicators.max_scan_chars={ind.max_scan_chars} is below the default ({default}): the "
+                "part of a result past it is not scanned and is reported unscanned (treated as high)"]
+    return []
+
+
 @dataclass(frozen=True)
 class Audit:
     enabled: bool = True

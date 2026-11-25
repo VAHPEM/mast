@@ -219,6 +219,10 @@ def _cmd_config_check(a: argparse.Namespace) -> int:
             return 2
         print(f"gate: {policy.gate.plugin or 'default (consequential + tainted -> confirm)'}")
         print(f"indicators: {'available' if gw.indicators.available else 'unavailable (' + str(gw.indicators.error) + ')'}")
+        if gw.indicators.available:
+            from mast.policy import indicators_warnings
+            for w in indicators_warnings(policy):
+                print(f"  warning: {w}")
         sem = policy.semantic
         if gw.semantic is None:
             print("semantic: off" + ("" if not sem.enabled else " (both levels off)"))
@@ -227,6 +231,9 @@ def _cmd_config_check(a: argparse.Namespace) -> int:
         else:
             print(f"semantic: on (model {gw.semantic_model}, quarantine_level={sem.quarantine_level}, "
                   f"flag_level={sem.flag_level}, max_chars={sem.max_chars}, scan_timeout_ms={sem.scan_timeout_ms})")
+            from mast.policy import semantic_warnings
+            for w in semantic_warnings(policy):
+                print(f"  warning: {w}")
         pool = UpstreamPool(policy, errlog=sys.stderr)
         async with pool.running():
             for name, up in policy.upstreams.items():

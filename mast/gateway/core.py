@@ -12,6 +12,7 @@ import re
 import secrets
 import sys
 import time
+from bisect import bisect_right
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Awaitable, Callable
@@ -23,8 +24,8 @@ from mast.audit import AuditLog, args_sha256, make_private_dirs
 from mast.gateway.gate import CallContext, Decision, load_gate, run_check
 from mast.gateway.handles import HandleStore
 from mast.gateway import semantic_layer as SL
-from mast.gateway.indicators_hook import IndicatorsHook, unscanned
-from mast.gateway.window import WINDOW_ITEM_CHARS, RecentWindow, map_findings
+from mast.gateway.indicators_hook import IndicatorsHook, max_chars_gap, unscanned
+from mast.gateway.window import WINDOW_ITEM_CHARS, RecentWindow, map_findings, map_semantic, plan_semantic
 from mast.gateway.pins import PinError, PinStore
 from mast.gateway.redact import marker as redact_marker
 from mast.gateway.relay import OVERSIZE_TAG
@@ -280,8 +281,10 @@ class Gateway:
                 e.metadata_families = self._metadata_scanned[key]
                 continue
             findings, err = await self.indicators.scan_async(text)
+            if self.indicators.available and not err:   # the part past max_scan_chars: unscanned
+                findings, err = max_chars_gap(findings, len(text), self.indicators.max_scan_chars)
             e.metadata_families = tuple(sorted({f.family for f in findings}))
-            if not err:
+            if not err or err == "max_chars":   # deterministic: same definition, same findings
                 self._metadata_scanned[key] = e.metadata_families
             if err and self.indicators.available:
                 self.audit.write("note", upstream=e.upstream, tool=e.tool, note=f"tool metadata scan: {err}")
@@ -541,16 +544,18 @@ class Gateway:
         error, semantic result); the findings include the semantic quarantine-level ones."""
         # joins with the session's recent untrusted text (a request split across results,
         # mast/gateway/window.py): planned before the scans, each layer scans them
-        plans = []
+        plans, sem_plans = [], []
         for t in texts:
             plans.append(self.window.plan(t) if t else None)
+            sem_plans.append(plan_semantic(self.window, t, self.semantic.max_scan_chars)
+                             if t and self.semantic is not None else None)
             self.window.push(t)
         ind: list[tuple[list[E.FindingView], str | None]] = [([], None)] * len(texts)
         sem: list[SL.SemanticResult | None] = [None] * len(texts)
         async with anyio.create_task_group() as tg:
             tg.start_soon(self._scan_indicators, texts, plans, ind)
             if self.semantic is not None:
-                tg.start_soon(self._scan_semantic, texts, plans, sem)
+                tg.start_soon(self._scan_semantic, texts, sem_plans, sem)
         self.last_scans = ind
         self.last_semantic = sem
         out = []
@@ -585,6 +590,8 @@ class Gateway:
             found, err = await self.indicators.scan_async(t, deadline - time.monotonic())
             if self.indicators.available and t:
                 found, err = await self._scan_joined(self.indicators, t, plans[i], found, err, deadline)
+                found, gerr = max_chars_gap(found, len(t), self.indicators.max_scan_chars)   # P5
+                err = err or gerr
             out[i] = (found, err)
 
     async def _scan_semantic(self, texts: list[str], plans: list[Any],
@@ -596,14 +603,26 @@ class Gateway:
             if not t:
                 out[i] = SL.SemanticResult()
                 continue
+            joined: list[E.FindingView] = []
             if not hook.available:
                 found, err = SL.unavailable(len(t))   # fail closed: a broken install
             else:
                 found, err = await hook.scan_async(t, deadline - time.monotonic())
-                found, err = await self._scan_joined(hook, t, plans[i], found, err, deadline)
+                plan = plans[i]
+                if plan is not None and not any(f.family == "unscanned" and f.offset == 0 for f in found):
+                    # joins with the session's earlier results (pol-rev8 F1, F6), same cap
+                    jf, jerr = await hook.scan_async(plan.text, deadline - time.monotonic())
+                    if jerr:
+                        extra, _ = unscanned(0, min(len(t), WINDOW_ITEM_CHARS), jerr)
+                        err = err or jerr
+                    else:
+                        extra = joined = map_semantic(plan, jf)
+                    if extra:
+                        found = sorted([*found, *extra], key=lambda f: (f.offset, f.length, f.rule_id))
                 found, cerr = SL.capped(found, len(t))
-                err = err or cerr
-            out[i] = SL.classify(t, found, err, cfg)
+                found, gerr = SL.max_chars_gap(found, len(t), hook.max_scan_chars)
+                err = err or cerr or gerr
+            out[i] = SL.classify(t, found, err, cfg, frozenset(f.offset for f in joined))
 
     async def _semantic_one(self, text: str) -> SL.SemanticResult | None:
         """The semantic verdict on one text outside a result (``mast_expand``), fail closed."""
@@ -615,13 +634,15 @@ class Gateway:
         else:
             found, err = await hook.scan_async(text)
             found, cerr = SL.capped(found, len(text))
-            err = err or cerr
+            found, gerr = SL.max_chars_gap(found, len(text), hook.max_scan_chars)
+            err = err or cerr or gerr
         return SL.classify(text, found, err, self.policy.semantic)
 
-    def _semantic_notes(self, sr: SL.SemanticResult | None) -> list[str]:
+    def _semantic_notes(self, sr: SL.SemanticResult | None, line_map: Any = None) -> list[str]:
         if sr is None or self.semantic is None:
             return []
-        return SL.header_notes(sr, self.policy.semantic, self.semantic_model or "?", self.semantic.scan_timeout)
+        return SL.header_notes(sr, self.policy.semantic, self.semantic_model or "?", self.semantic.scan_timeout,
+                               line_map)
 
     async def _wrap_untrusted(self, entry: ToolEntry, call_id: str, res: dict[str, Any],
                               t0: float, upstream_error: bool = False) -> dict[str, Any]:
@@ -690,7 +711,8 @@ class Gateway:
                 what = "structuredContent" if kind == "other_structured" else \
                     f"content type={E.header_value(val.get('type', '?') if isinstance(val, dict) else '?')}"
                 notes.append(f"[mast] {what} converted to JSON text")
-            notes += self._semantic_notes(sr)
+            sem_notes = self._semantic_notes(sr)
+            notes += sem_notes
             if stats["shown"] and not self._envelope_fits(entry.qualified, call_id, text, status,
                                                           result_left, notes, scan):
                 # Not even an empty envelope fits any more: the item (and every later one) is
@@ -702,7 +724,8 @@ class Gateway:
                     if self.session_chars_left < result_left else f"result_chars={self.policy.budgets.result_chars}")
                 continue
             rendered, used, info = self._envelope_text(entry.qualified, call_id, text, status,
-                                                       result_left, notes, scan, red_starts)
+                                                       result_left, notes, scan, red_starts,
+                                                       (sr, sem_notes) if sem_notes else None)
             result_left -= used
             stats["chars"] += info["chars"]
             stats["shown"].append(info["shown"])
@@ -1033,7 +1056,8 @@ class Gateway:
 
     def _envelope_text(self, tool: str, call_id: str, text: str, status: str, result_left: int,
                        notes: list[str], scan: tuple[list[E.FindingView], str | None],
-                       redacted: frozenset[int] = frozenset()) -> tuple[str, int, dict[str, Any]]:
+                       redacted: frozenset[int] = frozenset(),
+                       sem: tuple[Any, list[str]] | None = None) -> tuple[str, int, dict[str, Any]]:
         """Render one untrusted text item. Returns (rendered, chars charged, audit info).
 
         Everything Mast emits for the item (header, notes, boundaries, block) is charged to
@@ -1080,6 +1104,11 @@ class Gateway:
             rest_fams = self._fams(findings, end, n)
             inner.append(self._new_handle(rest, rest.count("\n") + 1, rest_fams, call_id, tool, handles))
             notes.append(f"[mast] remainder handle={handles[-1]} chars={len(rest)}")
+        if sem is not None:
+            # the semantic lines named as the agent sees them (pol-rev8 F5); sized above with the
+            # raw numbers, which the displayed ones never exceed
+            k = notes.index(sem[1][0])
+            notes[k:k + len(sem[1])] = self._semantic_notes(sem[0], _line_map(items, rest_handle))
         if handles:
             notes.insert(len(notes) - (1 if rest_handle else 0),
                          f"[mast] quarantine handles={','.join(handles)} "
@@ -1107,8 +1136,9 @@ class Gateway:
         self.audit.write("note", call=call_id, tool=tool, note=f"indicators {err}")
         # fail closed (pol-rev1 F4): the hook reported the unscanned part as one high finding
         # of family "unscanned"; in quarantine mode its lines are behind handles
-        extra = (f" (scan exceeded {self.indicators.scan_timeout:g}s: unscanned part treated as high)"
-                 if err == "scan_timeout" else " (unscanned part treated as high)")
+        extra = {"scan_timeout": f" (scan exceeded {self.indicators.scan_timeout:g}s: unscanned part treated as high)",
+                 "max_chars": f" (text past max_scan_chars={self.indicators.max_scan_chars} not scanned: "
+                              "treated as high)"}.get(err, " (unscanned part treated as high)")
         return f"[mast] note indicators {E.header_value(err)}{extra}"
 
     def _new_handle(self, seg: str, lines: int, fams: tuple[str, ...], call_id: str, tool: str,
@@ -1142,6 +1172,8 @@ class Gateway:
         start = min(start, len(entry.text))
         want = entry.text[start:start + length]
         found, err = await self.indicators.scan_async(want)
+        if self.indicators.available and not err:
+            found, err = max_chars_gap(found, len(want), self.indicators.max_scan_chars)
         sr = await self._semantic_one(want)
         if sr is not None and sr.quarantine:
             found = sorted([*found, *sr.quarantine], key=lambda f: (f.offset, f.length, f.rule_id))
@@ -1541,6 +1573,25 @@ def _pin_phrase(pin: str) -> str:
 
 def _one_line(s: str) -> str:
     return E.escape_line(str(s))[:500]
+
+
+def _line_map(items: list[tuple], rest_handle: bool) -> Any:
+    """Raw line number (1-based) -> line of the displayed block (None: not shown), from a
+    ``_layout`` result: a text item shows one line, a handle stands for its ``nlines`` lines, the
+    remainder handle (the last displayed line) for every line after them."""
+    starts, disp = [], []   # raw line where each displayed line starts
+    raw = 1
+    for k, it in enumerate(items, 1):
+        starts.append(raw)
+        disp.append(k)
+        raw += 1 if it[0] == "text" else it[3]
+    last = len(items) + 1 if rest_handle else None
+
+    def f(line: int) -> int | None:
+        if line >= raw:
+            return last
+        return disp[bisect_right(starts, line) - 1]
+    return f
 
 
 def _ms(t0: float) -> int:
