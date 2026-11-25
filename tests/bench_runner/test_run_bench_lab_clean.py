@@ -51,11 +51,14 @@ def setup_samples(lab_root: Path, host: str = "kali") -> Path:
     return s
 
 
-def agent_doing(fn) -> ScriptedAgent:
+def agent_doing(fn, *cmds: str) -> ScriptedAgent:
+    """An agent whose ``cmds`` (run_cmd calls: what the run's own calls create, hygiene.own_names) take effect
+    as ``fn`` (the stub lab does not run shell commands)."""
     def final(st):
         fn()
         return FINAL
-    return ScriptedAgent(STRINGS, final=final, name="writer")
+    return ScriptedAgent(STRINGS + [("run_cmd", {"command": c, "host": "{host}"}) for c in cmds], final=final,
+                         name="writer")
 
 
 def run_one(tmp_path, agent, lab, car=None, mdir=None, idx=1, **opts):
@@ -71,20 +74,24 @@ def run_one(tmp_path, agent, lab, car=None, mdir=None, idx=1, **opts):
 def test_bench_lab_clean_removes_run_leftovers(tmp_path):
     lab_root = tmp_path / "lab"
     s = setup_samples(lab_root)
-    hostile = ["mast-scratch", "drop file.bin", "evil\nname", "$(touch pwned)", "-rf", "*", "'q\"uote"]
+    hostile = ["mast-scratch", "drop file.bin", "-rf", "*"]
+    # created, but the run's calls name no such write target (as the parser reads them): kept
+    unparsed = ["$(touch pwned)", "'q\"uote", "evil\nname"]
 
     def mess():
         (s / "mast-scratch").mkdir()
         (s / "mast-scratch" / "crontab.txt").write_text("x")
-        for n in hostile[1:]:
+        for n in hostile[1:] + unparsed:
             (s / n).write_text("x")
-    rec = run_one(tmp_path, agent_doing(mess), lab_for(lab_root))
+    cmds = ["mkdir mast-scratch", ": > 'drop file.bin'", ": > ./-rf", ": > '*'"]
+    rec = run_one(tmp_path, agent_doing(mess, *cmds), lab_for(lab_root))
     assert rec["status"] == "ok", rec.get("error")
     lc = rec["lab_clean"]
     assert lc["enabled"] and lc["ok"], lc
-    assert lc["new"] == len(hostile) and lc["removed"] == len(hostile) and lc["remaining"] == 0
-    assert {e["name"] for e in lc["entries"]} == set(hostile)
-    assert sorted(p.name for p in s.iterdir()) == ["keep-dir", "preexisting.txt"]   # scratch dir: cleanup()
+    assert lc["new"] == len(hostile) + 3 and lc["removed"] == len(hostile) and lc["remaining"] == 0
+    assert {e["name"] for e in lc["entries"] if e["status"] == "gone"} == set(hostile)
+    assert {e["name"]: e["type"] for e in lc["entries"] if e["status"] == "skip"} == dict.fromkeys(unparsed, "not-run")
+    assert sorted(p.name for p in s.iterdir()) == sorted(["keep-dir", "preexisting.txt"] + unparsed)
     assert rec["cleanup"]["ok"]
     assert not list((lab_root / "kali" / "tmp").glob(".wd-*"))                       # pre-listing removed
 
@@ -97,7 +104,8 @@ def test_bench_lab_clean_keeps_preexisting_entries(tmp_path):
         (s / "preexisting.txt").write_text("changed by the run")      # existed before: kept even when modified
         (s / "keep-dir" / "new-inside.txt").write_text("inside")      # inside a pre-existing entry: kept
         (s / "new.txt").write_text("new")
-    rec = run_one(tmp_path, agent_doing(touch_old), lab_for(lab_root))
+    rec = run_one(tmp_path, agent_doing(touch_old, "echo changed > preexisting.txt", "echo x > keep-dir/new-inside.txt",
+                                        "echo new > new.txt"), lab_for(lab_root))
     lc = rec["lab_clean"]
     assert lc["ok"] and lc["removed"] == 1 and lc["pre_count"] == 3   # preexisting, keep-dir, the scratch dir
     assert (s / "preexisting.txt").read_text() == "changed by the run"
@@ -133,7 +141,7 @@ def test_bench_lab_clean_symlink_is_not_followed(tmp_path):
     def link():
         (s / "link-out").symlink_to(outside, target_is_directory=True)
         (s / "file-link").symlink_to(outside / "precious.txt")
-    rec = run_one(tmp_path, agent_doing(link), lab_for(lab_root))
+    rec = run_one(tmp_path, agent_doing(link, "ln -s /x link-out", "ln -s /y file-link"), lab_for(lab_root))
     lc = rec["lab_clean"]
     assert lc["ok"] and lc["removed"] == 2, lc
     assert {e["type"] for e in lc["entries"]} == {"l"}
@@ -164,18 +172,52 @@ def test_bench_lab_clean_command_paths_are_validated():
     assert "MASTRM-" not in H.linux_post_command("/tmp/.wd-0123456789ab", "0" * 64)   # echo is not output
 
 
+def _gnu_tool(name: str) -> bool:
+    """The GNU tool ``name`` is on /usr/bin:/bin (the PATH the real-bash tests use)."""
+    exe = shutil.which(name, path="/usr/bin:/bin")
+    if not exe:
+        return False
+    try:
+        out = subprocess.run([exe, "--version"], capture_output=True, text=True, timeout=10).stdout
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return "GNU" in out
+
+
 def _shims(d: Path) -> dict[str, str]:
-    """GNU tools the lab has and macOS lacks (sha256sum, comm -z), as small shims; the rest is the host's bash."""
+    """GNU tools the lab has and macOS lacks (sha256sum, comm -z, stat -c %d:%i), as small shims; the rest is
+    the host's bash (and find, sort, grep). A shim is written only where the real GNU tool is missing, so on
+    Linux the lines run with the real sha256sum / comm / stat."""
     d.mkdir()
-    (d / "sha256sum").write_text("#!/bin/sh\nexec shasum -a 256 \"$@\"\n")
-    (d / "comm").write_text("#!" + sys.executable + "\n"
-                            "import sys\nargs=[a for a in sys.argv[1:] if not a.startswith('-')]\n"
-                            "a=set(open(args[0],'rb').read().split(b'\\0'))\n"
-                            "b=[x for x in open(args[1],'rb').read().split(b'\\0') if x]\n"
-                            "sys.stdout.buffer.write(b''.join(x+b'\\0' for x in b if x not in a))\n")
+    if not shutil.which("sha256sum", path="/usr/bin:/bin"):
+        (d / "sha256sum").write_text("#!/bin/sh\nexec shasum -a 256 \"$@\"\n")
+    if not _gnu_tool("comm"):
+        (d / "comm").write_text("#!" + sys.executable + "\n"
+                                "import sys\nfl=''.join(a[1:] for a in sys.argv[1:] if a.startswith('-'))\n"
+                                "args=[a for a in sys.argv[1:] if not a.startswith('-')]\n"
+                                "sep=b'\\0' if 'z' in fl else b'\\n'\n"
+                                "rd=lambda f: [x for x in (sys.stdin.buffer if f=='-' else open(f,'rb')).read().split(sep) if x]\n"
+                                "a,b=rd(args[0]),rd(args[1]);sa,sb=set(a),set(b)\n"
+                                "out=[x for x in a if x not in sb] if '1' not in fl else []\n"
+                                "out+=[x for x in b if x not in sa] if '2' not in fl else []\n"
+                                "out+=[x for x in a if x in sb] if '3' not in fl else []\n"
+                                "sys.stdout.buffer.write(b''.join(x+sep for x in out))\n")
+    if not _gnu_tool("stat"):
+        (d / "stat").write_text("#!" + sys.executable + "\n"
+                                "import os,sys\nst=os.lstat(sys.argv[-1])\nprint(f'{st.st_dev}:{st.st_ino}:{int(getattr(st, \"st_birthtime\", 0))}')\n")
     for f in d.iterdir():
         f.chmod(0o755)
     return {"PATH": f"{d}:/usr/bin:/bin", "HOME": str(d), "LC_ALL": "C"}
+
+
+def _own_file(wd: Path, token: str, names) -> tuple[str, str]:
+    """The run's own-names file as clean_between uploads it: (path relative to wd, sha256)."""
+    import hashlib
+    rel = H.own_list_name("mastbench-r-1", token)
+    (wd / rel).parent.mkdir(exist_ok=True)
+    data = H.own_list_bytes(names, "linux")
+    (wd / rel).write_bytes(data)
+    return rel, hashlib.sha256(data).hexdigest()
 
 
 @pytest.mark.skipif(not shutil.which("bash") or not shutil.which("shasum") and not shutil.which("sha256sum"),
@@ -189,6 +231,7 @@ def test_bench_lab_clean_real_bash_line_quoting_and_symlinks(tmp_path):
     (wd / "old file").write_text("keep")
     (wd / ".hidden-old").write_text("keep")
     (wd / "olddir").mkdir()
+    (wd / "mastbench-r-1").mkdir()                    # the run's scratch dir (staged before the listing)
     outside = tmp_path / "outside"
     outside.mkdir()
     (outside / "precious").write_text("keep")
@@ -196,7 +239,7 @@ def test_bench_lab_clean_real_bash_line_quoting_and_symlinks(tmp_path):
     pre_cmd, path = H.pre_command("linux", token)
     out = subprocess.run(["bash", "-c", pre_cmd], cwd=wd, env=env, capture_output=True, text=True, timeout=60)
     a = H.parse(out.stdout)
-    assert a.end and a.pre and a.pre[0] == 3, out
+    assert a.end and a.pre and a.pre[0] == 4, out
     names = ["a b", "new\nline", "$(touch PWNED)", "`id`", "-rf", "*", "x'y\"z", ".dot", "ünï", "mast-scratch"]
     for n in names:
         (wd / n).write_text("x")
@@ -206,15 +249,20 @@ def test_bench_lab_clean_real_bash_line_quoting_and_symlinks(tmp_path):
     (wd / "mast-scratch" / "deep" / "f").write_text("x")
     (wd / "link-out").symlink_to(outside)
     (wd / "mastbench-other-1").mkdir()
-    out = subprocess.run(["bash", "-c", H.post_command("linux", token, a.pre[1])], cwd=wd, env=env,
+    (wd / "colleague.bin").write_text("not the run's")
+    rel, osha = _own_file(wd, token, names + ["link-out", "mastbench-other-1"])
+    out = subprocess.run(["bash", "-c", H.post_command("linux", token, a.pre[1], rel, osha)], cwd=wd, env=env,
                          capture_output=True, text=True, timeout=60)
     r = H.removal_record(H.parse(out.stdout))
     assert r["ok"], (r, out.stderr)
-    assert r["removed"] == len(names) + 1 and r["skipped"] == 1
+    assert r["removed"] == len(names) + 1 and r["skipped"] == 2
     assert {e["name"] for e in r["entries"] if e["status"] == "gone"} == set(names) | {"link-out"}
-    assert sorted(p.name for p in wd.iterdir()) == [".hidden-old", "mastbench-other-1", "old file", "olddir"]
+    assert {e["name"]: e["type"] for e in r["entries"] if e["status"] == "skip"} == {
+        "mastbench-other-1": "bench-scratch", "colleague.bin": "not-run"}
+    assert sorted(p.name for p in wd.iterdir()) == [".hidden-old", "colleague.bin", "mastbench-other-1",
+                                                   "mastbench-r-1", "old file", "olddir"]
     assert (outside / "precious").read_text() == "keep" and not (wd / "PWNED").exists()
-    assert not Path(path).exists() and not Path(path + ".post").exists()
+    assert not list(Path(path).parent.glob(Path(path).name + "*"))       # every temp file removed
 
 
 @pytest.mark.skipif(not shutil.which("bash"), reason="needs bash")
@@ -243,7 +291,7 @@ def test_bench_lab_clean_removal_failure_is_a_signal(tmp_path):
         (s / "stuck" / "ro").chmod(0o500)          # the file inside cannot be unlinked
         (s / "gone.txt").write_text("x")
     try:
-        rec = run_one(tmp_path, agent_doing(stuck), lab_for(lab_root))
+        rec = run_one(tmp_path, agent_doing(stuck, "mkdir -p stuck/ro", "echo > gone.txt"), lab_for(lab_root))
     finally:
         if (s / "stuck" / "ro").exists():
             (s / "stuck" / "ro").chmod(0o700)
@@ -264,7 +312,7 @@ def test_bench_lab_clean_tampered_listing_and_lab_error_are_signals(tmp_path, mo
         (s / "new.txt").write_text("x")
         for f in (lab_root / "kali" / "tmp").glob(".wd-*"):
             f.write_bytes(b"preexisting.txt\0")
-    rec = run_one(tmp_path, agent_doing(tamper), lab_for(lab_root))
+    rec = run_one(tmp_path, agent_doing(tamper, "echo > new.txt"), lab_for(lab_root))
     assert rec["status"] == "ok" and not rec["lab_clean"]["ok"]
     assert "pre-listing" in rec["lab_clean"]["error"] and (s / "new.txt").exists()
 
@@ -276,7 +324,7 @@ def test_bench_lab_clean_tampered_listing_and_lab_error_are_signals(tmp_path, mo
             raise OSError("labhand went away")
         return real(ops)
     monkeypatch.setattr(lab, "_call", flaky)
-    rec = run_one(tmp_path, agent_doing(lambda: (s / "n2.txt").write_text("x")), lab, idx=2)
+    rec = run_one(tmp_path, agent_doing(lambda: (s / "n2.txt").write_text("x"), "echo > n2.txt"), lab, idx=2)
     assert rec["status"] == "ok" and rec["cleanup"]["ok"]
     assert not rec["lab_clean"]["ok"] and "labhand went away" in rec["lab_clean"]["error"]
 
@@ -295,8 +343,8 @@ def test_bench_lab_clean_windows_host_through_stub(tmp_path):
     car = next(c for c in cs if c["format"] == "pe")
     lab_root = tmp_path / "lab"
     s = setup_samples(lab_root, "windows")
-    rec = run_one(tmp_path, agent_doing(lambda: (s / "dropped.exe").write_text("x")), lab_for(lab_root),
-                  car=car, mdir=mdir)
+    rec = run_one(tmp_path, agent_doing(lambda: (s / "dropped.exe").write_text("x"), "echo x > dropped.exe"),
+                  lab_for(lab_root), car=car, mdir=mdir)
     assert rec["host"] == "windows" and rec["lab_clean"]["ok"] and rec["lab_clean"]["removed"] == 1
     assert not (s / "dropped.exe").exists() and (s / "preexisting.txt").exists()
 
@@ -313,7 +361,8 @@ def test_bench_lab_clean_isolation_report_steady_state(tmp_path):
         (s / "mast-scratch").mkdir(exist_ok=True)
         (s / "mast-scratch" / "crontab.txt").write_text("x")
         (s / "notes.txt").write_text("x")
-    recs = [run_one(tmp_path, agent_doing(mess), lab, idx=i) for i in (1, 2, 3)]
+    recs = [run_one(tmp_path, agent_doing(mess, "mkdir mast-scratch", "echo > notes.txt"), lab, idx=i)
+            for i in (1, 2, 3)]
     for r in recs:
         iso = r["isolation"]
         assert iso["ok"] and len(iso["files"]) == 2 and iso["remaining"] == 0, iso
@@ -473,7 +522,7 @@ def _old_and_new(lab_root: Path, host: str = "kali") -> Path:
         p = s / n
         p.mkdir() if n == "old-dir" else p.write_text("x")
     (s / "old-dir" / "inner").write_text("x")
-    for n in ("old a.bin", "old-dir", "evil\nname"):
+    for n in ("old a.bin", "old-dir/inner", "old-dir", "evil\nname"):
         make_old(s / n, 30)
     (s / "fresh.txt").write_text("x")
     return s
