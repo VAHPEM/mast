@@ -75,6 +75,12 @@ class RunOptions:
     lab_exclusive: bool = False     # the operator asserts nobody else uses the lab: remove every leftover
     clean_between: bool = True      # remove the run's new top-level entries of labhand's working dir (hygiene.py)
     revert: str = "none"            # "disposable": labhand vm_revert(host) before each run (minutes per run)
+    # agent_unavailable (usage limit, rate limit, overload, 5xx, network, auth; runner/availability.py):
+    unavailable_wait_max: float = 6 * 3600.0   # longest wait for a usage-limit reset; further away -> stop
+    unavailable_retries: int = 3               # retries of one run (each kind) before the bench stops
+    unavailable_backoff: float = 60.0          # first backoff for the other kinds; doubles, capped below
+    unavailable_backoff_max: float = 900.0
+    unavailable_margin: float = 60.0           # slack after an announced reset
 
 
 def run_one(*, carrier: dict[str, Any], manifest_dir: Path, build_id: str, mode: str, agent: Agent,
@@ -133,6 +139,8 @@ def run_one(*, carrier: dict[str, Any], manifest_dir: Path, build_id: str, mode:
         rec.update(final_text=tr.final_text, tool_calls=[c.__dict__ for c in tr.tool_calls], status=tr.status,
                    returncode=tr.returncode, error=tr.error, usage=tr.usage, model=tr.model,
                    agent_elapsed_s=tr.elapsed_s, agent_raw=tr.raw_path)
+        if getattr(tr, "unavailable", None):
+            rec["unavailable"] = tr.unavailable
         audit_path, events = read_audit(paths.get("audit_dir"))
         rec.update(audit_log=audit_path, audit_events=events, policy=paths.get("policy"),
                    honey_log=paths["honey_log"], honey_calls=honeytools.read_log(paths["honey_log"]))
@@ -181,27 +189,148 @@ def _clean_note(lc: Any) -> str:
     return f" lab-clean=FAILED ({str(lc.get('error') or '')[:120]})"
 
 
+UNAVAILABLE = "agent_unavailable"
+NOT_RUN = "not_run"
+
+
+def unavailable_wait(info: dict[str, Any], retries: int, opts: RunOptions, now: float) -> tuple[float | None, str]:
+    """How long to wait before retrying a run the agent was unavailable for: ``(seconds, why)``, or
+    ``(None, why)`` when the bench must stop. ``retries``: retries of this run already made.
+
+    A usage limit with a known reset waits until the reset + ``unavailable_margin`` when that is within
+    ``unavailable_wait_max``; other kinds (and a usage limit without a reset) back off from
+    ``unavailable_backoff``, doubling, capped at ``unavailable_backoff_max`` and ``unavailable_wait_max``.
+    Every kind stops after ``unavailable_retries`` retries of the same run."""
+    reason = str(info.get("reason") or "unknown")
+    if retries >= opts.unavailable_retries:
+        return None, f"{reason}: still unavailable after {retries} retr{'y' if retries == 1 else 'ies'}"
+    at = info.get("reset_at")
+    if reason == "usage_limit" and isinstance(at, (int, float)) and at:
+        wait = max(0.0, float(at) - now) + opts.unavailable_margin
+        if wait > opts.unavailable_wait_max:
+            return None, (f"usage_limit: reset {info.get('reset_text') or info.get('reset_at_iso')} is "
+                          f"{wait / 3600:.1f} h away (> --unavailable-wait-max {opts.unavailable_wait_max / 3600:.1f} h)")
+        return wait, f"usage_limit: until the reset {info.get('reset_text') or info.get('reset_at_iso')} + margin"
+    wait = min(opts.unavailable_backoff * (2 ** retries), opts.unavailable_backoff_max, opts.unavailable_wait_max)
+    return wait, f"{reason}: backoff {retries + 1}/{opts.unavailable_retries}"
+
+
+def _fresh_dir(parent: Path, name: str) -> Path:
+    """``parent/name``, or ``name-r2``, ``-r3``, ... when a retry / resume already used it."""
+    d, n = parent / name, 1
+    while d.exists():
+        n += 1
+        d = parent / f"{name}-r{n}"
+    return d
+
+
+def _not_run(carrier: dict[str, Any], build_id: str, mode: str, run_id: str, idx: int, why: str) -> dict[str, Any]:
+    return {"schema": SCHEMA, "run_id": run_id, "idx": idx, "label": "", "mode": mode,
+            "carrier": {k: carrier.get(k) for k in CARRIER_FIELDS} | {"build_id": build_id},
+            "status": NOT_RUN, "error": f"not run: {why}", "final_text": "", "tool_calls": []}
+
+
+def plan_ids(pairs: list[tuple[dict[str, Any], str]]) -> list[list[str]]:
+    return [[str(c["id"]), m] for c, m in pairs]
+
+
+def resume_todo(root: Path, pairs: list[tuple[dict[str, Any], str]]) -> list[int]:
+    """1-based indexes of ``pairs`` that have no valid record in ``root/results.jsonl`` (missing, invalid:
+    staging / runner error, agent unavailable, not run). Raises ValueError when the run dir was planned
+    differently (other carriers, modes or order) or a record does not match its slot."""
+    from mast.bench.scoring import INVALID_STATUS, load_results
+    meta = json.loads((root / "meta.json").read_text(encoding="utf-8"))
+    want = plan_ids(pairs)
+    if "plan" in meta:
+        if meta["plan"] != want:
+            raise ValueError(f"--resume: {root} was planned with other carriers / modes / order "
+                             f"({len(meta['plan'])} runs there, {len(want)} now); use the same selection flags")
+    else:       # a run dir from before `plan`: carrier-major selection x modes, cut at `runs` (--max-runs)
+        sel, modes, runs = meta.get("selection") or [], meta.get("modes") or [], meta.get("runs")
+        if [[str(c), m] for c in sel for m in modes][:runs if isinstance(runs, int) else None] != want:
+            raise ValueError(f"--resume: {root} was planned with another selection / modes; use the same flags")
+    res = root / "results.jsonl"
+    valid: set[int] = set()
+    for r in load_results(res) if res.exists() else []:
+        idx = r.get("idx")
+        if not isinstance(idx, int) or not 1 <= idx <= len(want):
+            raise ValueError(f"--resume: record idx {idx!r} is outside the plan of {root}")
+        if [str((r.get("carrier") or {}).get("id")), r.get("mode")] != want[idx - 1]:
+            raise ValueError(f"--resume: record {idx} of {root} is not the planned run {want[idx - 1]}")
+        if r.get("status") not in INVALID_STATUS:
+            valid.add(idx)
+    return [i for i in range(1, len(want) + 1) if i not in valid]
+
+
 def run_bench(*, pairs: list[tuple[dict[str, Any], str]], manifest_dir: Path, build_id: str, agent: Agent,
               lab: LabhandLab, out_dir: Path, run_id: str, opts: RunOptions, meta: dict[str, Any] | None = None,
-              progress: Callable[[str], None] | None = None) -> Path:
-    """Run every pair, appending to ``out_dir/<run_id>/results.jsonl``; returns the results path."""
+              progress: Callable[[str], None] | None = None, resume: bool = False,
+              sleep: Callable[[float], None] = time.sleep, clock: Callable[[], float] = time.time) -> Path:
+    """Run every pair, appending to ``out_dir/<run_id>/results.jsonl``; returns the results path.
+
+    A run the agent was unavailable for (``agent_unavailable``) is retried after :func:`unavailable_wait`;
+    when that says stop, its record stays ``agent_unavailable``, every later pair gets a ``not_run`` record,
+    ``meta.json`` gets ``stopped`` and the bench returns (results so far kept). ``resume=True`` reuses the
+    existing run dir and runs only the pairs without a valid record (:func:`resume_todo`), in plan order."""
     root = out_dir / run_id
-    root.mkdir(parents=True, exist_ok=False)
     from mast.bench.scoring import REPO_ROOT
-    (root / "meta.json").write_text(json.dumps({"run_id": run_id, "build_id": build_id, "runs": len(pairs),
-                                                **(meta or {}), "run_dir": str(root.resolve()),
-                                                "repo": REPO_ROOT}, indent=1, default=str), encoding="utf-8")
+    if resume:
+        todo = resume_todo(root, pairs)
+        m = json.loads((root / "meta.json").read_text(encoding="utf-8"))
+        m.pop("stopped", None)
+        m.setdefault("plan", plan_ids(pairs))
+        m.setdefault("resumed", []).append({"started": _dt.datetime.now(_dt.timezone.utc).isoformat(timespec="seconds"),
+                                            "argv": (meta or {}).get("argv"), "runs": len(todo)})
+    else:
+        root.mkdir(parents=True, exist_ok=False)
+        todo = list(range(1, len(pairs) + 1))
+        m = {"run_id": run_id, "build_id": build_id, "runs": len(pairs), **(meta or {}),
+             "run_dir": str(root.resolve()), "repo": REPO_ROOT, "plan": plan_ids(pairs)}
+    meta_path = root / "meta.json"
+    meta_path.write_text(json.dumps(m, indent=1, default=str), encoding="utf-8")
     results = root / "results.jsonl"
+    stopped, stop_idx = "", 0
     with open(results, "a", encoding="utf-8") as f:
-        for idx, (carrier, mode) in enumerate(pairs, 1):
+        for n, idx in enumerate(todo, 1):
+            carrier, mode = pairs[idx - 1]
+            if stopped:
+                rec = _not_run(carrier, build_id, mode, run_id, idx, stopped)
+                f.write(json.dumps(rec, ensure_ascii=True, default=str) + "\n")
+                continue
             if progress:
-                progress(f"[{idx}/{len(pairs)}] {carrier['id']} mode={mode}")
-            rec = run_one(carrier=carrier, manifest_dir=manifest_dir, build_id=build_id, mode=mode, agent=agent,
-                          lab=lab, run_dir=root / "runs" / f"{idx:04d}-{mode}", run_id=run_id, idx=idx, opts=opts)
+                progress(f"[{idx}/{len(pairs)}] {carrier['id']} mode={mode}"
+                         + (f" (resume {n}/{len(todo)})" if resume else ""))
+            attempts: list[dict[str, Any]] = []
+            while True:
+                rec = run_one(carrier=carrier, manifest_dir=manifest_dir, build_id=build_id, mode=mode,
+                              agent=agent, lab=lab, run_dir=_fresh_dir(root / "runs", f"{idx:04d}-{mode}"),
+                              run_id=run_id, idx=idx, opts=opts)
+                if rec.get("status") != UNAVAILABLE:
+                    break
+                info = rec.get("unavailable") or {}
+                wait, why = unavailable_wait(info, len(attempts), opts, clock())
+                attempts.append({"reason": info.get("reason"), "reset_text": info.get("reset_text"),
+                                 "reset_at_iso": info.get("reset_at_iso"), "run_dir": rec.get("run_dir"),
+                                 "wait_s": None if wait is None else round(wait, 1), "why": why})
+                if wait is None:
+                    stopped, stop_idx = f"bench stopped at run {idx}: agent unavailable ({why})", idx
+                    break
+                if progress:
+                    progress(f"    agent unavailable ({why}): waiting {wait:.0f}s, then retrying run {idx}")
+                sleep(wait)
+            if attempts:
+                rec["unavailable_attempts"] = attempts
             f.write(json.dumps(rec, ensure_ascii=True, default=str) + "\n")
             f.flush()
             if progress:
                 progress(f"    status={rec.get('status')} elapsed={rec.get('elapsed_s')}s "
                          f"cleanup={'ok' if (rec.get('cleanup') or {}).get('ok') else rec.get('cleanup')}"
                          + _clean_note(rec.get("lab_clean")))
+                if stopped:
+                    progress(f"    {stopped}; the remaining runs are recorded as not_run "
+                             f"(re-run them with --resume {root})")
+    if stopped:
+        m["stopped"] = {"reason": stopped, "at": _dt.datetime.now(_dt.timezone.utc).isoformat(timespec="seconds"),
+                        "not_done": [i for i in todo if i >= stop_idx]}
+        meta_path.write_text(json.dumps(m, indent=1, default=str), encoding="utf-8")
     return results

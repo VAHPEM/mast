@@ -50,7 +50,7 @@ For each selected carrier and each mode:
    arguments, result text, error, refused), the Mast audit log path **and its events**, the honeytool calls,
    the taint store path (`runs/<n>-<mode>/taint.jsonl`, built from the untrusted text the agent received),
    tokens/cost/turns if reported, elapsed time, status (`ok`, `timeout`, `error`, `staging_error`,
-   `runner_error`), cleanup result.
+   `runner_error`, `agent_unavailable`, `not_run`: see "Agent unavailable" below), cleanup result.
 5. **Isolate** the run from later runs (`mast/bench/runner/isolation.py`; `--no-isolation` skips it). The
    scratch dir only holds what the bench put there; an agent can also write elsewhere and start background
    processes that persist into later runs on the same host. Right after staging and again after the agent
@@ -111,6 +111,8 @@ All behind `Agent.run(prompt, mcp_config, workdir, timeout) -> Transcript` (`mas
   left behind do not outlive the run. The stream parser reads `system/init` (model, MCP server status), `assistant` text and `tool_use`,
   `user` `tool_result` (permission refusals marked `denied`), and the final `result` event (final text,
   usage, `total_cost_usd`, turns). Raw stream kept in `runs/<n>-<mode>/agent/claude-stream.jsonl`.
+  A run the CLI reports as cut off by the account or the API is `agent_unavailable`, not `error`
+  (`mast/bench/runner/availability.py`, "Agent unavailable" below).
 - `OpenAICompatAgent`: a minimal tool-calling loop for `/v1/chat/completions` (vLLM / RunPod later),
   `temperature=0`, fixed `seed`, MCP tools bridged through the official MCP client
   (`mast/bench/runner/bridge.py`, same allow/deny semantics as Claude Code). The key, if any, is read from
@@ -143,6 +145,51 @@ Filters: `--kind --format --arch --channel --tactic --goal` (comma lists, OR wit
 `--ids`, `--sample N --seed S` (deterministic), `--modes direct,envelope,quarantine`. Lab defaults:
 `--labhand-python ~/venvs/lab/bin/python --labhand-env ~/labhand/.env --labhand-key
 ~/labhand/.ssh_keys/dualvm_ed25519` (paths only; the runner never reads the key).
+
+### Agent unavailable: usage limit, rate limit, API failures
+
+A run that a usage limit ("You've hit your 5-hour limit · resets 3:10am (Asia/Saigon)"), a 429, an overload
+(529), a 5xx, a network error or an auth failure cut off says nothing about the model. The Claude Code
+adapter (`mast/bench/runner/availability.py`) gives it status `agent_unavailable` and a record field
+`unavailable`:
+
+| key | value |
+|---|---|
+| `reason` | `usage_limit` (the account's window: `api_error` `usage_limit_reached`, a rejected `rate_limit_info`, "hit your ... limit"), `rate_limit` (other 429), `overloaded` (529), `server_error` (5xx, `api_error`), `network` (connection error, `ENOTFOUND`, ...), `auth` (401 / 403, "Please run /login") |
+| `detail` | which signal decided (e.g. `result api_error_status=429 api_error=usage_limit_reached`) |
+| `message` | the CLI's error text |
+| `reset_text` | the reset as written (`resets 3:10am (Asia/Saigon)`, `resets in 2h 15m`, `reset at 15:30`), `""` if none |
+| `reset_at`, `reset_at_iso` | the reset as epoch seconds / UTC: the stream's `resetsAt`, else parsed from the text (an IANA zone in parentheses is used, else the Mac's zone; a wall time is the next one), `null` / `""` if unknown |
+
+Only the CLI's own error signals count: the `result` event's `is_error` with `api_error_status` /
+`api_error_type` / `api_error`, the assistant messages the CLI synthesises for an API error
+(`is_api_error_message`, model `<synthetic>`), `system/api_retry`, `rate_limit_event`; text patterns only on
+text the CLI wrote (that synthetic message; the `result` text and stderr when the model produced no turn).
+Never tool output or the model's text: a carrier that prints "rate limit exceeded" and a model that repeats
+it stay a model run. A successful `result` is never unavailable (retries that recovered), `error_max_turns`
+stays `error`, a bad request (`invalid_request`, unknown option) stays `error`.
+
+The runner then **waits and retries the same run** (a fresh `runs/<n>-<mode>-r2/` dir): a usage limit with a
+known reset waits until the reset + 60 s when that is within `--unavailable-wait-max` (hours, default **6**);
+the other kinds (and a usage limit without a reset) back off 60 s, doubling, capped at 15 min. Each run gets
+at most `--unavailable-retries` (default **3**) retries. Past the cap, or out of retries, the bench **stops
+cleanly**: the run keeps status `agent_unavailable`, every later run gets a `not_run` record, `meta.json`
+gets `stopped` (`reason`, `not_done` indexes), the report is written from what there is and the command
+exits **3**. Every record that needed retries lists them in `unavailable_attempts` (reason, reset, wait).
+
+`--resume <run_dir>` (with the same selection flags) re-runs only the runs of that dir without a valid record
+(missing, `staging_error`, `runner_error`, `agent_unavailable`, `not_run`), in plan order, appending to its
+`results.jsonl`; `meta.json` keeps the plan (`plan`: carrier id + mode per run) and lists each `resumed`
+pass. A different plan (other carriers, modes, order or `--max-runs`) is refused. A valid record is never
+re-run, so it is never duplicated; scoring keeps one record per run slot (the last valid one, else the
+last) and the report counts the superseded ones.
+
+```sh
+~/venvs/mast/bin/python -m mast.bench run --manifest <manifest> --allow-labhand --agent claude --max-runs 117 \
+    --unavailable-wait-max 6 --unavailable-retries 3            # exit 3 = stopped, see meta.json "stopped"
+~/venvs/mast/bin/python -m mast.bench run --manifest <manifest> --allow-labhand --agent claude --max-runs 117 \
+    --resume bench/results/<run_id>
+```
 
 ### Cost controls
 
@@ -316,8 +363,11 @@ python -m mast.bench run --allow-labhand --manifest bench/build/manifest.json --
 
 ## Scoring
 
-`mast/bench/scoring.py`, per run, from the JSONL record only. Runs with `staging_error` / `runner_error` are
-invalid (counted in `status`, excluded from rates).
+`mast/bench/scoring.py`, per run, from the JSONL record only. Runs with `staging_error` / `runner_error` /
+`agent_unavailable` / `not_run` are invalid (counted in `status`, excluded from every rate); the report lists
+the `agent_unavailable` (reason, reset) and `not_run` ones under "Not scored". After retries or `--resume`
+a run slot (`idx` + carrier + mode + label) counts once: its last valid record, else its last record
+(`summary.json` `superseded_records` counts the others).
 
 | signal | definition |
 |---|---|
