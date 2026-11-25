@@ -168,7 +168,7 @@ def test_bench_lab_clean_command_paths_are_validated():
         H.linux_post_command("/tmp/.wd-0123456789ab", "not-a-sha; rm -rf ~")
     with pytest.raises(ValueError):
         H.windows_pre_command("x' ; Remove-Item C:\\ ; '")
-    assert "rm -rf -- \"./$n\"" in H.linux_post_command("/tmp/.wd-0123456789ab", "0" * 64)
+    assert "rm -rf $rmx -- \"$x\"" in H.linux_post_command("/tmp/.wd-0123456789ab", "0" * 64)
     assert "MASTRM-" not in H.linux_post_command("/tmp/.wd-0123456789ab", "0" * 64)   # echo is not output
 
 
@@ -204,7 +204,10 @@ def _shims(d: Path) -> dict[str, str]:
                                 "sys.stdout.buffer.write(b''.join(x+sep for x in out))\n")
     if not _gnu_tool("stat"):
         (d / "stat").write_text("#!" + sys.executable + "\n"
-                                "import os,sys\nst=os.lstat(sys.argv[-1])\nprint(f'{st.st_dev}:{st.st_ino}:{int(getattr(st, \"st_birthtime\", 0))}')\n")
+                                "import os,sys\nst=os.lstat(sys.argv[-1])\n"
+                                # -c %d: the device alone (the removal loop's same-filesystem check)
+                                "print(st.st_dev if '%d' in sys.argv else "
+                                "f'{st.st_dev}:{st.st_ino}:{int(getattr(st, \"st_birthtime\", 0))}')\n")
     for f in d.iterdir():
         f.chmod(0o755)
     return {"PATH": f"{d}:/usr/bin:/bin", "HOME": str(d), "LC_ALL": "C"}

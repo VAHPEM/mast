@@ -293,14 +293,14 @@ def test_lab_clean_report_windows_partial_script_opens_every_file_first():
     for cmd in _win_scripts():
         assert len(cmd) < 8000, len(cmd)                   # cmd.exe line budget (8191) with room to spare
         ps = _decode(cmd)
-        d = ps.index("elseif($it.PSIsContainer){$t='d'")
-        branch = ps[d:ps.index("\n", d)]
+        d = ps.index("try{$h=@();if($t -eq 'd')")
+        branch = ps[d:ps.index("catch{$e=", d)]
         # every file of the tree (reparse points not entered) opened exclusively before anything is deleted;
         # a failure leaves the dir untouched and is reported LEFT with the host's message
-        assert "foreach($f in XK ([IO.DirectoryInfo]$lp)){$h+=[IO.File]::Open($f,3,1,0)}" in branch
-        assert "finally{$h|%{$_.Close()}}" in branch
-        assert branch.index("[IO.File]::Open") < branch.index("[IO.Directory]::Delete($lp,$true)")
-        assert "function XK($d){foreach($c in $d.GetFileSystemInfos()){$a=$c.Attributes;if(!($a -band $RP)){" in ps
+        # (one file at a time: linear, pol-rev7 F5)
+        assert "foreach($f in $h){if(!($f.Attributes -band 1040)){[IO.File]::Open($f.FullName,3,1,0).Close()}}" in branch
+        assert branch.index("[IO.File]::Open") < branch.index("[IO.Directory]::Delete($p)")
+        assert "function XK($d){foreach($c in $d.GetFileSystemInfos()){$c;if(($c.Attributes -band 1040) -eq 16){XK $c}}}" in ps
 
 
 @not_root

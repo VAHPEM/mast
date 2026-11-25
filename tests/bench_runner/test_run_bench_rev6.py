@@ -170,7 +170,9 @@ def test_bench_rev6_f3_windows_removal_guards_aliases_and_uses_long_paths(which)
         assert bool(re.search(ps_re, n, re.I | re.S)) == bool(re.search(H.WIN_ALIAS, n, re.I | re.S)), n
     # every .NET delete goes through the \\?\ form of the path, never a normalised Win32 path
     assert re.findall(r"\[IO\.(?:File|Directory)\]::Delete\((\$\w+)", s) and \
-        set(re.findall(r"\[IO\.(?:File|Directory)\]::Delete\((\$\w+)", s)) == {"$lp"}
+        set(re.findall(r"\[IO\.(?:File|Directory)\]::Delete\((\$\w+)", s)) == {"$p"}
+    # $p: an item listed under the long path $lp (pol-rev7: children first, the entry itself last)
+    assert "XK ([IO.DirectoryInfo]$lp)" in s and "foreach($f in $h+[IO.FileInfo]$lp){$p=$f.FullName" in s
     assert "$lp=$lw+'\\'+$n" in s and "'\\\\?\\'+$wd" in s
 
 
@@ -270,7 +272,7 @@ def test_bench_rev6_f5_sweep_commands_use_the_tree_newest_mtime():
     for cmd in (H.linux_sweep_command(3600, True, "/tmp/.wd-0123456789ab"),
                 H.linux_sweep_command(3600, False, "/tmp/.wd-0123456789ab"),
                 H.linux_page_command("/tmp/.wd-0123456789ab", 1, 40)):
-        assert "find \"./$n\" -printf '%Ts\\n'" in cmd and "stat -c %Y" not in cmd
+        assert "find \"./$n\" -xdev -printf '%Ts\\n'" in cmd and "stat -c %Y" not in cmd
     for apply in (True, False):
         s = _ps_script(H.windows_sweep_command(3600, apply))
         assert "-Recurse" in s and "$t -lt $cut" in s and "LastWriteTimeUtc -lt $cut" not in s
