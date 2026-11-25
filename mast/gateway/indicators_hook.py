@@ -61,6 +61,22 @@ def partial(edge: list[FindingView] | None, n: int, err: str, cap: int) -> tuple
     return out, err
 
 
+MAXCHARS_RULE = "MAST-SCAN-MAXCHARS"
+
+
+def max_chars_gap(found: list[FindingView], n: int, max_chars: int) -> tuple[list[FindingView], str | None]:
+    """Fail closed on the part a scan does not reach (pol-rev8 F3, for both layers): a text
+    longer than ``max_chars`` is scanned on its first ``max_chars`` chars plus its last
+    EDGE_CHARS (when longer than 2 * EDGE_CHARS, the edge pass); the part between is reported as
+    one unscanned high finding (error ``max_chars``) instead of being shown unflagged."""
+    a, z = max_chars, (n - EDGE_CHARS if n > 2 * EDGE_CHARS else n)
+    if z <= a or any(f.family == UNSCANNED_FAMILY and f.offset <= a and f.offset + f.length >= z for f in found):
+        return found, None
+    out = sorted([*found, FindingView(MAXCHARS_RULE, UNSCANNED_FAMILY, a, z - a, "high")],
+                 key=lambda f: (f.offset, f.length, f.rule_id))
+    return out, "max_chars"
+
+
 def _shift(f: FindingView, d: int) -> FindingView:
     return FindingView(f.rule_id, f.family, f.offset + d, f.length, f.severity)
 

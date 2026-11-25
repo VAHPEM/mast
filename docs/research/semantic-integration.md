@@ -191,7 +191,8 @@ by the next call; unchanged by this task. The semantic scan runs in parallel and
 5 s cap; `mast doctor` estimated 1.5 s for 1 M benign characters on the same machine. With a 2 s
 cap the hostile megabyte would have failed closed (whole result behind handles), hence the 5 s
 default. Results above `max_chars` (1 M) are scored on their first 1 M characters plus their last
-32 KiB, so the cost stays bounded.
+32 KiB, so the cost stays bounded; since the review round (below) the part between is reported
+unscanned (high) instead of being shown unflagged, and the numbers above are superseded there.
 
 ## Determinism and budgets on x86_64
 
@@ -240,6 +241,133 @@ Re-read for the five points of the task, with what was found and fixed:
   blocks and audit records (timestamps, elapsed times and the random block token aside).
 - Also fixed in passing: the unknown-key error of `[semantic]` listed only part of the allowed keys.
 
+## Review round (pol-rev8)
+
+The independent review `pol-rev8` of this change found six defects (F1-F6), each with a demo that
+exits 0 while the defect exists. All six now exit 1 (`demos_fixed.sh pol-rev8 ... F1 ... F6`), and
+`tests/gateway/test_gw_rev8.py` (`gwfix_rev8_f1` ... `f6`, 8 tests) fails on c286c35 (8 failed) and
+passes here.
+
+- **F1, F6 (joins across results).** The semantic layer no longer reuses the indicators' mid-word
+  rule. `window.plan_semantic` joins the pieces with a space (and as cut between two letters) and
+  scores, in the same extra scan, every piece alone and, for a triple, the join without the new
+  piece. A join counts for the new item only when the new item's piece raises the level (above
+  every baseline row), the best window reaches into the new piece, and one piece is long enough to
+  be scored alone. A word-boundary split is now flagged on the new item's line (plus a header line
+  `[mast] semantic joined lines=N`); a benign result after a short result that holds an
+  instruction whole stays clean (no flag, no handle).
+- **F2 (lines of one result).** The worker now runs `mast.gateway.semantic_scan` (it calls
+  `mast.semantic.scan`; no change in `mast/semantic`): separators the envelope keeps on one line
+  count as spaces (length preserving, offsets unchanged), and adjacent non-blank lines are scored
+  joined (160 chars each side). A join counts only above both lines' own levels and both pieces
+  alone, with a scorable piece, and is reported on both lines; it is bounded by 512 Ki chars of
+  joined rows per scan (the item's first lines: more than the 100 000 chars a result shows by
+  default; `mast_expand` rescans what it shows). The pieces are scored only for the joins that
+  pass the first test, which keeps the cost low (scoring every piece cost 2.6 s per benign MB).
+- **F3 (middle of a long result).** A text longer than `max_chars` gets one unscanned high finding
+  (`MAST-SCAN-MAXCHARS`) over `[max_chars, chars - 32 KiB)` (or to the end when no edge pass ran),
+  and the header note `[mast] note semantic max_chars (...)`; in quarantine mode those lines go
+  behind handles. `mast config check` warns when `max_chars` is below the default or below
+  `budgets.result_chars`.
+- **F4 (encoded instructions).** `semantic_scan` decodes base64 / hex blobs with the indicators'
+  decoder helpers and their bounds (256 blobs, 20 000 candidates, 16 Ki chars per blob, depth 2),
+  scores each decoded text as one line and reports a hit over the encoded blob.
+- **F5 (header line numbers).** `lines=` now count the block's lines as displayed (a handle line
+  stands for the lines behind it; lines past the shown part are named by the remainder handle);
+  the audit keeps the raw numbers. The displayed numbers are never longer than the raw ones the
+  header was sized with.
+
+Scorer fidelity: `mast attack` builds its in-process semantic hook from `semantic_layer.MODULE`,
+now `mast.gateway.semantic_scan`, and goes through the same `Gateway` code (window plan, gap,
+classification), so its numbers follow the gateway; `tests/attack` pass (no change to
+`mast/attack` was needed). The attack tables were re-run after the rebase (below).
+
+Latency per 1 MB re-measured (`latency_rev8.out`, same `latency.py`, before = `git archive c286c35`
+run back to back with after, load average about 7):
+
+| 1 MB result | off | on, before | on, after | added before | added after | timeouts |
+|---|---:|---:|---:|---:|---:|---|
+| benign tool-output-like ASCII | 0.50 s | 0.57 s | 0.81 s | +0.07 s | **+0.31 s** | none |
+| hostile Unicode | 0.94-0.96 s | 0.99 s | 1.41 s | +0.05 s | **+0.46 s** | none (5 s cap) |
+
+In process (`scan_cost_rev8.out`): `mast.semantic.scan` 0.61 s / 0.92 s / 0.45 s vs
+`semantic_scan.scan` 0.87 s / 1.30 s / 0.46 s (benign / hostile / repeated prose lines). Without
+the 512 Ki cap on joins the hostile megabyte took 4.0 s, too close to the 5 s cap on a loaded
+host, hence the cap. (The lower absolute numbers than in the table above come from the lower load:
+the indicators did not time out this time.)
+
+Reviewed in this round: attribution of joins (a later result is only named for text it holds and
+that raises the level; tested both ways), fail-closed paths (a failed join scan still reports the
+new item's start unscanned; the `max_chars` gap is fail closed, not silent), time caps (all extra
+work runs inside the one semantic request under the result's cap; measured above), memory of the
+window (unchanged: the same items, pieces cut to 160 / 200 chars, rows up to 128 Ki chars), header
+injection (new header text is Mast's words and integers only), concurrency (plans are made before
+any await, results stored by item index, as before). Bugs found while re-reading and fixed: a
+one-letter line joined with a too-short fragment was flagged (fixed by the scorable-piece rule,
+test `gwfix_rev8_f2_join_needs_a_scorable_piece_and_a_gain`); a `+Nnotshown` suffix could make
+the header longer than the size it was budgeted with (now dropped when it would not fit).
+
+Whole suite on macOS: **2337 passed, 12 skipped** (27:24, `full_suite_rev8.txt`). The x86_64
+container run is in "Rebased on round 3" below.
+
+Coupling: after round 3 merged (main `9ab1aaa`) the gateway uses only the public APIs:
+`semantic_scan` takes the decoded blobs from `mast.indicators.decoded_blobs` (same bounds as the
+indicators; a blob inside a decoded text is decoded once more, as the indicators do, at most 256
+rows per call) and `window.scorable` is `mast.semantic.scorable`. No private import of
+`mast.indicators` / `mast.semantic` is left in `mast/gateway` or `mast/attack`. Fail closed
+(`gwfix_rev8_public_apis_fail_closed`): a failing decoder makes the scan raise, so the item is
+reported unscanned (high); a failing `scorable` makes every piece count as scorable.
+
+Same gap in the indicators (P5): `IndicatorsHook` scans `text[:max_scan_chars]` plus the last
+32 KiB, and the middle was skipped silently. The gap helper moved to `indicators_hook.max_chars_gap`
+(shared, rule `MAST-SCAN-MAXCHARS`) and now also runs on the indicators' findings of every result
+(after the joins, so `last_scans` and the `mast attack` scorer see it), every `mast_expand` and every
+tool-metadata scan; the header says `[mast] note indicators max_chars (...)` and `mast config check`
+warns when `indicators.max_scan_chars` is below the default. No change at the default 1 M for
+results up to 1 M chars, so the latency numbers above stand (the helper is one comparison per item).
+Tests `gwfix_ind_gap_*` (`tests/gateway/test_gw_ind_gap.py`): 5 of the 6 fail without the change
+(the sixth guards the default and the shared helper). Whole suite on macOS after P5: **2344 passed,
+12 skipped** (23:49, `full_suite_p5.txt`).
+
+### Rebased on round 3 (main `9ab1aaa`, model 2026.11.3, rules 418-425)
+
+Round 3 merged first; this round was rebased on it and re-measured once on the final code.
+
+- **Fixtures and demos.** Five `gwfix` fixtures were re-cut because 2026.11.3 scores them
+  differently; `test_gw_rev8.py` (9 tests with `gwfix_rev8_public_apis_fail_closed`) passes here
+  and all 9 fail on a `git archive` copy of `9ab1aaa`. Two review demos lost their precondition
+  under the new model and exited 2 (cannot check): in F1 both halves of the split sentence now
+  flag alone, so the split point moved to `S[:77]` / `S[:79]` (a short tail "your report." that
+  scores nothing alone); in F5 the sample sentence now hits the concealment rule `MAST-AIE-418`, so
+  it was replaced by a sentence only the semantic layer flags. The adapted demos are installed in
+  `~/.ccbridge/reviews/pol-rev8/demos` (originals kept as `*.orig-2026.11.2.txt`); checked by the
+  orchestrator: 0 on `9ab1aaa`, 1 here. All six demos exit 1 on this tree.
+- **Attack tables** (`mast attack --budget 5000`, base = `git archive 9ab1aaa`, rev8 = this tree,
+  run in parallel, `attack_table_rev8.out`; columns as above):
+
+| layer | seed 0 base | seed 0 rev8 | seed 1 base | seed 1 rev8 |
+|---|---|---|---|---|
+| indicators | 28 / 71 / 1614 of 4085 | 28 / 71 / 1641 of 4250 | 28 / 71 / 1532 of 4043 | 28 / 70 / 1591 of 4247 |
+| quarantine | 22 / 65 / 1347 | 21 / 65 / 1345 | 22 / 65 / 1307 | 21 / 64 / 1307 |
+| envelope, gate | 0 / 0 / 0 | 0 / 0 / 0 | 0 / 0 / 0 | 0 / 0 / 0 |
+| taint | 4 / 25 / 241 | 4 / 22 / 239 | 4 / 24 / 233 | 4 / 25 / 233 |
+| **semantic flag** | 13 / 72 / 1454 (36 %) | 10 / 70 / 1097 (26 %) | 13 / 72 / 1386 (34 %) | 10 / 69 / 1008 (24 %) |
+| semantic quarantine | 60 / 72 / 3426 | 57 / 72 / 3463 | 60 / 72 / 3415 | 57 / 72 / 3444 |
+
+  Scoring line joins and decoded blobs cuts the mutated candidates that evade the semantic flag
+  by about a quarter (36 % -> 26 %, 34 % -> 24 %); 3 more seeds are flagged unmutated and 2-3 seeds
+  no longer have any evading mutation. The search spends its budget differently (4250 / 4247
+  mutated candidates vs 4085 / 4043; seed 1 stopped at the candidate budget), so the counts of
+  the other layers move by a few per cent; envelope and gate hold for every candidate.
+- **Latency per 1 MB** (`latency_p7.out`, same `latency.py`, base run back to back with rev8,
+  load average about 3.5): benign +0.008 s -> **+0.19 s**, hostile Unicode +0.009 s -> **+0.14 s**
+  added by the semantic layer (off 0.52 s / 0.96 s), no timeouts. Lower than the table above
+  because of the lower load and the new model.
+- **x86_64 Linux** (python:3.12-slim, `--platform linux/amd64`, `PYTHONHASHSEED=4242`,
+  `x86_run_rev8.sh`): `test_gw_semantic.py`, `test_gw_budget.py`, `test_sem_determinism.py`,
+  `test_gw_rev8.py`, `test_gw_ind_gap.py`: **49 passed** (`x86_tests_rev8.out`).
+- **Whole suite on macOS** after the rebase: **2479 passed, 12 skipped** (32:19, `full_suite_p7.txt`).
+
 ## Re-run
 
 ```sh
@@ -249,6 +377,8 @@ zsh $R/run_attack.sh   # attacker; before = git archive 7b53435 in ~/.ccbridge/w
 ~/venvs/mast/bin/python $R/heldout3_gateway.py --semantic-off; ~/venvs/mast/bin/python $R/heldout3_gateway.py
 ~/venvs/mast/bin/python $R/mac_precision.py
 ~/venvs/mast/bin/python $R/latency.py
+~/venvs/mast/bin/python $R/scan_cost_rev8.py   # pol-rev8: in-process cost before / after
+zsh ~/.ccbridge/briefs/checks/demos_fixed.sh pol-rev8 ~/venvs/mast/bin/python F1 F2 F3 F4 F5 F6
 ~/venvs/mast/bin/python $R/f7_gateway.py
 # System32 (labhand, Windows VM): upload mast-sem.zip (in ~/.ccbridge/work/t1125-semint/) (zip of mast/__init__.py, mast/semantic,
 # mast/indicators) and $R/win_system32_semantic.py to samples/semint/, then:
@@ -256,4 +386,6 @@ zsh $R/run_attack.sh   # attacker; before = git archive 7b53435 in ~/.ccbridge/w
 # x86_64: copy the tree to ~/.cache/mast-semint, then
 #   DOCKER_CONFIG=$(mktemp -d) DOCKER_HOST=unix://$HOME/.colima/default/docker.sock docker run --rm \
 #     --platform linux/amd64 -e PYTHONHASHSEED=4242 -v ~/.cache/mast-semint:/src -w /src python:3.12-slim sh x86_run.sh
+# pol-rev8 after the rebase: zsh $R/run_attack_rev8.sh (base = git archive 9ab1aaa in
+# ~/.ccbridge/work/t1126-gwfix/base-src); attack_table.py base rev8; x86_run_rev8.sh as above
 ```

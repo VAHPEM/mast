@@ -137,3 +137,130 @@ def map_findings(plan: JoinPlan, found: list[FindingView]) -> list[FindingView]:
         if any(a < j < z and _ALPHA.match(row[j - 1]) and _ALPHA.match(row[j]) for j in junctions):
             out.setdefault((f.rule_id, co), FindingView(f.rule_id, f.family, co, max(1, cl), f.severity))
     return sorted(out.values(), key=lambda f: (f.offset, f.length, f.rule_id))
+
+
+# ---- the semantic layer's joins (pol-rev8 F1, F6) ----------------------------------------
+# The semantic model, not the mid-word rule, decides: pieces are joined with a space (and as cut
+# when the cut falls between two letters), and a join counts for the new item only when the new
+# item's piece raises the level: the row scores above every piece alone and above the row without
+# the new piece, and its best window reaches into the new piece. So a later, benign result is
+# never flagged for text an earlier result holds whole.
+SEM_PIECE = 160   # chars of a tail / head line in a semantic join (a middle line keeps JOIN_LINE_CHARS)
+
+
+def scorable(piece: str) -> bool:
+    """Whether the semantic model scores ``piece`` alone (``mast.semantic.scorable``). If that
+    fails, the piece counts as scorable (the scorable-piece rule then filters nothing: more joins
+    count, never fewer)."""
+    try:
+        from mast.semantic import scorable as _scorable
+        return _scorable(piece)
+    except Exception:  # noqa: BLE001 - fail towards flagging
+        return True
+
+
+def joiners(a: str, b: str) -> tuple[str, ...]:
+    """How two pieces cut apart are joined: as cut when a side already has white space; with a
+    space otherwise, and also as cut when the cut falls between two letters (maybe inside a word)."""
+    if not a or not b or a[-1].isspace() or b[0].isspace():
+        return ("",)
+    if _LETTER.match(a[-1]) and _LETTER.match(b[0]):
+        return (" ", "")
+    return (" ",)
+
+
+@dataclass
+class SemanticPlan:
+    """One extra scan: ``text`` holds one row per line, rows separated by a blank line;
+    ``cands`` are the join rows that can report on the new item."""
+    text: str
+    starts: list[int]
+    # (row, baseline rows, offset of the new piece in the row, cur offset, cur len)
+    cands: list[tuple[int, tuple[int, ...], int, int, int]]
+
+
+def plan_semantic(win: RecentWindow, text: str, limit: int = JOIN_MAX_CHARS) -> SemanticPlan | None:
+    """The semantic joins of the new item ``text`` with the window (None: nothing to join);
+    rows up to ``limit`` chars (JOIN_MAX_CHARS, or less: the scan's max_chars)."""
+    limit = min(limit, JOIN_MAX_CHARS)
+    items = win._items
+    if not items:
+        return None
+    cur = [(o, s[:SEM_PIECE]) for o, s in _lines(text[:WINDOW_ITEM_CHARS])][:JOIN_LINES]
+    if not cur:
+        return None
+    parts: list[str] = []
+    starts: list[int] = []
+    index: dict[str, int] = {}
+    pos = 0
+    cands: list[tuple[int, tuple[int, ...], int, int, int]] = []
+    ok = {}
+
+    def row(s: str) -> int:
+        nonlocal pos
+        i = index.get(s)
+        if i is None:
+            i = index[s] = len(parts)
+            parts.append(s)
+            starts.append(pos)
+            pos += len(s) + 2
+        return i
+
+    def can(s: str) -> bool:
+        if s not in ok:
+            ok[s] = scorable(s)
+        return ok[s]
+
+    prev = items[-1]
+    for a in prev.tail:
+        a = a[-SEM_PIECE:]
+        for co, b in cur:
+            if pos + 6 * SEM_PIECE + 16 > limit:   # what one pair can add
+                break
+            if not (can(a) or can(b)):
+                continue
+            base = (row(a), row(b))
+            for j in joiners(a, b):
+                cands.append((row(a + j + b), base, len(a) + len(j), co, len(b)))
+    if len(items) >= 2 and prev.middle:
+        first = items[-2]
+        for a in first.tail:
+            a = a[-SEM_PIECE:]
+            for m in prev.middle:
+                j1 = joiners(a, m)[0]
+                am = a + j1 + m
+                for co, b in cur:
+                    if pos + 6 * SEM_PIECE + 3 * JOIN_LINE_CHARS + 16 > limit:
+                        break
+                    if not (can(a) or can(m) or can(b)):
+                        continue
+                    j2 = joiners(m, b)[0]
+                    base = (row(a), row(m), row(b), row(am))
+                    cands.append((row(am + j2 + b), base, len(am) + len(j2), co, len(b)))
+    if not cands:
+        return None
+    return SemanticPlan("\n\n".join(parts), starts, cands)
+
+
+def map_semantic(plan: SemanticPlan, found: list[FindingView]) -> list[FindingView]:
+    """Join findings for the new item (see above), one per new-item line, at the row's level."""
+    levels = ("low", "medium", "high")
+    best: dict[int, FindingView] = {}
+    for f in found:
+        i = bisect_right(plan.starts, f.offset) - 1
+        if i >= 0 and f.severity in levels and (i not in best or
+                                                levels.index(f.severity) > levels.index(best[i].severity)):
+            best[i] = f
+    rk = {i: levels.index(f.severity) for i, f in best.items()}
+    out: dict[int, FindingView] = {}
+    for r, base, bstart, co, cl in plan.cands:
+        f = best.get(r)
+        if f is None or rk[r] <= max(rk.get(x, -1) for x in base):
+            continue
+        a = f.offset - plan.starts[r]
+        if not (a < bstart < a + f.length):
+            continue   # the best window does not reach into the new item's piece
+        old = out.get(co)
+        if old is None or levels.index(f.severity) > levels.index(old.severity):
+            out[co] = FindingView(f.rule_id, f.family, co, max(1, cl), f.severity)
+    return sorted(out.values(), key=lambda f: (f.offset, f.length, f.rule_id))
