@@ -9,8 +9,9 @@ Python >= 3.11, one dependency `mcp>=1.7,<3` (both SDK lines; the seam is `mast/
 
 ## Map (read this before exploring)
 
-- `mast/` top level: `cli.py` (`mast --version | serve | config check | rules export | pins show | redact hash | bench`), `policy.py` (policy
-  TOML -> validated settings), `envelope.py` (envelope + escaping, pure functions), `audit.py` (JSONL audit log).
+- `mast/` top level: `cli.py` (`mast --version | serve | doctor | config check | rules export | pins show | redact hash | bench`),
+  `policy.py` (policy TOML -> settings), `envelope.py` (envelope + escaping), `audit.py` (JSONL audit log),
+  `doctor.py` (read-only checks), `demo.py` (`examples/demo/`).
 - `mast/gateway/`: `server.py` (`mast serve`), `core.py` (tool table, channels, envelope/quarantine/budgets,
   gate, audit), `gate.py` (`CallContext`, `Decision`, default gate), `handles.py` (quarantine handles),
   `indicators_hook.py` + `scan_worker.py` (scans in a worker process with a time cap), `compat.py` (SDK seam),
@@ -40,7 +41,8 @@ Python >= 3.11, one dependency `mcp>=1.7,<3` (both SDK lines; the seam is `mast/
 - `docs/`: one doc per area (below), `docs/ATTACKER-PLAYBOOK.md` (tactics A1-A16, goals), `docs/research/`
   (prior art, live smoke). `examples/policy-labhand.toml`: complete policy.
 - Product: `README.md`, `docs/THREAT-MODEL.md`, `docs/INTEGRATIONS.md` (commands run by `tests/test_docs_commands.py`),
-  CI in .github/workflows/ci.yml (`tests/test_ci_workflow.py`), package data in `pyproject.toml` (`tests/test_packaging.py`).
+  CI in .github/workflows/ci.yml (`tests/test_ci_workflow.py`), package data in `pyproject.toml` + `MANIFEST.in`
+  (`tests/test_packaging.py`), `tests/test_release_*.py`.
 
 ## Contracts (summaries; the doc is authoritative, read only the section you need)
 
@@ -93,9 +95,8 @@ H=$(mktemp -d) && env HOME=$H RUSTUP_HOME=$HOME/.rustup CARGO_HOME=$HOME/.cargo 
 ```
 
 Use an empty HOME so tests never touch `~/.mast`; keep `RUSTUP_HOME`/`CARGO_HOME` on the real ones, else the
-rust carrier builds in `tests/bench_carriers/test_car_rust_carrier.py` error (rustup finds no toolchain). The whole suite takes about 12 minutes (measured 2026-11-24; each gateway session compiles the rules, ~3 s; more
-with parallel workers, where the indicator ReDoS timing tests can fail): run it once at the end, targeted
-files / `-k` while iterating. Tests need no lab and no network (agents are scripted or stubbed).
+rust carrier builds in `tests/bench_carriers/test_car_rust_carrier.py` fail (no toolchain). The whole suite takes about 12 minutes (rules compile ~3 s per gateway session; parallel workers can fail
+the ReDoS timing tests): run it once at the end, targeted files / `-k` while iterating. No lab, no network.
 
 ## Write sets (who owns what when workers run in parallel)
 

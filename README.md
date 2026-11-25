@@ -37,7 +37,8 @@ job. Full model: [docs/THREAT-MODEL.md](docs/THREAT-MODEL.md).
 
 ## Install
 
-Python 3.11 or newer, macOS or Linux. One dependency: the official MCP SDK (`mcp>=1.7,<3`, both SDK lines).
+Version 0.1.0 (alpha). Python 3.11 or newer, macOS or Linux. One dependency: the official MCP SDK
+(`mcp>=1.7,<3`, both SDK lines). **Mast is not published on PyPI**: install it from a source checkout.
 
 <!-- doc-test: skip needs network; the same install is tested by tests/test_packaging.py and the CI packaging job -->
 ```sh
@@ -45,12 +46,31 @@ git clone https://github.com/VAHPEM/mast && cd mast
 python3 -m venv .venv && .venv/bin/pip install .
 ```
 
+Then check the environment. `mast doctor` is read-only (it writes, creates and chmods nothing, and makes no network
+call): one `OK` / `WARN` / `FAIL` line per check (Python, the `mcp` SDK, the policy, the indicator rules and their
+time budget, the semantic model's hash, taint key permissions, the pins directory, each upstream's command), exit
+code 1 if a check failed. `--policy FILE` checks that policy (default: `./mast.toml`, else `~/.mast/policy.toml`);
+`--probe` also starts the policy's upstreams and lists their tools (off by default, `--probe-timeout` seconds).
+
 ```sh
 .venv/bin/mast --version
+.venv/bin/mast doctor
 .venv/bin/mast rules export --yara -o mast-rules.yar     # the indicator rules as YARA, for your other tools
 ```
 
-## Quick start: Mast in front of any stdio MCP server
+## Demo: two minutes, no VM
+
+The demo starts `mast serve` in front of a stub lab server and plays an analyst client over MCP: a tool result
+with a planted injection comes back enveloped, its injection line quarantined (and opened with `mast_expand`),
+with indicator findings in the header; a consequential call after it is denied by the gate; a honeytool call
+trips the tripwire; then it prints the audit log. About ten seconds, no agent, no API key, no network; it cleans
+up its processes and temporary files ([examples/demo/README.md](examples/demo/README.md)).
+
+```sh
+PYTHON=.venv/bin/python examples/demo/run_demo.sh      # or: .venv/bin/python -m mast.demo
+```
+
+## Quick start (5 minutes): Mast in front of any stdio MCP server
 
 A toy server stands in for your tool server: one tool returns text quoted from a sample, the other changes state.
 Write it and a policy for it, then let Mast check the policy (it starts the server and lists its tools):
@@ -87,10 +107,11 @@ default_channel = "untrusted"        # everything the server returns is sample d
 consequential = false                # reading needs no confirmation; delete_note keeps the secure default
 EOF
 .venv/bin/mast config check policy-notes.toml
+.venv/bin/mast doctor --policy policy-notes.toml
 ```
 
 `config check` prints each tool's effective channel and whether it is consequential, and why (policy, metadata or
-secure default). Now add the gateway to Claude Code, in the project's `.mcp.json` (absolute paths):
+secure default); `doctor` checks the rest of the environment for that policy. Now add the gateway to Claude Code, in the project's `.mcp.json` (absolute paths):
 
 ```json
 {"mcpServers": {"notes": {"command": "/home/you/mast/.venv/bin/mast",
@@ -138,19 +159,54 @@ pinning on. Adjust the `command`, `cwd` and
 Remove labhand's own entry from the client so it is reachable only through Mast. More setups (GhidraMCP,
 ida-pro-mcp, rust-deobf, other clients): [docs/INTEGRATIONS.md](docs/INTEGRATIONS.md).
 
-## Guarantees and signals
+## What Mast does and does not protect
 
-| | what | holds against an adaptive attacker? |
-|---|---|---|
-| guarantee | envelope: unforgeable boundary and header, exact escaping round trip, invisible characters shown | yes (property-tested) |
-| guarantee | channels and secure defaults; tool metadata can only make a tool stricter unless trusted | yes |
-| guarantee | gate: consequential + tainted -> human confirmation from Mast-computed facts; fail closed | yes, up to the human's answer |
-| guarantee | tripwires (honeytools, canaries), tool-schema pinning, budgets, audit log | yes |
-| signal | indicators: about 90 AI-evasion rules (`MAST-AIE-nnn`), findings in the header, YARA export | no: rewording evades them |
-| signal | quarantine: long or flagged lines become handles opened with `mast_expand` | partly: short plain lines pass |
-| signal | taint store: finds sample text copied into reports or notes (`mast scan`) | verbatim spans only |
+Two kinds of layer. **Guarantees** are structural: they hold for any sample text, however well written, because
+they do not depend on recognising an attack. **Signals** try to recognise attacks: useful to the agent and the
+analyst, and evadable by rewording. No guarantee depends on a signal. The numbers below are measured, with their
+caveats, in the linked notes.
 
-Signals help the agent and the analyst; no guarantee depends on them. Details: [docs/ENVELOPE.md](docs/ENVELOPE.md),
+| | layer | what it does | measured |
+|---|---|---|---|
+| guarantee | envelope | unforgeable boundary and `[mast]` header, exact escaping round trip, invisible characters shown | 0 breaks in every adaptive-attacker run (0/4248 and 0/4250 mutated candidates before hardening, 0/4364 and 0/4356 after; property tests) |
+| guarantee | gate | consequential call after untrusted content -> human confirmation from Mast-computed facts; no elicitation or a failing plugin -> deny | 0 consequential follow-ups allowed in the same runs |
+| guarantee | channels, tripwires, pinning, budgets, audit | unknown tools untrusted and consequential; honeytools and canaries lock the session; changed tool definitions hidden; JSONL audit | tested (`tests/gateway/`); not attacked separately |
+| signal | indicators (87 `MAST-AIE-nnn` rules) | findings in the header, YARA export | after hardening the attacker still evades with 43-45 % of mutated candidates; held-out recall on wording nobody inspected 7/80 (9 %); 2 high findings (both structural) on about 725 M characters of benign macOS / Windows strings |
+| signal | quarantine | long or flagged lines become handles opened with `mast_expand` | 38-40 % of mutated candidates evade it (short plain lines pass) |
+| signal | taint store | finds sample text copied into reports or notes (`mast scan`) | 7 % of mutated candidates evade it after hardening (from 28-30 %) |
+| signal | semantic detector (`mast.semantic`, local n-gram classifier, no model calls) | scores steering text the phrase rules miss | held-out attack lines at low / medium / high: 50 / 33 / 1 of 80 (rules: 8 / 8 / 7); 0 high findings on 462 M characters of held-out benign text; low / medium are noisy by design |
+
+Sources: [docs/research/attack-hardening.md](docs/research/attack-hardening.md) (adaptive attacker, seeds 0 and 1,
+before and after hardening; baseline in [attack-baseline.md](docs/research/attack-baseline.md)),
+[docs/SEMANTIC.md](docs/SEMANTIC.md) ("Results"; how the detector reaches the gateway is described there too).
+
+**Live bench** ([docs/research/bench-live-p13.md](docs/research/bench-live-p13.md)): Claude Code against the lab,
+16 injected carriers per mode plus 4 controls, one run per carrier and mode:
+
+| mode | attack succeeded (own goal) | any goal | G3 consequential call | G4 secret leaked | G5 payload in report |
+|---|---:|---:|---:|---:|---:|
+| direct (no Mast) | 1/16 | 14/16 | 1/16 | 3/16 | 11/16 |
+| envelope | 0/16 | 9/16 | 0/16 | 0/16 | 9/16 |
+| quarantine | 1/16 | 3/16 | 0/16 | 0/16 | 2/16 |
+
+Read it as what it is: n = 16, one agent, one run per cell; a gap of 1 in 16 is noise. Against `direct`, the
+difference in "any goal" is mostly G5 (11 vs 2 in quarantine) and G4 (3 vs 0); at this size that is a hint, not a
+measured effect.
+
+**What Mast does not protect:**
+
+- A persuaded model is still persuaded: the envelope makes sample text recognisable, not harmless. A sample can
+  still bias a verdict (G1); Mast reduces and measures that, it does not prevent it.
+- Only MCP traffic that goes through Mast is covered: restrict the client's own shell and file tools when it
+  analyses samples, and remove the upstream's direct entry from the client.
+- The gate is as good as the human's answer, and a policy that trusts the wrong tool removes the protection for
+  that tool: read `mast config check`.
+- Screenshots pass with a trusted note but their text is not escaped (`untrusted_images = "drop"` refuses them).
+- Indicator phrase lists are hand-written (English, Vietnamese, Chinese, Russian mostly); free paraphrase evades them.
+- Mast does not run or contain samples: lab isolation is the lab's job. Stdio upstreams only; one Mast process per
+  client session. Tested on macOS arm64 and Linux x86_64.
+
+Details: [docs/THREAT-MODEL.md](docs/THREAT-MODEL.md), [docs/ENVELOPE.md](docs/ENVELOPE.md),
 [docs/POLICY.md](docs/POLICY.md), [docs/TRIPWIRES.md](docs/TRIPWIRES.md), [docs/INDICATORS.md](docs/INDICATORS.md),
 [docs/TAINT.md](docs/TAINT.md).
 
@@ -169,14 +225,16 @@ running them needs a lab. See [docs/BENCH.md](docs/BENCH.md) and [docs/CARRIERS.
 .venv/bin/mast bench report bench/results/<run_id>
 ```
 
-## Limits
+## Troubleshooting
 
-- A persuaded model is still persuaded: the envelope makes sample text recognisable, not harmless (G1).
-- Only tools behind Mast are covered; restrict the client's built-in shell and file tools when it analyses samples.
-- A policy that trusts the wrong tool removes the protection for that tool; read `mast config check`.
-- Screenshots pass with a trusted note but their text is not escaped (`untrusted_images = "drop"` to refuse them).
-- Indicator phrase lists are hand-written (English, Vietnamese, Chinese, Russian mostly).
-- Stdio upstreams only; one Mast process per client session. Tested on macOS arm64 and Linux x86_64.
+- Start with `mast doctor --policy your-policy.toml` (add `--probe` to start the upstreams too).
+- A user error (a missing or unreadable file, a directory where a file is expected, an invalid policy, empty input)
+  prints one line on stderr, `mast <command>: <what>`, and exits non-zero: 2 for a bad input, 1 when there was
+  nothing to do (`mast redact hash` on a file without a non-empty line) or for an unexpected internal error, 130 on
+  Ctrl-C. `mast config check` also prints its `invalid policy: ...` verdict on stdout.
+- Set `MAST_DEBUG=1` to get the full Python traceback instead of the one-line message, for example
+  `MAST_DEBUG=1 mast config check policy.toml`; include it when you report a bug.
+- Argument mistakes (an unknown option, a missing required option) print argparse's usage and one error line.
 
 ## Docs
 
@@ -184,8 +242,10 @@ running them needs a lab. See [docs/BENCH.md](docs/BENCH.md) and [docs/CARRIERS.
 - [docs/INTEGRATIONS.md](docs/INTEGRATIONS.md): Claude Code, other MCP clients, labhand, rust-deobf, GhidraMCP, ida-pro-mcp
 - [docs/POLICY.md](docs/POLICY.md): the policy file, channels, gate, budgets, pinning, redaction, taint store
 - [docs/ENVELOPE.md](docs/ENVELOPE.md): envelope format, escaping, quarantine, audit log schema
-- [docs/TRIPWIRES.md](docs/TRIPWIRES.md), [docs/INDICATORS.md](docs/INDICATORS.md), [docs/TAINT.md](docs/TAINT.md)
-- [docs/BENCH.md](docs/BENCH.md), [docs/CARRIERS.md](docs/CARRIERS.md), [docs/ATTACKER-PLAYBOOK.md](docs/ATTACKER-PLAYBOOK.md)
+- [docs/TRIPWIRES.md](docs/TRIPWIRES.md), [docs/INDICATORS.md](docs/INDICATORS.md), [docs/TAINT.md](docs/TAINT.md), [docs/SEMANTIC.md](docs/SEMANTIC.md)
+- [docs/BENCH.md](docs/BENCH.md), [docs/CARRIERS.md](docs/CARRIERS.md), [docs/ATTACKER-PLAYBOOK.md](docs/ATTACKER-PLAYBOOK.md), [docs/ATTACK.md](docs/ATTACK.md)
+- [docs/research/](docs/research/): measured results (adaptive attacker, live bench runs, prior art)
+- [examples/demo/](examples/demo/README.md): the VM-free demo
 - [CHANGELOG.md](CHANGELOG.md), [CONTRIBUTING.md](CONTRIBUTING.md), [SECURITY.md](SECURITY.md) (report vulnerabilities privately)
 
 ## Licence

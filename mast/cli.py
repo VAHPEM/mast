@@ -1,14 +1,77 @@
-"""Command line: ``mast --version | serve | run | config check | rules export | pins | taint | scan | redact | bench | attack``."""
+"""Command line: ``mast --version | serve | run | doctor | config check | rules export | pins | taint | scan | redact | bench | attack``."""
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 
 from mast import __version__
 
+# User errors (a missing / unreadable file, a bad policy, empty input) print one line on stderr and exit non-zero;
+# MAST_DEBUG=1 shows the traceback instead (README, "Troubleshooting").
+EXIT_USAGE = 2
+EXIT_INTERNAL = 1
+EXIT_INTERRUPTED = 130
+
+
+class UserError(Exception):
+    """A mistake in the command's input: reported as one line, exit code 2."""
+
+
+def _debug() -> bool:
+    return os.environ.get("MAST_DEBUG", "").strip() not in ("", "0")
+
+
+class _StdoutClosed(Exception):
+    """Our stdout's reader went away (``mast ... | head``): exit quietly."""
+
+
+def _write_stdout(text: str) -> None:
+    """Write command output; a broken pipe on stdout becomes _StdoutClosed (never confused with a child's pipe)."""
+    try:
+        sys.stdout.write(text)
+        sys.stdout.flush()
+    except BrokenPipeError:
+        raise _StdoutClosed() from None
+
+
+def _os_error_text(e: OSError) -> str:
+    """``<path>: <reason>`` for file errors (no errno prefix, no Python repr)."""
+    reason = e.strerror or str(e) or type(e).__name__
+    names = [n for n in (e.filename, e.filename2) if n is not None]
+    return ": ".join([*(os.fsdecode(n) for n in names), reason])
+
+
+def _read_text_input(path: str) -> str:
+    """Read a text file argument ("-" = stdin); every failure becomes a one-line UserError."""
+    if path == "-":
+        return sys.stdin.read()
+    if os.path.isdir(path):
+        raise UserError(f"{path}: is a directory, expected a text file")
+    try:
+        with open(path, encoding="utf-8", errors="surrogateescape") as f:
+            return f.read()
+    except OSError as e:
+        raise UserError(_os_error_text(e)) from None
+
+
+def _check_readable_file(path: str, what: str) -> None:
+    """A missing, unreadable or non-regular file argument -> UserError (before a loader turns it into a traceback)."""
+    p = os.path.expanduser(path)
+    if not os.path.exists(p):
+        raise UserError(f"{what} not found: {path}")
+    if os.path.isdir(p):
+        raise UserError(f"{path}: is a directory, expected a {what}")
+    try:
+        with open(p, "rb"):
+            pass
+    except OSError as e:
+        raise UserError(f"{what} {_os_error_text(e)}") from None
+
 
 def _cmd_serve(a: argparse.Namespace) -> int:
     from mast.policy import PolicyError, load_policy
+    _check_readable_file(a.config, "policy file")
     try:
         policy = load_policy(a.config)
     except PolicyError as e:
@@ -19,7 +82,10 @@ def _cmd_serve(a: argparse.Namespace) -> int:
         from mast.gateway.redact import load_redact_file
         try:
             extra += load_redact_file(f)
-        except (OSError, ValueError) as e:
+        except OSError as e:
+            print(f"mast: --redact-file: {_os_error_text(e)}", file=sys.stderr)
+            return 2
+        except ValueError as e:
             print(f"mast: --redact-file: {e}", file=sys.stderr)
             return 2
     from mast.gateway.server import run
@@ -34,9 +100,13 @@ def _cmd_serve(a: argparse.Namespace) -> int:
 def _pin_store(a: argparse.Namespace):
     from mast.gateway.pins import PinStore
     if a.dir:
+        d = os.path.expanduser(a.dir)
+        if os.path.exists(d) and not os.path.isdir(d):
+            raise UserError(f"{a.dir}: not a directory (--dir is the pins directory)")
         return PinStore(a.dir)
     if a.config:
         from mast.policy import load_policy
+        _check_readable_file(a.config, "policy file")
         return PinStore(load_policy(a.config).pins_dir)
     return PinStore("~/.mast/pins")
 
@@ -97,18 +167,24 @@ def _cmd_pins(a: argparse.Namespace) -> int:
             what = f"tool {a.tool}" if a.tool else "all pins"
             print(f"{a.upstream}: {what} {'removed' if done else 'not found'}")
             return 0 if done else 1
-    except (PinError, PolicyError, OSError) as e:
+    except (PinError, PolicyError, UserError) as e:
         print(f"mast pins: {e}", file=sys.stderr)
+        return 2
+    except OSError as e:
+        print(f"mast pins: {_os_error_text(e)}", file=sys.stderr)
         return 2
     return 2
 
 
 def _cmd_redact_hash(a: argparse.Namespace) -> int:
     from mast.gateway.redact import hashes_of
-    data = open(a.file, encoding="utf-8", errors="surrogateescape").read() if a.file != "-" else sys.stdin.read()
+    data = _read_text_input(a.file)
     from mast.envelope import escape_line
-    for h, line in hashes_of(data.split("\n")):
-        print(f"{h}  {escape_line(line)[:120]}")
+    rows = hashes_of(data.split("\n"))
+    if not rows:
+        print(f"mast redact hash: {'stdin' if a.file == '-' else a.file}: no non-empty line to hash", file=sys.stderr)
+        return 1
+    _write_stdout("".join(f"{h}  {escape_line(line)[:120]}\n" for h, line in rows))
     return 0
 
 
@@ -119,10 +195,12 @@ def _cmd_config_check(a: argparse.Namespace) -> int:
     from mast.gateway.gate import GateLoadError
     from mast.policy import PolicyError, load_policy
 
+    _check_readable_file(a.toml, "policy file")
     try:
         policy = load_policy(a.toml)
     except PolicyError as e:
-        print(f"invalid policy: {e}")
+        print(f"invalid policy: {e}")   # the check's verdict: stdout, like the OK report
+        print(f"mast config check: invalid policy: {' '.join(str(e).split())}", file=sys.stderr)
         return 2
     print(f"policy {policy.source}: OK (mode={policy.mode}, prefix={'on' if policy.use_prefix else 'off'}, "
           f"untrusted_images={policy.untrusted_images}, keep_structured={str(policy.keep_structured).lower()})")
@@ -218,12 +296,26 @@ def _cmd_rules_export(a: argparse.Namespace) -> int:
         return 3
     text = export_yara()
     if a.output:
-        with open(a.output, "w", encoding="utf-8") as f:
-            f.write(text)
+        if os.path.isdir(a.output):
+            raise UserError(f"{a.output}: is a directory, expected an output file")
+        try:
+            with open(a.output, "w", encoding="utf-8") as f:
+                f.write(text)
+        except OSError as e:
+            raise UserError(_os_error_text(e)) from None
         print(f"wrote {a.output}", file=sys.stderr)
     else:
-        sys.stdout.write(text)
+        _write_stdout(text)
     return 0
+
+
+def _cmd_doctor(a: argparse.Namespace) -> int:
+    from mast.doctor import run_doctor
+    if a.policy:
+        _check_readable_file(a.policy, "policy file")
+    if a.probe_timeout <= 0:
+        raise UserError("--probe-timeout must be positive")
+    return run_doctor(a.policy, probe=a.probe, probe_timeout=a.probe_timeout)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -269,6 +361,13 @@ def build_parser() -> argparse.ArgumentParser:
                                        "(starts the upstreams)")
     cc.add_argument("toml")
     cc.set_defaults(fn=_cmd_config_check)
+    dr = sub.add_parser("doctor", help="read-only environment check: OK / WARN / FAIL lines, exit 1 on a FAIL")
+    dr.add_argument("--policy", help="policy TOML file (default: ./mast.toml, else ~/.mast/policy.toml)")
+    dr.add_argument("--probe", action="store_true",
+                    help="also start the policy's upstreams and list their tools (off by default)")
+    dr.add_argument("--probe-timeout", type=float, default=30.0, metavar="SECONDS",
+                    help="time limit of --probe (default 30)")
+    dr.set_defaults(fn=_cmd_doctor)
     r = sub.add_parser("rules", help="indicator rules")
     rsub = r.add_subparsers(dest="rules_cmd")
     re_ = rsub.add_parser("export", help="export indicator rules")
@@ -279,7 +378,49 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Run one command. User errors -> one stderr line + exit 2; an unexpected exception -> one line naming it +
+    exit 1; MAST_DEBUG=1 re-raises both with the full traceback."""
     args = list(sys.argv[1:] if argv is None else argv)
+    words = []
+    for w in args[:2]:
+        if w.startswith("-") or (words and words[0] not in ("config", "pins", "redact", "rules", "taint")):
+            break
+        words.append(w)
+    prog = " ".join(["mast", *words])
+    try:
+        return _dispatch(args)
+    except KeyboardInterrupt:
+        if _debug():
+            raise
+        print(f"{prog}: interrupted", file=sys.stderr)
+        return EXIT_INTERRUPTED
+    except Exception as e:  # noqa: BLE001 - the last line of defence: one line, never silent
+        if isinstance(e, _StdoutClosed):
+            # stdout closed early (mast ... | head): no message; keep Python from printing one at exit.
+            try:
+                os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+            except (OSError, ValueError):
+                pass
+            return EXIT_INTERNAL
+        if _debug():
+            raise
+        from mast.policy import PolicyError
+        if isinstance(e, UserError | PolicyError):
+            msg, rc = str(e), EXIT_USAGE
+        elif isinstance(e, (BrokenPipeError, ConnectionError)):
+            msg, rc = f"{type(e).__name__}: {e}", EXIT_INTERNAL   # a pipe to a child process, not the user's input
+        elif isinstance(e, OSError):
+            msg, rc = _os_error_text(e), EXIT_USAGE
+        elif isinstance(e, UnicodeError):
+            msg, rc = f"not UTF-8 text ({e})", EXIT_USAGE
+        else:
+            msg = f"internal error: {type(e).__name__}: {e} (run again with MAST_DEBUG=1 for the traceback)"
+            rc = EXIT_INTERNAL
+        print(f"{prog}: {' '.join(msg.split())}", file=sys.stderr)
+        return rc
+
+
+def _dispatch(args: list[str]) -> int:
     if args and args[0] == "bench":
         try:
             from mast.bench.__main__ import main as bench_main

@@ -45,6 +45,16 @@ Then:
 - **Confirmations** use MCP elicitation: Claude Code shows Mast's question and you approve or decline. A client
   without elicitation gets every confirmation denied (fail closed).
 - Never run the agent with permission checks disabled (`bypassPermissions`) on hostile samples.
+- **Close the bypass with Claude Code's OS sandbox.** Permission rules match command text, so another spelling
+  passes them. Claude Code's `sandbox` setting (`enabled: true`, `failIfUnavailable: true`,
+  `allowUnsandboxedCommands: false`) enforces at the OS level on every Bash command and its children: deny reads of
+  the upstream's credentials (`filesystem.denyRead`, e.g. labhand's SSH key and `.env`), deny writes to Mast's
+  policy, audit and taint files and to `.mcp.json` (`filesystem.denyWrite`), and deny the lab hosts and port 22
+  (`network.deniedDomains`). The sandbox does not cover the built-in Read / Edit tools, so add matching `Read(...)` /
+  `Edit(...)` deny rules, and deny the direct MCP server (`mcp__labhand`) so only `mcp__<mast entry>` remains. MCP
+  servers (Mast and its upstreams) run outside the sandbox, as they must. The ccbridge orchestrator (a separate project) applies this
+  set with its `--mast` option.
+- Before the first session, run `mast doctor --policy <policy.toml>` (add `--probe` to start the upstreams once).
 
 ## Other MCP clients
 

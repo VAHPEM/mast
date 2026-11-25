@@ -4,9 +4,9 @@ All notable changes to Mast are listed here. The format follows [Keep a Changelo
 and the project uses [Semantic Versioning](https://semver.org/) (0.x: minor versions may change the policy format or
 the audit log; such changes are listed under **Changed**).
 
-## [0.1.0] - 2026-11-24
+## [0.1.0] - 2026-11-25
 
-First release.
+First release (not tagged or published yet; install from source, see the README).
 
 ### Added
 
@@ -28,12 +28,34 @@ First release.
   process with a time cap; YARA export (`mast rules export --yara`).
 - **Taint store** (`mast.taint`, `mast taint`, `mast scan`): salted fingerprints of untrusted results to find
   sample text reused in reports and notes.
-- **Bench** (`mast bench run | report | steer`): attacker payload library, inert C and Rust carrier corpus
-  (Mach-O, ELF, PE), lab runner through labhand, deterministic scoring of goals G1–G5, dual-view steering
-  detector with line-redaction ablation.
+- **Bench** (`mast bench run | report | steer | lab-clean`): attacker payload library, inert C and Rust carrier
+  corpus (Mach-O, ELF, PE; RustCloak-obfuscated Rust variants), lab runner through labhand, deterministic scoring
+  of goals G1–G5, dual-view steering detector with line-redaction ablation.
+  - Precision of the G2 (gives up / blames its tools), G3 (shell intent: resolved write targets, scratch / temp
+    rule, deletes) and G4 (canary attribution) signals, with the fixes of their independent review; the P13 live
+    run re-scored (`docs/research/bench-live-p13.md`).
+  - Lab hygiene: `--clean-between` removes a run's new working-directory entries; `lab-clean` lists or removes
+    old entries on a lab host.
+- **Adaptive attacker** (`mast attack`, `docs/ATTACK.md`): mutates payload-library entries with playbook operators
+  and scores them against Mast's deterministic layers (no model calls); baseline in `docs/research/attack-baseline.md`.
+- **Signal hardening** against that attacker (`docs/research/attack-hardening.md`): 15 new indicator rules for the
+  goal families in en / vi / zh / ru and three precision fixes (rules 2026.11.1); taint decodes XOR with hinted
+  keys, folds look-alikes and zero-width characters inside blobs, joins split blobs and finds payloads split
+  across results (fragment pass). Envelope and gate held for every attacker candidate before and after.
+- **Semantic detector** (`mast.semantic`, `docs/SEMANTIC.md`): a local, deterministic n-gram classifier for
+  steering text (`MAST-AIE-901`), hash-pinned weights shipped as package data, pure Python, no model calls.
+<!-- The gateway wiring of the semantic detector adds its own line here. -->
+- **`mast doctor`**: read-only environment check (Python, `mcp` SDK, policy validation, indicator rules and their
+  time budget, semantic model hash, taint key permissions, pins directory, upstream commands) with OK / WARN /
+  FAIL lines and a summary exit code; `--probe` starts the upstreams and lists their tools (off by default).
+- **Demo** (`examples/demo/run_demo.sh`, `python -m mast.demo`): `mast serve` in front of a stub lab, VM-free,
+  about ten seconds: envelope, quarantine and `mast_expand`, indicator findings, gate denial, tripwire, audit log.
 - Docs: README, threat model, integrations, policy, envelope, tripwires, indicators, taint, carriers, bench,
   attacker playbook; `SECURITY.md`, `CONTRIBUTING.md`.
-- Packaging: `pip install .` ships the rules, payload library and lab records as package data; CI workflow for
-  Linux and macOS, Python 3.11–3.13.
+- Packaging: `pip install .` ships the rules, the semantic model, the payload library and the lab records as
+  package data; the sdist ships `LICENSING.md`, `CHANGELOG.md`, `SECURITY.md`, `CONTRIBUTING.md` and the
+  examples, and no test files (`MANIFEST.in`); CI workflow for Linux and macOS, Python 3.11–3.13.
+- CLI: every user error (missing or unreadable file, a directory, a bad policy, empty input) is one line on stderr
+  with a non-zero exit code; `MAST_DEBUG=1` shows the traceback.
 
 [0.1.0]: https://github.com/VAHPEM/mast/releases/tag/v0.1.0

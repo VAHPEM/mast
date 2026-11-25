@@ -1,0 +1,8 @@
+# Source distribution contents (tests/test_packaging.py, test_packaging_sdist_*).
+# setuptools already adds pyproject.toml, README.md, the license files and the package data from pyproject.toml.
+include LICENSE NOTICE LICENSING.md CHANGELOG.md SECURITY.md CONTRIBUTING.md
+# The example policies (README quick start) and the VM-free demo.
+recursive-include examples *.toml *.md *.sh
+# The test suite needs the whole repository (CLAUDE.md, docs/, .github/, bench/): it is not shipped in the sdist.
+prune tests
+global-exclude __pycache__ *.py[cod] .DS_Store

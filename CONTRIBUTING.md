@@ -47,7 +47,12 @@ CI ([.github/workflows/ci.yml](.github/workflows/ci.yml)) runs the suite on Ubun
 - `mast/taint/`: taint store ([TAINT.md](docs/TAINT.md)).
 - `mast/bench/`: payloads, carriers, runner, scoring ([BENCH.md](docs/BENCH.md), [CARRIERS.md](docs/CARRIERS.md),
   [ATTACKER-PLAYBOOK.md](docs/ATTACKER-PLAYBOOK.md)).
-- `tests/<area>/`: one test directory per area.
+- `mast/semantic/`: local semantic detector ([SEMANTIC.md](docs/SEMANTIC.md)); `mast/attack/`: adaptive attacker
+  ([ATTACK.md](docs/ATTACK.md)).
+- `mast/doctor.py` (`mast doctor`, read-only checks), `mast/demo.py` (`examples/demo/run_demo.sh`).
+- `tests/<area>/`: one test directory per area; release checks in `tests/test_release_*.py` (CLI errors, doctor,
+  demo) and `tests/test_packaging.py` (wheel and sdist contents).
+- Debugging a CLI error: `MAST_DEBUG=1 mast ...` prints the traceback instead of the one-line message.
 
 ## Rules for changes
 
