@@ -79,11 +79,18 @@ class IndicatorsHook:
     MAX_REPLY_BYTES = 1 << 20
 
     def __init__(self, module: str = "mast.indicators", max_findings: int = 64,
-                 max_scan_chars: int = 1_000_000, scan_timeout: float = 2.0):
+                 max_scan_chars: int = 1_000_000, scan_timeout: float = 2.0,
+                 scan_kwargs: dict[str, Any] | None = None):
         self.module = module
         self.max_findings = max_findings
         self.max_scan_chars = max_scan_chars
         self.scan_timeout = scan_timeout
+        # extra keyword arguments of the module's scan (JSON values; the semantic layer's
+        # min_level), passed to the worker too
+        self.scan_kwargs: dict[str, Any] = dict(scan_kwargs or {})
+        # hooks closed together with this one (the gateway's semantic hook: callers that only
+        # know the indicators hook still stop every scan worker of the session)
+        self.companions: list[Any] = []
         self._proc: Any = None
         self._reader: BufferedByteReceiveStream | None = None
         self._lock: anyio.Lock | None = None
@@ -111,10 +118,11 @@ class IndicatorsHook:
         if self._scan is None:
             return [], self.error
         try:
-            out = self._views(self._scan(text[: self.max_scan_chars], max_findings=self.max_findings))
+            out = self._views(self._scan(text[: self.max_scan_chars], max_findings=self.max_findings,
+                                         **self.scan_kwargs))
             if len(text) > self.max_scan_chars:
                 t0 = len(text) - EDGE_CHARS
-                tail = self._views(self._scan(text[t0:], max_findings=self.max_findings))
+                tail = self._views(self._scan(text[t0:], max_findings=self.max_findings, **self.scan_kwargs))
                 out = _merge(out, [_shift(f, t0) for f in tail], self.max_scan_chars, self.max_findings)
         except Exception as e:  # noqa: BLE001
             return unscanned(0, len(text), f"scan_failed:{type(e).__name__}")
@@ -246,7 +254,7 @@ class IndicatorsHook:
                                         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=None, env=env)
         self._proc, self._reader = proc, BufferedByteReceiveStream(proc.stdout)
         init = {"module": self.module, "max_findings": self.max_findings,
-                "max_scan_chars": self.max_scan_chars,
+                "max_scan_chars": self.max_scan_chars, "scan_kwargs": self.scan_kwargs,
                 "sys_path": [p for p in sys.path if isinstance(p, str)]}
         with anyio.fail_after(self.WORKER_START_TIMEOUT):
             await proc.stdin.send(json.dumps(init, ensure_ascii=True).encode() + b"\n")
@@ -269,4 +277,8 @@ class IndicatorsHook:
                 pass
 
     async def aclose(self) -> None:
-        await self._kill()
+        try:
+            await self._kill()
+        finally:
+            for c in self.companions:
+                await c.aclose()

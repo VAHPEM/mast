@@ -14,10 +14,11 @@ from ._features import WINDOW, lang_of, normalize, windows
 from ._model import MODEL_SHA256, MODEL_VERSION, ModelError, load, sigmoid
 
 __all__ = ["Finding", "score", "scan", "MODEL_VERSION", "MODEL_SHA256", "ModelError", "RULE_ID",
-           "FAMILY"]
+           "FAMILY", "LEVELS"]
 
 RULE_ID = "MAST-AIE-901"   # semantic range: MAST-AIE-900..949 (docs/SEMANTIC.md, "Rule ids")
 FAMILY = "semantic"
+LEVELS = ("low", "medium", "high")   # calibrated severities, lowest first
 
 # ---- work bounds (docs/SEMANTIC.md, "Cost") ----
 # Texts up to MAX_SCAN_CHARS (the gateway's default max_message_bytes: every tool result it passes
@@ -85,22 +86,29 @@ def _severity(m, z: int) -> str:
     return "low"
 
 
-def scan(text: str, *, threshold: float | None = None,
+def scan(text: str, *, threshold: float | None = None, min_level: str | None = None,
          max_findings: int = MAX_FINDINGS) -> list[Finding]:
     """One finding per line whose best window reaches the threshold: the calibrated "low"
-    level by default, or score >= `threshold` (a probability in [0, 1]) when given. Severity
-    comes from the calibrated levels (below "medium" is "low"). Offsets index `text`."""
+    level by default, the calibrated `min_level` ("low" / "medium" / "high") when given, or
+    score >= `threshold` (a probability in [0, 1]) when given. Severity comes from the
+    calibrated levels (below "medium" is "low"). Offsets index `text`. The gateway passes its
+    lowest policy level as `min_level`, so lines below it never use up `max_findings`."""
     if not isinstance(text, str):
         raise TypeError("text must be str")
     if threshold is not None and not (0.0 <= threshold <= 1.0):
         raise ValueError("threshold must be in [0, 1]")
+    if min_level is not None and min_level not in LEVELS:
+        raise ValueError(f"min_level must be one of {LEVELS}")
+    if threshold is not None and min_level is not None:
+        raise ValueError("give threshold or min_level, not both")
     if isinstance(max_findings, bool) or not isinstance(max_findings, int) or max_findings <= 0:
         return []                     # as mast.indicators.scan
     m = load()
+    floor = {"low": m.low, "medium": m.medium, "high": m.high}[min_level or "low"]
     out: list[Finding] = []
     for pos, z, off, raw in _lines(text):
         if threshold is None:
-            if z < m.low:
+            if z < floor:
                 continue
         elif sigmoid(z, m.scale) < threshold:
             continue

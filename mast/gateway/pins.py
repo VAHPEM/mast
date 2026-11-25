@@ -161,6 +161,8 @@ class PinStore:
 
     def accept(self, upstream: str, tool: str | None = None) -> list[str]:
         """Pin the pending definition(s) (as last seen and shown by ``mast pins show``)."""
+        if not os.path.lexists(self.path(upstream)):   # nothing to accept: create nothing (no dir, no lock)
+            raise PinError(f"no pins for upstream {upstream!r} in {self.dir}")
         with self._locked(upstream):
             data = self.load(upstream)
             if data is None:
@@ -179,7 +181,10 @@ class PinStore:
 
     def reset(self, upstream: str, tool: str | None = None) -> bool:
         """Forget all pins of an upstream (the next session pins again), or one tool's pin
-        (its next sighting is then a "new" tool, pending until accepted)."""
+        (its next sighting is then a "new" tool, pending until accepted). Nothing to reset
+        (no pin file, or no store directory): a no-op that creates nothing (no dir, no lock)."""
+        if not os.path.lexists(self.path(upstream)):
+            return False
         with self._locked(upstream):
             p = self.path(upstream)
             if tool is None:

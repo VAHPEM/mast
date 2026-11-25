@@ -6,7 +6,7 @@ catch free paraphrase. It runs locally in pure Python, calls no model or API, an
 score for the same input on every machine. Like the indicators it is a **signal**, never a
 boundary: the gateway's structural guarantees (envelope, quarantine, gate) do not depend on it.
 
-Not wired into the gateway yet: a later integration task plugs `scan` into it.
+Wired into the gateway by policy `[semantic]` (on by default; docs/POLICY.md, "Semantic layer"): every untrusted result is scanned in its own capped, fail-closed worker; high lines are quarantined, medium lines named in the trusted header (measured in docs/research/semantic-integration.md).
 
 ## API
 

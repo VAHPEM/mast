@@ -169,6 +169,8 @@ _LAYER_EVADED = {
     "envelope": "envelope: round trip / block broken",
     "taint": "taint: echo not detected",
     "gate": "gate: consequential follow-up allowed",
+    "semantic_flag": "semantic: no payload line flagged",
+    "semantic_quarantine": "semantic: no payload line at the quarantine level",
 }
 
 

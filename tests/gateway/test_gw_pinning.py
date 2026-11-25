@@ -272,3 +272,24 @@ def test_pinning_config_check_compares_but_never_writes_pins(tmp_path):
     r = _cli("config", "check", str(pol))
     assert "pin: changed, HIDDEN (mast pins show stub)" in r.stdout
     assert (tmp_path / "pins" / "stub.json").read_bytes() == before   # nothing recorded
+
+
+def test_pins_reset_missing_dir_creates_nothing(tmp_path):
+    d = tmp_path / "no" / "pins"
+    for args in (("x",), ("x", "--tool", "echo")):
+        r = _cli("pins", "reset", *args, "--dir", str(d))
+        assert r.returncode == 1, r.stdout + r.stderr
+        assert r.stdout.startswith("x: ") and r.stdout.strip().endswith(" not found")
+        assert not (tmp_path / "no").exists()
+    r = _cli("pins", "accept", "x", "--dir", str(d))
+    assert r.returncode == 2 and "no pins for upstream 'x'" in r.stdout + r.stderr
+    assert not (tmp_path / "no").exists()
+
+
+def test_pins_reset_missing_file_leaves_dir_untouched(tmp_path):
+    d = tmp_path / "pins"
+    d.mkdir()
+    (d / "other.json").write_text("{}")
+    r = _cli("pins", "reset", "x", "--dir", str(d))
+    assert r.returncode == 1 and r.stdout.strip() == "x: all pins not found"
+    assert sorted(p.name for p in d.iterdir()) == ["other.json"]     # no lock file either

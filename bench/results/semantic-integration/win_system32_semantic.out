@@ -1,0 +1,3 @@
+model 2026.11.2 python 3.14.7 files 1200 bytes 762161680 chars 38680472 secs 398
+low 6929 medium 222 high 0
+per MB of strings: flagged(medium+) 5.739 low 179.134; quarantined(high) 0

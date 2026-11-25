@@ -30,6 +30,13 @@ session_media_chars = 40000000
 [quarantine]
 max_inline_chars = 512
 
+[semantic]                    # local semantic detector (docs/POLICY.md "Semantic layer"): a signal
+enabled = true
+quarantine_level = "high"     # quarantined like a high indicator finding
+flag_level = "medium"         # named (count, rule, line numbers) in the trusted header, still shown
+max_chars = 1000000
+scan_timeout_ms = 5000        # own worker; a timeout fails closed (unscanned = high)
+
 [audit]
 path = "~/.mast/audit/{session}.jsonl"   # the taint store goes next to it: {session}.taint
 

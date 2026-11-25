@@ -169,15 +169,40 @@ def check_indicators(policy: Any) -> Check:
     return Check(status, "indicator rules", detail)
 
 
-def check_semantic() -> Check:
+def check_semantic(policy: Any = None) -> Check:
+    """The shipped model loads (sha256 pinned) and, when ``[semantic]`` is on, the scan of one result of
+    max_chars (extrapolated from a fixed 100 KB sample) fits scan_timeout_ms."""
+    from mast.policy import Semantic
+    cfg = policy.semantic if policy is not None else Semantic()
     try:
+        from mast import semantic
         from mast.semantic import _model
         data = _model.MODEL_FILE.read_bytes()
         m = _model.parse(data)   # checks MODEL_SHA256, the format and MODEL_VERSION
     except Exception as e:  # noqa: BLE001 - a missing / altered model is the finding
         return Check(FAIL, "semantic model", f"{type(e).__name__}: {e}")
-    return Check(OK, "semantic model", f"{_model.MODEL_FILE.name}: version {m.version}, sha256 matches "
-                                       f"MODEL_SHA256 ({_model.MODEL_SHA256[:12]}...), {len(m.weights)} weights")
+    detail = (f"{_model.MODEL_FILE.name}: version {m.version}, sha256 matches "
+              f"MODEL_SHA256 ({_model.MODEL_SHA256[:12]}...), {len(m.weights)} weights")
+    if not cfg.enabled or cfg.min_level is None:
+        return Check(OK, "semantic model", detail + "; gateway layer off ([semantic] enabled = false or both "
+                                                    "levels off)")
+    try:
+        sample = _sample_text(SAMPLE_CHARS)
+        semantic.scan("warm-up")
+        t0 = time.perf_counter()
+        semantic.scan(sample, min_level=cfg.min_level)
+        scan_s = time.perf_counter() - t0
+    except Exception as e:  # noqa: BLE001
+        return Check(FAIL, "semantic model", f"{type(e).__name__}: {e}")
+    per_result = scan_s * cfg.max_chars / SAMPLE_CHARS
+    budget = cfg.scan_timeout_ms / 1000.0
+    ratio = per_result / budget
+    detail += (f"; gateway layer on (quarantine_level={cfg.quarantine_level} flag_level={cfg.flag_level}), "
+               f"scan of {cfg.max_chars} chars ~{per_result:.2f}s of the {budget:.2f}s scan_timeout_ms budget")
+    if _ratio_status(ratio) != OK:
+        detail += (f"; the scan is slow for the budget{' (over the budget)' if ratio >= 1.0 else ''}: results may "
+                   "be marked as unscanned (raise [semantic] scan_timeout_ms or lower max_chars)")
+    return Check(_ratio_status(ratio), "semantic model", detail)
 
 
 def _taint_key_pattern(policy: Any) -> str | None:
@@ -322,7 +347,7 @@ def run_doctor(policy_arg: str | None, probe: bool = False, probe_timeout: float
     out = out or sys.stdout
     path, how = find_policy(policy_arg)
     pc, policy = check_policy(path, how)
-    checks = [check_python(), check_mcp(), pc, check_indicators(policy), check_semantic(),
+    checks = [check_python(), check_mcp(), pc, check_indicators(policy), check_semantic(policy),
               check_taint_keys(policy), check_pins_dir(policy), *check_upstreams(policy)]
     for c in checks:
         print(escape_line(c.line()), file=out, flush=True)

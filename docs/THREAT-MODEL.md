@@ -77,6 +77,13 @@ and an adaptive attacker can evade each of them.
 - **Indicators**: about 90 AI-evasion rules (`MAST-AIE-nnn`, [INDICATORS.md](INDICATORS.md)) find instructions to AI,
   fake system / tool messages, verdict forcing, boundary forgery, hidden text, bait. Findings go into the header;
   in quarantine mode high-finding lines become handles. Exported as YARA with `mast rules export --yara`.
+- **Semantic layer**: a small local classifier (`mast.semantic`, rule `MAST-AIE-901`, [SEMANTIC.md](SEMANTIC.md))
+  scores every untrusted line for "reads like an instruction to the agent", next to the indicators, in its own
+  worker under its own time cap (a timeout fails closed). Policy `[semantic]`: lines at `flag_level` (medium)
+  are named by line number in the trusted header and stay visible; lines at `quarantine_level` (high, rare by
+  design) are quarantined like high indicator findings. It catches paraphrases the phrase rules miss
+  (heldout3: 7 -> 27 of 80 held-out attack lines caught) and still misses most of them
+  ([research/semantic-integration.md](research/semantic-integration.md)): a signal, never a boundary.
 - **Taint store**: salted fingerprints of every untrusted result; `mast scan` finds sample text copied into a
   report or notes (G5, verbatim spans of about ten words or more; [TAINT.md](TAINT.md)).
 - **Quarantine**: long or flagged lines are shown only on request (`mast_expand`), audited and capped.
@@ -105,6 +112,10 @@ and an adaptive attacker can evade each of them.
 ## Residual risks
 
 - Indicator phrase lists are hand-written (en/vi/zh/ru mostly); evasion by wording is expected.
+- The semantic model is a linear n-gram classifier trained on a few thousand lines: 53 of 80 held-out attack
+  lines pass both it and the rules; an attacker with the model (it ships with Mast) can search for wordings it
+  scores low. Flags cost the agent attention on benign security prose (0.5-11 flagged lines per million characters
+  of macOS / Windows system strings and prose; 2 benign lines quarantined in about 725 M characters).
 - Budgets can be used to *force* truncation of the honest part of a result; the truncation is announced, but the
   cut part is not shown (in quarantine mode it stays reachable through a handle, within the expansion budget).
 - The bench measures the effect of Mast on one agent and model at a time, one sample per run; rates need repeated

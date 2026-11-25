@@ -1,0 +1,4 @@
+      |     assert p.header["chars"] == "2500" and 500 < end < 1000
+      | AssertionError: assert ('2500' == '2500'
+1 failed, 1 passed in 179.25s (0:02:59)
+--- semantic disabled via env? no; same tests with [semantic] off:

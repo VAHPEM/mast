@@ -4,7 +4,8 @@ A pathological regex holds the GIL, so a thread cannot keep the gateway responsi
 the gateway kills this process when a scan exceeds its time cap and starts a new one.
 
 Protocol (one JSON object per line, ASCII-only, so lone surrogates survive):
-  in : {"module": str, "max_findings": int, "max_scan_chars": int, "sys_path": [str]}  (first line)
+  in : {"module": str, "max_findings": int, "max_scan_chars": int, "scan_kwargs": {...},
+        "sys_path": [str]}  (first line; scan_kwargs: extra keyword arguments of scan)
   out: {"ready": bool, "error": str|null}
   in : {"text": str}            out: {"findings": [[rule_id, family, offset, length, severity]], "error": str|null}
 """
@@ -33,7 +34,8 @@ def main() -> None:
         if isinstance(p, str) and p not in sys.path:
             sys.path.insert(0, p)
     from mast.gateway.indicators_hook import IndicatorsHook
-    hook = IndicatorsHook(init["module"], int(init["max_findings"]), int(init["max_scan_chars"]))
+    hook = IndicatorsHook(init["module"], int(init["max_findings"]), int(init["max_scan_chars"]),
+                          scan_kwargs=init.get("scan_kwargs") or None)
     if hook.available:
         # Warm up before saying ready: a scanner may compile its rules lazily on the first scan
         # (mast.indicators takes seconds), which must count against the start timeout, not

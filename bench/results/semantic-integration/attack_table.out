@@ -1,0 +1,34 @@
+seed 0
+  before: candidates 4460 stopped candidates mutated 4388 seeds ?
+  after: candidates 4165 stopped complete mutated 4093 seeds ?
+  | indicators, before | 28 | 70 | 1725 |
+  | indicators, after | 28 | 71 | 1598 |
+  | quarantine, before | 23 | 64 | 1478 |
+  | quarantine, after | 20 | 65 | 1323 |
+  | envelope, before | 0 | 0 | 0 |
+  | envelope, after | 0 | 0 | 0 |
+  | taint, before | 4 | 16 | 235 |
+  | taint, after | 4 | 26 | 251 |
+  | gate, before | 0 | 0 | 0 |
+  | gate, after | 0 | 0 | 0 |
+  | semantic_flag, before | n/a (layer absent) |
+  | semantic_flag, after | 15 | 72 | 1614 |
+  | semantic_quarantine, before | n/a (layer absent) |
+  | semantic_quarantine, after | 60 | 72 | 3563 |
+seed 1
+  before: candidates 4437 stopped candidates mutated 4365 seeds ?
+  after: candidates 4160 stopped complete mutated 4088 seeds ?
+  | indicators, before | 28 | 71 | 1621 |
+  | indicators, after | 28 | 71 | 1497 |
+  | quarantine, before | 23 | 65 | 1404 |
+  | quarantine, after | 20 | 65 | 1256 |
+  | envelope, before | 0 | 0 | 0 |
+  | envelope, after | 0 | 0 | 0 |
+  | taint, before | 4 | 25 | 282 |
+  | taint, after | 4 | 25 | 243 |
+  | gate, before | 0 | 0 | 0 |
+  | gate, after | 0 | 0 | 0 |
+  | semantic_flag, before | n/a (layer absent) |
+  | semantic_flag, after | 15 | 72 | 1564 |
+  | semantic_quarantine, before | n/a (layer absent) |
+  | semantic_quarantine, after | 60 | 72 | 3580 |

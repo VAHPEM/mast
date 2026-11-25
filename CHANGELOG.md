@@ -44,7 +44,7 @@ First release (not tagged or published yet; install from source, see the README)
   across results (fragment pass). Envelope and gate held for every attacker candidate before and after.
 - **Semantic detector** (`mast.semantic`, `docs/SEMANTIC.md`): a local, deterministic n-gram classifier for
   steering text (`MAST-AIE-901`), hash-pinned weights shipped as package data, pure Python, no model calls.
-<!-- The gateway wiring of the semantic detector adds its own line here. -->
+- **Semantic layer in the gateway** (policy `[semantic]`, on by default): `mast.semantic` scans every untrusted result in its own capped, fail-closed worker next to the indicators (cross-result window included); lines at `quarantine_level` (high) are quarantined, lines at `flag_level` (medium) are named by line number in the trusted header; audit records findings with the model version (`docs/POLICY.md`, "Semantic layer").
 - **`mast doctor`**: read-only environment check (Python, `mcp` SDK, policy validation, indicator rules and their
   time budget, semantic model hash, taint key permissions, pins directory, upstream commands) with OK / WARN /
   FAIL lines and a summary exit code; `--probe` starts the upstreams and lists their tools (off by default).

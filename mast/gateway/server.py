@@ -28,6 +28,8 @@ async def serve(policy: Policy, errlog: Any = None, redact_extra: tuple[str, ...
         print(f"mast: session canary written to {path}" if path else "mast: session canary generated",
               file=errlog)
     await gw.indicators.start()
+    if gw.semantic is not None:
+        await gw.semantic.start()   # warm the semantic worker too (its model loads at start)
     pool = UpstreamPool(policy, errlog=errlog, extra_env=extra_env)
 
     async def tools_changed(name: str, up: Upstream, tools: list[dict]) -> None:

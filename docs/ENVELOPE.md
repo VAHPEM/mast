@@ -202,6 +202,7 @@ lone surrogates in values stay `\u` escapes and a record is always one line.
 | `channel` | call, result, gate, expand | `trusted` \| `untrusted` |
 | `chars`, `shown`, `truncated` | result, expand, budget | as in the header (`shown` is a list of ranges when a result had several text items) |
 | `findings` | result, expand | `[{rule_id, family, offset, length, severity}]` |
+| `semantic` | result, expand | only with `[semantic]` on: `{model, quarantine_level, flag_level, findings: [{item, rule_id, family, offset, length, severity, line}], flagged, quarantined, errors: [{item, error}]}` (docs/POLICY.md, "Semantic layer"); quarantine-level findings also appear in `findings` |
 | `mode` | call, result, expand | `envelope` \| `quarantine` |
 | `gate` | call, gate | `{action, reason}` (`gate` events add `facts`) |
 | `status` | result | `ok` \| `error` \| `timeout` \| `unavailable` \| `oversize` (discarded by `max_message_bytes`) |

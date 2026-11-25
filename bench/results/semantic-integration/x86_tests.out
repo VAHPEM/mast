@@ -1,0 +1,17 @@
+x86_64 Linux 3.12.16
+    |              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |   File "/usr/local/lib/python3.12/site-packages/anyio/_backends/_asyncio.py", line 871, in __aexit__
+    |     raise BaseExceptionGroup(
+    | ExceptionGroup: unhandled errors in a TaskGroup (1 sub-exception)
+    +-+---------------- 1 ----------------
+      | Traceback (most recent call last):
+      |   File "/src/tests/gateway/test_gw_budget.py", line 93, in main
+      |     assert r["structuredContent"]["verdict"] == "ok"
+      |            ~^^^^^^^^^^^^^^^^^^^^^
+      | KeyError: 'structuredContent'
+      +------------------------------------
+=========================== short test summary info ============================
+FAILED tests/gateway/test_gw_budget.py::test_budget_per_result_truncation - A...
+FAILED tests/gateway/test_gw_budget.py::test_budget_keep_structured_is_bounded
+2 failed, 32 passed in 1835.33s (0:30:35)
+rc=0

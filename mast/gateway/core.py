@@ -22,6 +22,7 @@ from mast import envelope as E
 from mast.audit import AuditLog, args_sha256, make_private_dirs
 from mast.gateway.gate import CallContext, Decision, load_gate, run_check
 from mast.gateway.handles import HandleStore
+from mast.gateway import semantic_layer as SL
 from mast.gateway.indicators_hook import IndicatorsHook, unscanned
 from mast.gateway.window import WINDOW_ITEM_CHARS, RecentWindow, map_findings
 from mast.gateway.pins import PinError, PinStore
@@ -99,6 +100,7 @@ class Gateway:
     audit: AuditLog | None = None
     gate: Any = None
     indicators: IndicatorsHook | None = None
+    semantic: Any = None               # semantic scan hook; built from [semantic] unless given
     pins: Any = None                   # PinStore; built from the policy unless given (None + off = none)
     redact_extra: tuple[str, ...] = () # sha256 digests from `--redact-file`
     taint: Any = None                  # mast.taint.TaintStore; built unless taint is disabled
@@ -113,6 +115,12 @@ class Gateway:
             self.indicators = IndicatorsHook(p.indicators.module, p.indicators.max_findings,
                                              p.indicators.max_scan_chars,
                                              p.indicators.scan_timeout_ms / 1000.0)
+        if self.semantic is None:
+            self.semantic = SL.make_hook(p.semantic)
+        if self.semantic is not None and isinstance(self.indicators, IndicatorsHook):
+            # callers that close only the indicators hook still stop the semantic worker
+            self.indicators.companions.append(self.semantic)
+        self.semantic_model = SL.model_version(self.semantic) if self.semantic is not None else None
         self.tools: dict[str, ToolEntry] = {}
         self.upstream_errors: dict[str, str] = {}
         self.handles = HandleStore(p.quarantine.max_handles, p.quarantine.store_chars)
@@ -127,6 +135,7 @@ class Gateway:
         self.window = RecentWindow()
         self._seam: Any = None   # mast.taint.store.SeamJoiner, made with the first taint update
         self.last_scans: list[tuple[list[E.FindingView], str | None]] = []   # of the last result
+        self.last_semantic: list[SL.SemanticResult | None] = []             # of the last result
         self._indicator_note_sent = False
         self._pending_evictions: list[str] = []
         # request_state nonce -> pending confirmation (2026-07-28 InputRequiredResult flow)
@@ -524,34 +533,95 @@ class Gateway:
         return await self._wrap_untrusted(entry, call_id, res, t0)
 
     # --- untrusted results ------------------------------------------------------
-    async def _scan_all(self, texts: list[str]) -> list[tuple[list[E.FindingView], str | None]]:
-        """Scan every text item of one result out of process; one time cap for the whole
-        result, so a result of many items cannot multiply it."""
+    async def _scan_all(self, texts: list[str]) -> list[tuple[list[E.FindingView], str | None,
+                                                               SL.SemanticResult | None]]:
+        """Scan every text item of one result out of process: the indicators and the semantic
+        layer at the same time, in their own workers, each under one time cap for the whole
+        result (a result of many items cannot multiply it). Per item: (findings, indicators
+        error, semantic result); the findings include the semantic quarantine-level ones."""
+        # joins with the session's recent untrusted text (a request split across results,
+        # mast/gateway/window.py): planned before the scans, each layer scans them
+        plans = []
+        for t in texts:
+            plans.append(self.window.plan(t) if t else None)
+            self.window.push(t)
+        ind: list[tuple[list[E.FindingView], str | None]] = [([], None)] * len(texts)
+        sem: list[SL.SemanticResult | None] = [None] * len(texts)
+        async with anyio.create_task_group() as tg:
+            tg.start_soon(self._scan_indicators, texts, plans, ind)
+            if self.semantic is not None:
+                tg.start_soon(self._scan_semantic, texts, plans, sem)
+        self.last_scans = ind
+        self.last_semantic = sem
+        out = []
+        for (found, err), sr in zip(ind, sem):
+            if sr is not None and sr.quarantine:
+                found = sorted([*found, *sr.quarantine], key=lambda f: (f.offset, f.length, f.rule_id))
+            out.append((found, err, sr))
+        return out
+
+    async def _scan_joined(self, hook: Any, t: str, plan: Any, found: list[E.FindingView],
+                           err: str | None, deadline: float) -> tuple[list[E.FindingView], str | None]:
+        """One more scan of the item's joins with the window under the same cap, fail closed."""
+        if plan is None or any(f.family == "unscanned" and f.offset == 0 for f in found):
+            return found, err   # nothing to join, or the item's start is already reported unscanned
+        jf, jerr = await hook.scan_async(plan.text, deadline - time.monotonic())
+        if jerr:
+            extra, _ = unscanned(0, min(len(t), WINDOW_ITEM_CHARS), jerr)
+            err = err or jerr
+        else:
+            extra = map_findings(plan, jf)
+        if extra:
+            found = sorted([*found, *extra], key=lambda f: (f.offset, f.length, f.rule_id))
+        return found, err
+
+    async def _scan_indicators(self, texts: list[str], plans: list[Any],
+                               out: list[tuple[list[E.FindingView], str | None]]) -> None:
         # (re)start the worker first: a start after an earlier timeout (rule compile, seconds)
         # must not eat this result's cap, else its join scan fails closed on benign text
         await self.indicators.start()
         deadline = time.monotonic() + self.indicators.scan_timeout
-        out = []
-        for t in texts:
+        for i, t in enumerate(texts):
             found, err = await self.indicators.scan_async(t, deadline - time.monotonic())
-            # joins with the session's recent untrusted text (a request split across results,
-            # mast/gateway/window.py); one more scan under the same cap, fail closed
-            plan = self.window.plan(t) if self.indicators.available and t else None
-            if plan is not None and any(f.family == "unscanned" and f.offset == 0 for f in found):
-                plan = None   # the item's start is already reported unscanned (fail closed)
-            if plan is not None:
-                jf, jerr = await self.indicators.scan_async(plan.text, deadline - time.monotonic())
-                if jerr:
-                    extra, _ = unscanned(0, min(len(t), WINDOW_ITEM_CHARS), jerr)
-                    err = err or jerr
-                else:
-                    extra = map_findings(plan, jf)
-                if extra:
-                    found = sorted([*found, *extra], key=lambda f: (f.offset, f.length, f.rule_id))
-            self.window.push(t)
-            out.append((found, err))
-        self.last_scans = out
-        return out
+            if self.indicators.available and t:
+                found, err = await self._scan_joined(self.indicators, t, plans[i], found, err, deadline)
+            out[i] = (found, err)
+
+    async def _scan_semantic(self, texts: list[str], plans: list[Any],
+                             out: list[SL.SemanticResult | None]) -> None:
+        hook, cfg = self.semantic, self.policy.semantic
+        await hook.start()   # a worker (re)start is not charged to the cap, as for the indicators
+        deadline = time.monotonic() + hook.scan_timeout
+        for i, t in enumerate(texts):
+            if not t:
+                out[i] = SL.SemanticResult()
+                continue
+            if not hook.available:
+                found, err = SL.unavailable(len(t))   # fail closed: a broken install
+            else:
+                found, err = await hook.scan_async(t, deadline - time.monotonic())
+                found, err = await self._scan_joined(hook, t, plans[i], found, err, deadline)
+                found, cerr = SL.capped(found, len(t))
+                err = err or cerr
+            out[i] = SL.classify(t, found, err, cfg)
+
+    async def _semantic_one(self, text: str) -> SL.SemanticResult | None:
+        """The semantic verdict on one text outside a result (``mast_expand``), fail closed."""
+        hook = self.semantic
+        if hook is None or not text:
+            return None
+        if not hook.available:
+            found, err = SL.unavailable(len(text))
+        else:
+            found, err = await hook.scan_async(text)
+            found, cerr = SL.capped(found, len(text))
+            err = err or cerr
+        return SL.classify(text, found, err, self.policy.semantic)
+
+    def _semantic_notes(self, sr: SL.SemanticResult | None) -> list[str]:
+        if sr is None or self.semantic is None:
+            return []
+        return SL.header_notes(sr, self.policy.semantic, self.semantic_model or "?", self.semantic.scan_timeout)
 
     async def _wrap_untrusted(self, entry: ToolEntry, call_id: str, res: dict[str, Any],
                               t0: float, upstream_error: bool = False) -> dict[str, Any]:
@@ -590,6 +660,10 @@ class Gateway:
         red_it = iter(red)
         drops: dict[tuple[str, str], int] = {}     # (kind, reason) -> media items dropped
         withheld = {"items": 0, "chars": 0, "cap": ""}
+        sem_audit: dict[str, Any] = {"model": self.semantic_model, "quarantine_level":
+                                     self.policy.semantic.quarantine_level, "flag_level":
+                                     self.policy.semantic.flag_level, "findings": [], "flagged": 0,
+                                     "quarantined": 0, "errors": []}
         n_text = 0
         for kind, val in items:
             if kind == "media":
@@ -604,7 +678,8 @@ class Gateway:
                 withheld["chars"] += len(text)
                 withheld["cap"] = withheld["cap"] or f"result_items={max_items}"
                 continue
-            scan = next(scans)
+            found, ind_err, sr = next(scans)
+            scan = (found, ind_err)
             notes = self._tool_notes(entry)
             if upstream_error and entry.channel == "trusted":
                 notes.append("[mast] note upstream_error: the call failed; the upstream's error text is "
@@ -615,6 +690,7 @@ class Gateway:
                 what = "structuredContent" if kind == "other_structured" else \
                     f"content type={E.header_value(val.get('type', '?') if isinstance(val, dict) else '?')}"
                 notes.append(f"[mast] {what} converted to JSON text")
+            notes += self._semantic_notes(sr)
             if stats["shown"] and not self._envelope_fits(entry.qualified, call_id, text, status,
                                                           result_left, notes, scan):
                 # Not even an empty envelope fits any more: the item (and every later one) is
@@ -632,6 +708,12 @@ class Gateway:
             stats["shown"].append(info["shown"])
             stats["truncated"] = stats["truncated"] or info["truncated"]
             stats["findings"].extend(info["findings"])
+            if sr is not None:
+                sem_audit["findings"].extend(SL.audit_findings(sr, n_text - 1))
+                sem_audit["flagged"] += sum(len(v) for v in sr.flagged.values())
+                sem_audit["quarantined"] += sum(1 for f in sr.quarantine if f.family == SL.FAMILY)
+                if sr.error:
+                    sem_audit["errors"].append({"item": n_text - 1, "error": sr.error})
             stats.setdefault("sha256", []).append(E.sha256_text(text)[:12])
             out.append({"type": "text", "text": rendered})
         where = f"tool={E.header_value(entry.qualified)} call={call_id}"
@@ -684,6 +766,7 @@ class Gateway:
                          truncated=stats["truncated"], findings=stats["findings"],
                          mode=self.policy.mode, elapsed_ms=_ms(t0),
                          redacted=n_redacted or None,
+                         semantic=sem_audit if self.semantic is not None else None,
                          content=_content_for_audit(content) if self.policy.audit_content else None)
         if raw_texts:
             await self._taint_add("\n".join(raw_texts), f"{entry.qualified}#{call_id}", call_id)
@@ -840,7 +923,9 @@ class Gateway:
         q = self.policy.quarantine
         eol = E.detect_eol(text)
         sep = "\r\n" if eol == "crlf" else "\n"
-        high = [(f.offset, f.offset + max(f.length, 1)) for f in findings if f.severity == "high"]
+        # high findings, and the semantic layer's quarantine-level ones (only those are listed)
+        high = [(f.offset, f.offset + max(f.length, 1)) for f in findings
+                if f.severity == "high" or f.family == SL.FAMILY]
 
         def is_q(a: int, z: int) -> bool:
             if not quarantine or a in redacted:
@@ -1057,6 +1142,10 @@ class Gateway:
         start = min(start, len(entry.text))
         want = entry.text[start:start + length]
         found, err = await self.indicators.scan_async(want)
+        sr = await self._semantic_one(want)
+        if sr is not None and sr.quarantine:
+            found = sorted([*found, *sr.quarantine], key=lambda f: (f.offset, f.length, f.rule_id))
+        sem_notes = self._semantic_notes(sr)   # line numbers count from the first line of `want`
         # Synchronous from here on (budgets are checked and charged without an await between).
         if self.expansions_left <= 0:
             self.audit.write("budget", call=call_id, tool=EXPAND_TOOL,
@@ -1068,7 +1157,7 @@ class Gateway:
         # Room for the header (expansion notes, findings) is kept out of the block's share.
         over = self._overhead(f"mast.expand:{entry.tool}", call_id, entry.chars, "ok", found, [
             f"[mast] expand handle={entry.hid} of call={entry.call_id} tool={E.header_value(entry.tool)} "
-            f"expansions_left={self.expansions_left}"], E.detect_eol(want), True)
+            f"expansions_left={self.expansions_left}", *sem_notes], E.detect_eol(want), True)
         end, items, eol, cost = self._layout(want, [], max(0, allowed - over), quarantine=False)
         piece = want[:end]
         stop = start + end
@@ -1077,6 +1166,7 @@ class Gateway:
         notes = self._common_notes()
         if err and self.indicators.available:
             notes.append(self._scan_error_note(call_id, EXPAND_TOOL, err))
+        notes += sem_notes
         notes.append(f"[mast] expand handle={entry.hid} of call={entry.call_id} "
                      f"tool={E.header_value(entry.tool)} expansions_left={self.expansions_left}")
         if end < len(want):
@@ -1105,6 +1195,10 @@ class Gateway:
                          handle=entry.hid, of_call=entry.call_id, elapsed_ms=_ms(t0),
                          findings=[{"rule_id": f.rule_id, "family": f.family, "offset": f.offset,
                                     "length": f.length, "severity": f.severity} for f in findings],
+                         semantic=None if sr is None else {
+                             "model": self.semantic_model, "findings": SL.audit_findings(sr, 0),
+                             "flagged": sum(len(v) for v in sr.flagged.values()),
+                             "errors": [{"item": 0, "error": sr.error}] if sr.error else []},
                          content=piece if self.policy.audit_content else None)
         return {"content": [{"type": "text", "text": rendered}], "isError": False}
 

@@ -75,6 +75,46 @@ class Indicators:
     scan_timeout_ms: int = 2000   # per result, in the scan worker process
 
 
+SEMANTIC_LEVELS = ("low", "medium", "high", "off")   # "off": that action never happens
+
+
+@dataclass(frozen=True)
+class Semantic:
+    """[semantic]: the local semantic detector (mast.semantic, docs/SEMANTIC.md) on every
+    untrusted result, in its own scan worker under its own time cap (fails closed)."""
+    enabled: bool = True
+    quarantine_level: str = "high"   # lines at or above: quarantined like high indicator findings
+    flag_level: str = "medium"       # lines at or above: named (line numbers) in the trusted header
+    max_chars: int = 1_000_000       # chars scanned whole (beyond: the first and last 32 Ki chars too)
+    scan_timeout_ms: int = 5000      # per result, in the semantic scan worker process
+
+    @property
+    def min_level(self) -> str | None:
+        """The lowest level that leads to an action (None: neither flags nor quarantines)."""
+        on = [lv for lv in (self.flag_level, self.quarantine_level) if lv != "off"]
+        return min(on, key=SEMANTIC_LEVELS.index) if on else None
+
+
+def _semantic(raw: Any) -> Semantic:
+    if isinstance(raw, dict):
+        _check_keys("semantic", raw, {"enabled", "quarantine_level", "flag_level", "max_chars",
+                                      "scan_timeout_ms"})
+        levels = {k: raw[k] for k in ("quarantine_level", "flag_level") if k in raw}
+        sem = _section("semantic", {k: v for k, v in raw.items() if k not in levels}, Semantic,
+                       ints=("max_chars", "scan_timeout_ms"), bools=("enabled",))
+        for k, v in levels.items():
+            if v not in SEMANTIC_LEVELS:
+                raise PolicyError(f"semantic.{k}: must be one of {SEMANTIC_LEVELS}, got {v!r}")
+        sem = Semantic(**{**sem.__dict__, **levels})
+    else:
+        sem = _section("semantic", raw, Semantic)
+    q, f = sem.quarantine_level, sem.flag_level
+    if q != "off" and f != "off" and SEMANTIC_LEVELS.index(f) > SEMANTIC_LEVELS.index(q):
+        raise PolicyError(f"semantic.flag_level ({f}) must not be above quarantine_level ({q}): "
+                          "a line is flagged before it is quarantined")
+    return sem
+
+
 @dataclass(frozen=True)
 class Audit:
     enabled: bool = True
@@ -129,6 +169,7 @@ class Policy:
     budgets: Budgets = Budgets()
     quarantine: Quarantine = Quarantine()
     indicators: Indicators = Indicators()
+    semantic: Semantic = Semantic()
     audit: Audit = Audit()
     gate: Gate = Gate()
     tripwire: Tripwire = Tripwire()
@@ -317,8 +358,8 @@ BUDGET_KEYS = ("session_chars", "result_chars", "expansions", "result_items", "r
 
 def parse_policy(data: dict[str, Any], source: str = "") -> Policy:
     _check_keys("policy", data, {"mode", "prefix", "untrusted_images", "keep_structured", "audit_content",
-                                 "budgets", "quarantine", "indicators", "audit", "gate", "upstreams",
-                                 "tripwire", "pinning", "pins_dir", "redact", "taint"})
+                                 "budgets", "quarantine", "indicators", "semantic", "audit", "gate",
+                                 "upstreams", "tripwire", "pinning", "pins_dir", "redact", "taint"})
     pinning = data.get("pinning", "enforce")
     if pinning not in PINNING:
         raise PolicyError(f"pinning: must be one of {PINNING}")
@@ -356,6 +397,7 @@ def parse_policy(data: dict[str, Any], source: str = "") -> Policy:
                             ints=("max_inline_chars", "max_handles", "store_chars")),
         indicators=_section("indicators", data.get("indicators"), Indicators,
                             ints=("max_findings", "max_scan_chars", "scan_timeout_ms"), strs=("module",)),
+        semantic=_semantic(data.get("semantic")),
         audit=audit, gate=gate, tripwire=_tripwire(data.get("tripwire")), pinning=pinning,
         pins_dir=pins_dir, redact=_redact(data.get("redact")),
         taint=_section("taint", data.get("taint"), Taint, bools=("enabled",), strs=("path",)),

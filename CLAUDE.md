@@ -14,7 +14,7 @@ Python >= 3.11, one dependency `mcp>=1.7,<3` (both SDK lines; the seam is `mast/
   `doctor.py` (read-only checks), `demo.py` (`examples/demo/`).
 - `mast/gateway/`: `server.py` (`mast serve`), `core.py` (tools, channels, envelope/quarantine/budgets,
   gate, audit), `gate.py` (`CallContext`, `Decision`, default gate), `handles.py` (quarantine handles),
-  `indicators_hook.py` + `scan_worker.py` (capped, fails closed), `window.py` (cross-result joins),
+  `indicators_hook.py` + `scan_worker.py` (capped, fail closed; also `semantic_layer.py`), `window.py` (cross-result joins),
   `compat.py` (SDK seam), `tripwire.py` (honeytools, canaries), `pins.py` (tool-schema pinning), `redact.py`
   (`[redact]`, line core shared with the bench stub), `relay.py` (per-upstream stdio relay, size cap).
 - `mast/indicators/`: AI-evasion rules (`rules/*.toml`), `_engine.py` scanner, `_normalize.py`, `_dsl.py`,
@@ -54,7 +54,7 @@ Python >= 3.11, one dependency `mcp>=1.7,<3` (both SDK lines; the seam is `mast/
 - Audit log (`docs/ENVELOPE.md`, "Audit log"): JSONL, one file per session, `v` = 1, events
   `call|result|expand|gate|budget|note`; hashes and offsets only, raw text only with `audit_content = true`.
   Consumers ignore unknown keys; a change of meaning bumps `v`.
-- Policy (`docs/POLICY.md`): top-level keys + `[budgets]`, `[quarantine]`, `[indicators]`, `[audit]`, `[gate]`,
+- Policy (`docs/POLICY.md`): top-level keys + `[budgets]`, `[quarantine]`, `[indicators]`, `[semantic]`, `[audit]`, `[gate]`,
   one `[upstreams.<name>]` per stdio server, tool overrides in `[upstreams.<name>.tools.<tool>]`. Unknown keys
   are errors. Channel: policy > `_meta` `io.mast/channel` (`trusted` only with `trust_upstream_meta`) >
   `default_channel` > `untrusted`. `consequential`: policy > `_meta` `io.mast/consequential` (`false` only with
@@ -118,11 +118,11 @@ AGPL-3.0-or-later-or-commercial modules. Third-party data or code that is bundle
 
 ## Token rules
 
-- Read this map first; find code with the Grep tool or `grep -rn`, then read only that line range, never whole large files
+- Read this map first; grep, then read only that line range, never whole large files
   (`docs/CARRIERS.md`, `docs/ATTACKER-PLAYBOOK.md` and `docs/TAINT.md` are 30-45 KB).
 - Run targeted tests (one file or `-k <keyword>`) while iterating; the whole suite once at the end.
 - Keep tool output small: `-q`, `| tail -n 20`; write big output to a file and read only the part you need.
 - Do not paste long outputs, diffs or files into messages or evidence; summarise and point to the path.
-- Subagents start cold and cost a full context each: only for wide read-only fan-out, never small lookups.
+- Subagents start cold and cost a full context each: wide read-only fan-out only, never small lookups.
 - When the context is past about one third of the window, finish the current step, record evidence in the
   ledger and end the session at a checkpoint (beacon resumes in a fresh session from the ledger).

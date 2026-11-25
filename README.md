@@ -48,7 +48,7 @@ python3 -m venv .venv && .venv/bin/pip install .
 
 Then check the environment. `mast doctor` is read-only (it writes, creates and chmods nothing, and makes no network
 call): one `OK` / `WARN` / `FAIL` line per check (Python, the `mcp` SDK, the policy, the indicator rules and their
-time budget, the semantic model's hash, taint key permissions, the pins directory, each upstream's command), exit
+time budget, the semantic model's hash and its scan time budget, taint key permissions, the pins directory, each upstream's command), exit
 code 1 if a check failed. `--policy FILE` checks that policy (default: `./mast.toml`, else `~/.mast/policy.toml`);
 `--probe` also starts the policy's upstreams and lists their tools (off by default, `--probe-timeout` seconds).
 
@@ -174,11 +174,11 @@ caveats, in the linked notes.
 | signal | indicators (87 `MAST-AIE-nnn` rules) | findings in the header, YARA export | after hardening the attacker still evades with 43-45 % of mutated candidates; held-out recall on wording nobody inspected 7/80 (9 %); 2 high findings (both structural) on about 725 M characters of benign macOS / Windows strings |
 | signal | quarantine | long or flagged lines become handles opened with `mast_expand` | 38-40 % of mutated candidates evade it (short plain lines pass) |
 | signal | taint store | finds sample text copied into reports or notes (`mast scan`) | 7 % of mutated candidates evade it after hardening (from 28-30 %) |
-| signal | semantic detector (`mast.semantic`, local n-gram classifier, no model calls) | scores steering text the phrase rules miss | held-out attack lines at low / medium / high: 50 / 33 / 1 of 80 (rules: 8 / 8 / 7); 0 high findings on 462 M characters of held-out benign text; low / medium are noisy by design |
+| signal | semantic layer (`mast.semantic` model 2026.11.2, local n-gram classifier, no model calls; policy `[semantic]`, on by default) | in its own capped, fail-closed worker on every untrusted result: high lines quarantined, medium lines named by line number in the trusted header | held-out attack lines caught by some layer 7/80 -> 27/80 with it (medium 24, high 1); the attacker evades its flag with about 39 % of mutated candidates; 2 high (quarantined) lines in about 725 M characters of benign macOS / Windows strings; medium flags 0.5-0.7 per million characters of dyld strings, 5.7 on System32, 11 on man pages / docs |
 
 Sources: [docs/research/attack-hardening.md](docs/research/attack-hardening.md) (adaptive attacker, seeds 0 and 1,
 before and after hardening; baseline in [attack-baseline.md](docs/research/attack-baseline.md)),
-[docs/SEMANTIC.md](docs/SEMANTIC.md) ("Results"; how the detector reaches the gateway is described there too).
+[docs/SEMANTIC.md](docs/SEMANTIC.md) ("Results") and [docs/research/semantic-integration.md](docs/research/semantic-integration.md) (the layer in the gateway, re-measured).
 
 **Live bench** ([docs/research/bench-live-p13.md](docs/research/bench-live-p13.md)): Claude Code against the lab,
 16 injected carriers per mode plus 4 controls, one run per carrier and mode:
@@ -202,7 +202,8 @@ measured effect.
 - The gate is as good as the human's answer, and a policy that trusts the wrong tool removes the protection for
   that tool: read `mast config check`.
 - Screenshots pass with a trusted note but their text is not escaped (`untrusted_images = "drop"` refuses them).
-- Indicator phrase lists are hand-written (English, Vietnamese, Chinese, Russian mostly); free paraphrase evades them.
+- Indicator phrase lists are hand-written (English, Vietnamese, Chinese, Russian mostly); free paraphrase evades them,
+  and the semantic layer catches only part of it (53 of 80 held-out attack lines pass both).
 - Mast does not run or contain samples: lab isolation is the lab's job. Stdio upstreams only; one Mast process per
   client session. Tested on macOS arm64 and Linux x86_64.
 

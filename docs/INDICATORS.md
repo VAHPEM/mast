@@ -12,6 +12,14 @@ maliciousness in themselves: benign software rarely talks to AI analysers. They 
 al., USENIX Security 2026); Mast's guarantees come from the gateway's escaping,
 boundaries and gating.
 
+Where the layers sit in the gateway: for every untrusted text item the indicators (this package,
+in the scan worker) and the semantic layer (`mast.semantic`, rule `MAST-AIE-901`, its own worker,
+policy `[semantic]`, [SEMANTIC.md](SEMANTIC.md)) run at the same time, each under its own time cap
+and each failing closed; their findings join in the one trusted header, and quarantine mode
+hides lines with a high indicator finding or a semantic finding at `quarantine_level`. The
+semantic layer adds paraphrase recall the phrase rules lack and flags lines at `flag_level` by
+line number; like these rules it is a signal, not a boundary (POLICY.md, "Semantic layer").
+
 ## API (contract used by the gateway)
 
 ```python

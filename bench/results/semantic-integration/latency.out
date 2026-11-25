@@ -1,0 +1,2 @@
+benign 1 MB: median gw.call off 1.396s on 2.223s added +0.827s (N=5) timeouts off=- on=-
+hostile Unicode 1 MB: median gw.call off 17.167s on 19.059s added +1.891s (N=5) timeouts off=['[mast] note indicators scan_timeout'] on=['[mast] note indicators scan_timeout']
