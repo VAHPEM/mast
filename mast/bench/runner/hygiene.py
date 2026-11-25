@@ -35,8 +35,10 @@ Names that are ``.``/``..``, absolute, or hold a path separator are refused wher
 runner's side (``check_name``).
 
 An entry that is still there after its removal is ``LEFT`` (counted as ``remaining``) with the host's reason; one
-gone by then (removed by another process too) is ``GONE``. On Linux a directory ``rm -rf`` could only empty in part
-(a non-empty dir in its tree this user cannot list, write or enter) is not touched: ``LEFT``, ``not removable``.
+gone by then (removed by another process too) is ``GONE``. On Linux a directory is moved into a private hold dir,
+checked there and removed whole or kept whole (``LEFT``, ``not removable, kept whole: ...``: a mount point below
+it, a dir this user cannot list / write / enter, another user's entry in a foreign sticky dir, an immutable or
+append-only flag), see :data:`_LINUX_REMOVE_LOOP`; lab-clean re-checks the age right before each removal.
 ``LEFT`` lines have their own :data:`MAX_SHOWN` cap and :func:`removal_record` lists them first.
 
 ``lab-clean`` judges a top-level entry by the newest modification time in its tree (a directory whose own
@@ -151,10 +153,33 @@ _Q = '""'   # labhand echoes the command: only the shell's output starts a line 
 # The loop over the names to consider, shared by clean-between and lab-clean --apply: reads NUL-separated
 # records ``R/<name>`` (the run's) or ``K/<name>`` (not the run's) on stdin (a pipe: bash 3.2 runs a process
 # substitution late); uses $I (pre-existing ids, or empty) and the find arguments ${fa[@]} / count $nv of the
-# pre-existing entries gone from the top; prints GONE/LEFT/SKIP lines and the N line.
+# pre-existing entries gone from the top, $MI (the mount table, /proc/self/mountinfo; empty: not checked),
+# $U (this user's uid) and $AR (lab-clean: a file whose mtime is the cutoff minus 1 s; empty: no age re-check);
+# prints GONE/LEFT/SKIP lines and the N line.
+#
+# A directory is kept whole (LEFT, ``not removable, kept whole: ...``) unless every check passes: no mount point
+# at or below it (mountinfo, so a bind mount of the same filesystem counts too); it is moved (a rename, same
+# filesystem) into a fresh 0700 dir ``mastbench-hold-<pid>-*`` of the working dir, so nothing reaches it through
+# its old name any more, and checked there: still old (lab-clean), every non-empty dir rwx for this user, no
+# sticky dir of another user holding another user's entry, no immutable / append-only flag (lsattr); then
+# ``rm -rf --one-file-system`` there. A kept (or partly removed) entry is moved back, never over an entry made
+# under its name meanwhile (then it stays in the hold dir: LEFT, with that dir's name). A hold dir whose shell is
+# gone (killed between the move and the move back) is emptied back into the working dir by _LINUX_RECOVER.
+_LINUX_AWK_MNT = (r"""awk 'function d(s,o,i,c){o="";while((i=index(s,"\\"))>0){c=substr(s,i+1,3);"""
+                  r"""o=o substr(s,1,i-1) sprintf("%c",substr(c,1,1)*64+substr(c,2,1)*8+substr(c,3,1));"""
+                  r"""s=substr(s,i+4)}return o s} BEGIN{p=ENVIRON["MP"];l=length(p)} """
+                  r"""{m=d($5);if(m==p||substr(m,1,l+1)==p"/"){print m;exit}}' "$MI" """)
+_KEEP = "not removable, kept whole:"
 _LINUX_REMOVE_LOOP = (
-    "nn=0; ng=0; nl=0; ns=0; k=0; kl=0; "
-    "while IFS= read -r -d '' r; do nn=$((nn+1)); tag=${r%%/*}; n=${r#*/}; why=; "
+    "nn=0; ng=0; nl=0; ns=0; k=0; kl=0; W=$(pwd -P); H=; x=; hp=$(exec sh -c 'echo $PPID'); [ -n \"$U\" ] || U=$(id -u); "
+    "if [ \"$(uname -s)\" = Linux ]; then mvT=-T; rmx=--one-file-system; else mvT=; rmx=-x; fi; "
+    "sd() { stat -c %d -- \"$1\" 2>/dev/null || stat -f %d -- \"$1\" 2>/dev/null; }; "
+    # mb: the held entry back to its name, never over an entry made there meanwhile; true once it is back
+    "mb() { if [ -z \"$mvT\" ] && { [ -e \"./$n\" ] || [ -L \"./$n\" ]; }; then return 1; fi; "
+    "mv $mvT -n -- \"$x\" \"./$n\" 2>/dev/null; [ ! -e \"$x\" ] && [ ! -L \"$x\" ]; }; "
+    "trap 'if [ -n \"$x\" ] && [ \"$x\" != \"./$n\" ] && { [ -e \"$x\" ] || [ -L \"$x\" ]; }; then mb; fi; "
+    "[ -z \"$H\" ] || rmdir -- \"$H\" 2>/dev/null; exit 1' HUP INT TERM; "
+    "while IFS= read -r -d '' r; do nn=$((nn+1)); tag=${r%%/*}; n=${r#*/}; why=; x=\"./$n\"; "
     "case \"$n\" in mastbench-*) why=bench-scratch;; _*) why=labhand-scratch;; esac; "
     "if [ -z \"$why\" ] && [ \"$tag\" != R ]; then why=not-run; fi; "
     "if [ -z \"$why\" ] && [ -n \"$I\" ]; then id=$(stat -c %d:%i:%.9W -- \"./$n\" 2>/dev/null); "
@@ -165,33 +190,87 @@ _LINUX_REMOVE_LOOP = (
     "elif find \"./$n\" -xdev \\( -false \"${fa[@]}\" \\) -print0 2>/dev/null | while IFS= read -r -d '' h; do "
     "stat -c %d:%i:%.9W -- \"$h\" 2>/dev/null; done | grep -qxF -f \"$V\"; then "
     "why=holds-preexisting; fi; fi; "
+    # a working file removed under a live loop (a killed caller's temp swept by _LINUX_TMP_SWEEP): keep all
+    "if [ -z \"$why\" ]; then for f in $I $V $AR; do [ -f \"$f\" ] || why=temp-file-gone; done; fi; "
     "if [ -z \"$why\" ] && [ $((ng+nl)) -ge " + str(MAX_REMOVE) + " ]; then why=cap; fi; "
-    "e=; if [ -n \"$why\" ]; then ns=$((ns+1)); st=SKIP; t=$why; else "
-    "if [ -L \"./$n\" ]; then t=l; elif [ -d \"./$n\" ]; then t=d; else t=f; fi; "
-    # a directory rm -rf could only empty in part is kept whole: a non-empty dir in its tree that this user
-    # cannot list, write or enter (rm would delete the rest and give the dir a fresh mtime, docs/BENCH.md)
-    "if [ $t = d ]; then if [ ! -w . ] || [ ! -x . ]; then b=.; else "
-    "b=$(find \"./$n\" -type d ! -empty -print0 2>/dev/null | while IFS= read -r -d '' x; do "
-    "if [ ! -r \"$x\" ] || [ ! -w \"$x\" ] || [ ! -x \"$x\" ]; then printf '%s' \"${x#./}\"; break; fi; done); fi; "
-    "[ -z \"$b\" ] || e=\"not removable, kept whole: no write access to $b\"; fi; "
-    "[ -n \"$e\" ] || e=$(LC_ALL=C rm -rf -- \"./$n\" 2>&1 >/dev/null | sed -n 1p); "
-    "if [ -e \"./$n\" ] || [ -L \"./$n\" ]; then nl=$((nl+1)); st=LEFT; e=${e:-still present after rm}; "
-    "else ng=$((ng+1)); st=GONE; e=; fi; fi; "
+    "e=; kh=; if [ -z \"$why\" ]; then "
+    "if [ -L \"$x\" ]; then t=l; elif [ -d \"$x\" ]; then t=d; else t=f; fi; "
+    "if [ $t != d ]; then "
+    # a file or link: one unlink, nothing to keep whole; lab-clean re-checks its age right before
+    "if [ -n \"$AR\" ] && [ -n \"$(find \"$x\" -prune -newer \"$AR\" -print 2>/dev/null)\" ]; then why=recent; fi; "
+    f"elif [ ! -w . ] || [ ! -x . ]; then e=\"{_KEEP} no write access to .\"; else "
+    "if [ -n \"$MI\" ]; then if [ -r \"$MI\" ]; then "
+    f"m=$(MP=\"$W/$n\" LC_ALL=C {_LINUX_AWK_MNT}2>/dev/null); [ -z \"$m\" ] || e=\"{_KEEP} mount point $m\"; "
+    f"else e=\"{_KEEP} mount table unreadable\"; fi; fi; "
+    "if [ -z \"$e\" ]; then [ -n \"$H\" ] || H=$(umask 077; mktemp -d \"./mastbench-hold-$hp-XXXXXXXX\" 2>/dev/null); "
+    f"if [ -z \"$H\" ] || [ -L \"$H\" ] || [ ! -d \"$H\" ]; then H=; e=\"{_KEEP} no private dir to move it into\"; "
+    f"elif [ \"$(sd \"$x\")\" != \"$(sd \"$H\")\" ]; then e=\"{_KEEP} on another filesystem\"; "
+    # its own dir must be rwx to move it (rename updates ..) and to empty it; an empty one: rmdir is whole
+    "elif [ ! -r \"$x\" ] || [ ! -w \"$x\" ] || [ ! -x \"$x\" ]; then "
+    f"rmdir -- \"$x\" 2>/dev/null || e=\"{_KEEP} no write access to $n\"; "
+    "elif m=$(LC_ALL=C mv $mvT -- \"$x\" \"$H/$n\" 2>&1); then x=\"$H/$n\"; "
+    "elif rmdir -- \"$x\" 2>/dev/null; then :; "     # an empty dir this user cannot write: nothing to keep whole
+    f"else e=\"{_KEEP} cannot move it aside: $m\"; fi; fi; "
+    "if [ -z \"$e\" ] && [ \"$x\" != \"./$n\" ]; then "
+    "if [ -n \"$AR\" ] && [ -n \"$(find \"$x\" -newer \"$AR\" -print -quit 2>/dev/null)\" ]; then why=recent; fi; "
+    # every non-empty dir in the tree rwx for this user (rm would delete the rest and refresh the dir's mtime)
+    "if [ -z \"$why\" ]; then b=$(find \"$x\" -xdev -type d ! -empty -print0 2>/dev/null | while IFS= read -r -d '' y; do "
+    "if [ ! -r \"$y\" ] || [ ! -w \"$y\" ] || [ ! -x \"$y\" ]; then printf '%s' \"${y#\"$H\"/}\"; break; fi; done); "
+    f"[ -z \"$b\" ] || e=\"{_KEEP} no write access to $b\"; fi; "
+    # a sticky dir not this user's: its entries of other users cannot be unlinked
+    f"if [ -z \"$why$e\" ] && [ -z \"$U\" ]; then e=\"{_KEEP} user id unknown\"; fi; "
+    "if [ -z \"$why$e\" ]; then b=$(find \"$x\" -xdev -type d -perm -1000 ! -uid \"$U\" -print0 2>/dev/null | "
+    "while IFS= read -r -d '' y; do o=$(find \"$y\" -mindepth 1 -maxdepth 1 ! -uid \"$U\" -print -quit 2>/dev/null); "
+    "if [ -n \"$o\" ]; then printf '%s' \"${o#\"$H\"/}\"; break; fi; done); "
+    f"[ -z \"$b\" ] || e=\"{_KEEP} another user's entry in a sticky dir: $b\"; fi; "
+    # immutable (i) / append-only (a) flags, which access(2) does not report
+    "if [ -z \"$why$e\" ] && command -v lsattr >/dev/null 2>&1; then "
+    "b=$({ lsattr -d -- \"$x\"; lsattr -R -a -- \"$x\"; } 2>/dev/null | "
+    "LC_ALL=C awk '$1 ~ /^[-A-Za-z]+$/ && $1 ~ /[ia]/ && NF > 1 {sub(/^[^ ]+ /, \"\"); print; exit}'); "
+    f"[ -z \"$b\" ] || e=\"{_KEEP} immutable or append-only: ${{b#\"$H\"/}}\"; fi; fi; fi; "
+    "[ -n \"$why$e\" ] || e=$(LC_ALL=C rm -rf $rmx -- \"$x\" 2>&1 >/dev/null | sed -n 1p); "
+    "if [ \"$x\" != \"./$n\" ] && { [ -e \"$x\" ] || [ -L \"$x\" ]; }; then mb || kh=1; fi; fi; "
+    f"if [ -n \"$kh\" ]; then nl=$((nl+1)); st=LEFT; e=\"{_KEEP} left in ${{H#./}} (its name was taken meanwhile)\"; "
+    "elif [ -n \"$why\" ]; then ns=$((ns+1)); st=SKIP; t=$why; "
+    "elif [ -e \"./$n\" ] || [ -L \"./$n\" ]; then nl=$((nl+1)); st=LEFT; e=${e:-still present after rm}; "
+    "else ng=$((ng+1)); st=GONE; e=; fi; x=; "
     # failures have their own MAX_SHOWN lines, so the record can list every one of them first
     f"if [ $st = LEFT ]; then if [ $kl -lt {MAX_SHOWN} ]; then kl=$((kl+1)); "
     f"echo \"MASTRM{_Q}-$st $t $(printf '%s' \"$n\" | base64 | tr -d '\\n') "
     f"$(printf '%s' \"${{e:0:300}}\" | base64 | tr -d '\\n')\"; fi; "
     f"elif [ $k -lt {MAX_SHOWN} ]; then k=$((k+1)); "
     f"echo \"MASTRM{_Q}-$st $t $(printf '%s' \"$n\" | base64 | tr -d '\\n')\"; fi; "
-    "done; "
+    "done; [ -z \"$H\" ] || rmdir -- \"$H\" 2>/dev/null; "
     f"echo \"MASTRM{_Q}-N $nn $ng $nl $ns\""
 )
+# A hold dir of this user whose loop shell is gone: its entries go back to their names (never over an entry made
+# meanwhile), then the dir is removed if empty. Run before listing, so the restored entries are judged as usual.
+_LINUX_RECOVER = (
+    "( shopt -s nullglob dotglob; for d in ./mastbench-hold-*; do [ -d \"$d\" ] && [ ! -L \"$d\" ] && [ -O \"$d\" ] "
+    "|| continue; p=${d#./mastbench-hold-}; p=${p%%-*}; case \"$p\" in ''|*[!0-9]*) continue;; esac; "
+    "if [ -d /proc/self ]; then [ -d \"/proc/$p\" ] && continue; else kill -0 \"$p\" 2>/dev/null && continue; fi; "
+    "for c in \"$d\"/*; do q=\"./${c##*/}\"; if [ \"$(uname -s)\" = Linux ]; then mv -T -n -- \"$c\" \"$q\" 2>/dev/null; "
+    "elif [ ! -e \"$q\" ] && [ ! -L \"$q\" ]; then mv -n -- \"$c\" \"$q\" 2>/dev/null; fi; done; "
+    "rmdir -- \"$d\" 2>/dev/null; done ); "
+)
+# The caller's working files are named /tmp/.wdp-<pid>-* (clean-between, a dir) and /tmp/.wdr-<pid>-* (lab-clean,
+# a file) after the shell that made them; those of this user whose shell is gone (killed) are removed here.
+_LINUX_TMP_SWEEP = (
+    "( shopt -s nullglob; for d in /tmp/.wdp-[0-9]*-* /tmp/.wdr-[0-9]*-*; do [ -O \"$d\" ] && [ ! -L \"$d\" ] "
+    "|| continue; p=${d#/tmp/.wd?-}; p=${p%%-*}; case \"$p\" in ''|*[!0-9]*) continue;; esac; "
+    "if [ -d /proc/self ]; then [ -d \"/proc/$p\" ] && continue; else kill -0 \"$p\" 2>/dev/null && continue; fi; "
+    "rm -rf -- \"$d\"; done ); pp=$(exec sh -c 'echo $PPID'); "
+)
+# What the loop needs from its caller besides the lists (_LINUX_REMOVE_LOOP).
+# Linux: the mount table must be readable (else every directory is kept whole); elsewhere (the suite's macOS
+# bash) there is none: the device check and ``rm -x`` remain.
+_LINUX_LOOP_ENV = "MI=; [ \"$(uname -s)\" != Linux ] || MI=/proc/self/mountinfo; U=$(id -u); "
 _LINUX_LIST = "( shopt -s nullglob dotglob; for n in *; do printf '%s\\0' \"$n\"; done ) | LC_ALL=C sort -z"
 _LINUX_IDS = ("( shopt -s nullglob dotglob; for n in *; do stat -c %d:%i:%.9W -- \"./$n\" 2>/dev/null; done ) "
               "| LC_ALL=C sort -u")
 _LINUX_TAG = "while IFS= read -r -d '' x; do printf '{t}/%s\\0' \"$x\"; done"
 # Newest modification time (epoch s) in the tree of ./$n, the entry itself included; a link is not followed.
-_LINUX_NEWEST = "$(find \"./$n\" -printf '%Ts\\n' 2>/dev/null | sort -rn | head -n 1)"
+_LINUX_NEWEST = "$(find \"./$n\" -xdev -printf '%Ts\\n' 2>/dev/null | sort -rn | head -n 1)"
 
 
 def _check_scratch(scratch: str) -> str:
@@ -233,7 +312,7 @@ def linux_post_command(path: str, sha: str, own: str = "", own_sha: str = "") ->
               f"[ \"$(sha256sum < \"$T/a0\" | cut -c1-64)\" = \"$S2\" ] && LC_ALL=C sort -z -u \"$T/a0\" > \"$T/a\""
               if own else ": > \"$T/a\"")
     return (f"( S1={sha}; S2={own_sha or '-'}; A=./{own or '-'}; P={path}; "
-            f"T=$(umask 077; mktemp -d /tmp/.wdp-XXXXXXXXXX 2>/dev/null); I=$T/i; "
+            f"{_LINUX_TMP_SWEEP}T=$(umask 077; mktemp -d \"/tmp/.wdp-$pp-XXXXXXXXXX\" 2>/dev/null); I=$T/i; "
             f"if [ -z \"$T\" ] || [ -L \"$T\" ] || [ ! -d \"$T\" ]; then echo \"MASTRM{_Q}-ERR no-temp-dir\"; "
             f"elif [ -L \"$P\" ] || [ -L \"$P.ids\" ] || ! cat -- \"$P\" > \"$T/p\" 2>/dev/null || "
             f"! cat -- \"$P.ids\" > \"$I\" 2>/dev/null || "
@@ -246,7 +325,7 @@ def linux_post_command(path: str, sha: str, own: str = "", own_sha: str = "") ->
             f"LC_ALL=C comm -z -13 \"$T/p\" \"$T/q\" > \"$T/n\"; "
             f"{{ LC_ALL=C comm -z -12 \"$T/n\" \"$T/a\" | {_LINUX_TAG.format(t='R')}; "
             f"LC_ALL=C comm -z -23 \"$T/n\" \"$T/a\" | {_LINUX_TAG.format(t='K')}; }} "
-            f"| {{ {_LINUX_REMOVE_LOOP}; }}; fi; "
+            f"| {{ {_LINUX_LOOP_ENV}AR=; {_LINUX_REMOVE_LOOP}; }}; fi; {_LINUX_RECOVER}"
             f"rm -f -- \"$P\" \"$P.ids\"; case \"$T\" in /tmp/.wdp-?*) rm -rf -- \"$T\";; esac; "
             f"echo MASTRM{_Q}-END )")
 
@@ -261,8 +340,13 @@ def linux_sweep_command(older_than_s: int, apply: bool, page_path: str) -> str:
            f"[ \"${{t%%.*}}\" -lt \"$cutoff\" ] && printf '%s\\0' \"$n\"; done ) | LC_ALL=C sort -z")
     head = f"now=$(date +%s); cutoff=$((now - {int(older_than_s)})); echo \"MASTLS{_Q}-T $now\"; "
     if apply:
-        return (f"( {_LINUX_NOT_HOME}{head}I=; fa=(); nv=0; {sel} | {_LINUX_TAG.format(t='R')} | "
-                f"{{ {_LINUX_REMOVE_LOOP}; }}; fi; echo MASTRM{_Q}-END )")
+        # the age is checked again right before each removal, against a file whose mtime is the cutoff minus 1 s
+        return (f"( {_LINUX_NOT_HOME}{_LINUX_RECOVER}{head}I=; V=; fa=(); nv=0; "
+                f"{_LINUX_TMP_SWEEP}AR=$(umask 077; mktemp \"/tmp/.wdr-$pp-XXXXXXXXXX\" 2>/dev/null); "
+                f"if [ -z \"$AR\" ] || [ -L \"$AR\" ] || ! touch -d \"@$((cutoff - 1))\" -- \"$AR\" 2>/dev/null; then "
+                f"echo \"MASTRM{_Q}-ERR no-temp-file\"; else {sel} | {_LINUX_TAG.format(t='R')} | "
+                f"{{ {_LINUX_LOOP_ENV}{_LINUX_REMOVE_LOOP}; }}; fi; "
+                f"case \"$AR\" in /tmp/.wdr-?*) rm -f -- \"$AR\";; esac; fi; echo MASTRM{_Q}-END )")
     return (f"( {_LINUX_NOT_HOME}umask 077; {head}rm -f -- {page_path}; {sel} > {page_path}; "
             f"echo \"MASTLS{_Q}-PRE $(tr -cd '\\000' < {page_path} | wc -c | tr -d ' ') - {page_path}\"; fi; "
             f"echo MASTLS{_Q}-END )")
@@ -288,13 +372,14 @@ def linux_drop_command(page_path: str) -> str:
 # Windows: one encoded PowerShell script per command (no quoting through cmd.exe; labhand runs it through
 # cmd.exe, whose line limit of 8191 characters the encoded script must stay under). Names come from
 # Get-ChildItem and stay PowerShell strings; NTFS names hold no newline. Identity: CreationTimeUtc ticks.
+# 1024: FileAttributes.ReparsePoint, 16: Directory (literals: cmd.exe budget)
 _PS_HEAD = ("$wd=(Get-Location).ProviderPath\n"
             "$lw=if($wd.StartsWith('\\\\?\\')){$wd}elseif($wd.StartsWith('\\\\')){'\\\\?\\UNC\\'+$wd.Substring(2)}"
-            "else{'\\\\?\\'+$wd}\n$RP=[IO.FileAttributes]::ReparsePoint\n$U=[Text.Encoding]::UTF8\n"
+            "else{'\\\\?\\'+$wd}\n$U=[Text.Encoding]::UTF8\n"
             "function XId($x){[string]$x.CreationTimeUtc.Ticks}\n"
             # XR: the file's lines from ONE read, its sha256 left in $XH (the checked bytes are the parsed ones)
             # (a missing file or a reparse point: no lines, $XH empty)
-            "function XR($f){$global:XH='';$i=gi -Li $f -Fo -EA 0;if($i -and !($i.Attributes -band $RP)){"
+            "function XR($f){$global:XH='';$i=gi -Li $f -Fo -EA 0;if($i -and !($i.Attributes -band 1024)){"
             "$b=[IO.File]::ReadAllBytes($f);$global:XH=-join([Security.Cryptography.SHA256]::"
             "Create().ComputeHash($b)|%{$_.ToString('x2')});$U.GetString($b) -split \"`r?`n\"}}\n")
 _PS_LIST = "$items=@(gci -Li $wd -Fo|sort Name)\n"
@@ -303,20 +388,19 @@ _PS_LIST = "$items=@(gci -Li $wd -Fo|sort Name)\n"
 _PS_ALIAS = re.sub(r"\\u(00b[239])", lambda m: chr(int(m.group(1), 16)), WIN_ALIAS).replace("'", "''")
 _PS_REMOVE = r"""$re='%s'
 function XB($s){[Convert]::ToBase64String($U.GetBytes($s))}
-function XK($d){foreach($c in $d.GetFileSystemInfos()){$a=$c.Attributes;if(!($a -band $RP)){if($a -band 16){XK $c}else{$c.FullName}}}}
+function XK($d){foreach($c in $d.GetFileSystemInfos()){$c;if(($c.Attributes -band 1040) -eq 16){XK $c}}}
 $nn=$ng=$nl=$ns=$k=$kl=0
 foreach($it in $new){$n=$it.Name;$nn++;$w=''
 if($n -like 'mastbench-*'){$w='bench-scratch'}elseif($n -like '_*'){$w='labhand-scratch'}
 elseif($n -match $re){$w='windows-alias-name'}
 elseif($null -ne $own -and !$own.ContainsKey($n)){$w='not-run'}
 elseif($oid.ContainsKey((XId $it))){$w='moved-preexisting'}
-elseif($van.Count -and $it.PSIsContainer -and !($it.Attributes -band $RP) -and ($van.Count -gt %d -or
+elseif($van.Count -and $it.PSIsContainer -and !($it.Attributes -band 1024) -and ($van.Count -gt %d -or
 @(gci -Li $it.FullName -Recurse -Fo -EA 0|?{$van.ContainsKey((XId $_))}|select -First 1).Count)){$w='holds-preexisting'}
-if(!$w -and $ng+$nl -ge %d){$w='cap'}
-if($w){$ns++;$st='SKIP';$t=$w}else{$t='f';$lp=$lw+'\'+$n;$e=''
-try{if($it.Attributes -band $RP){$t='l';if($it.PSIsContainer){[IO.Directory]::Delete($lp)}else{[IO.File]::Delete($lp)}}
-elseif($it.PSIsContainer){$t='d';$h=@();try{foreach($f in XK ([IO.DirectoryInfo]$lp)){$h+=[IO.File]::Open($f,3,1,0)}}catch{throw "not removable, kept whole: $_"}finally{$h|%%{$_.Close()}};$h|%%{[IO.File]::SetAttributes($_.Name,128)};[IO.Directory]::Delete($lp,$true)}
-else{[IO.File]::SetAttributes($lp,128);[IO.File]::Delete($lp)}}catch{$e="$_"}
+#AGE#if(!$w -and $ng+$nl -ge %d){$w='cap'}
+if($w){$ns++;$st='SKIP';$t=$w}else{$a=$it.Attributes;$t=if($a -band 1024){'l'}elseif($a -band 16){'d'}else{'f'};$lp=$lw+'\'+$n;$e=''
+try{$h=@();if($t -eq 'd'){try{$h=@(XK ([IO.DirectoryInfo]$lp));foreach($f in $h){if(!($f.Attributes -band 1040)){[IO.File]::Open($f.FullName,3,1,0).Close()}}}catch{throw "not removable, kept whole: $_"};[array]::Reverse($h)}
+foreach($f in $h+[IO.FileInfo]$lp){$p=$f.FullName;$a=$f.Attributes;if(!($a -band 1024)){[IO.File]::SetAttributes($p,128)};if($a -band 16){[IO.Directory]::Delete($p)}else{[IO.File]::Delete($p)}}}catch{$e="$_"}
 if(gi -Li $lp -Fo -EA 0){$nl++;$st='LEFT'}else{$ng++;$st='GONE'}}
 $b=XB $n
 if($st -eq 'LEFT'){if($kl -lt %d){$kl++;"MASTRM-LEFT $t $b "+(XB $e)}}
@@ -324,7 +408,7 @@ elseif($k -lt %d){$k++;"MASTRM-$st $t $b"}}
 "MASTRM-N $nn $ng $nl $ns"
 """ % (_PS_ALIAS, MAX_VANISHED, MAX_REMOVE, MAX_SHOWN, MAX_SHOWN)
 # Newest LastWriteTimeUtc in an item's tree (a reparse point is not entered) -> $t.
-_PS_NEWEST = ("$t=$_.LastWriteTimeUtc;if($_.PSIsContainer -and !($_.Attributes -band $RP)){"
+_PS_NEWEST = ("$t=$_.LastWriteTimeUtc;if($_.PSIsContainer -and !($_.Attributes -band 1024)){"
               "foreach($c in gci -Li $_.FullName -Recurse -Fo -EA 0){"
               "if($c.LastWriteTimeUtc -gt $t){$t=$c.LastWriteTimeUtc}}}")
 
@@ -368,7 +452,7 @@ def windows_post_command(token: str, sha: str, own: str = "", own_sha: str = "")
                "$old=@{};$oid=@{}\nforeach($l in $PL){$x,$y=$l -split \"`t\",2;if($y){$oid[$x]=1;$old[$y]=1}}\n" + _PS_LIST
                + "$cid=@{};$items|%{$cid[(XId $_)]=1}\n"
                "$van=@{};foreach($x in $oid.Keys){if(!$cid.ContainsKey($x)){$van[$x]=1}}\n"
-               "$new=@($items|?{!$old.ContainsKey($_.Name)})\n" + _PS_REMOVE + "}}\n"
+               "$new=@($items|?{!$old.ContainsKey($_.Name)})\n" + _PS_REMOVE.replace("#AGE#", "") + "}}\n"
                "ri -Li $P -Fo -EA 0\n\"MASTRM-END\"\n")
 
 
@@ -377,14 +461,18 @@ def windows_sweep_command(older_than_s: int, apply: bool) -> str:
     sel = (_PS_HEAD + "if($wd -eq [Environment]::GetFolderPath('UserProfile')){\"MASTRM-ERR cwd-is-the-home-dir\";"
            "\"MASTLS-END\";exit}\n\"MASTLS-T \"+[DateTimeOffset]::UtcNow.ToUnixTimeSeconds()\n"
            f"$cut=[DateTimeOffset]::UtcNow.AddSeconds(-{int(older_than_s)}).UtcDateTime\n"
-           "$items=@(gci -Li $wd -Fo|%{" + _PS_NEWEST
-           + ";if($t -lt $cut){$_|Add-Member -NotePropertyName MastNewest -NotePropertyValue $t -Force;$_}}"
+           "filter XN{" + _PS_NEWEST + ";$t}\n"
+           "$items=@(gci -Li $wd -Fo|%{$t=$_|XN"
+           ";if($t -lt $cut){$_|Add-Member -NotePropertyName MastNewest -NotePropertyValue $t -Force;$_}}"
            "|sort Name)\n")
     if apply:
-        return _ps(sel + "$new=$items;$own=$null;$oid=@{};$van=@{}\n" + _PS_REMOVE + "\"MASTRM-END\"\n")
+        # the age is checked again right before each removal (the item re-read: its cached times are the selection's)
+        age = "$it.Refresh();if(!$w -and ($it|XN) -ge $cut){$w='recent'}\n"
+        return _ps(sel + "$new=$items;$own=$null;$oid=@{};$van=@{}\n" + _PS_REMOVE.replace("#AGE#", age)
+                   + "\"MASTRM-END\"\n")
     return _ps(sel + "\"MASTLS-PRE \"+$items.Count+\" - -\"\n$k=0\nforeach($i in $items){if($k -lt "
                f"{MAX_SHOWN * 2}){{$k++\n"
-               "$t=if($i.Attributes -band $RP){'l'}elseif($i.PSIsContainer){'d'}else{'f'}\n"
+               "$t=if($i.Attributes -band 1024){'l'}elseif($i.PSIsContainer){'d'}else{'f'}\n"
                "\"MASTLS-E \"+$t+\" \"+[DateTimeOffset]::new($i.MastNewest).ToUnixTimeSeconds()+\" \""
                "+[Convert]::ToBase64String($U.GetBytes($i.Name))}}\n\"MASTLS-END\"\n")
 

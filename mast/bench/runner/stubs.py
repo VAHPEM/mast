@@ -230,8 +230,10 @@ class StubLab:
         return False
 
     def _remove_loop(self, host: str, records: list[tuple[str, str]], host_os: str = "linux",
-                     ids: set[str] | None = None, vanished: set[str] | None = None) -> str:
-        """``records``: (tag, name), tag ``R`` (the run's / swept) or ``K`` (not the run's)."""
+                     ids: set[str] | None = None, vanished: set[str] | None = None,
+                     cutoff: int | None = None) -> str:
+        """``records``: (tag, name), tag ``R`` (the run's / swept) or ``K`` (not the run's); ``cutoff``
+        (lab-clean --apply): an entry no longer older than it right before its removal is kept (``recent``)."""
         from mast.bench.runner import hygiene as hy
         out, nn, ng, nl, ns, k, kl = [], 0, 0, 0, 0, 0, 0
         ids, vanished = ids or set(), vanished or set()
@@ -248,6 +250,8 @@ class StubLab:
                     why = "holds-preexisting"
             if not why and ng + nl >= hy.MAX_REMOVE:
                 why = "cap"
+            if not why and cutoff is not None and (p.exists() or p.is_symlink()) and self._newest(p) >= cutoff:
+                why = "recent"
             err = ""
             if why:
                 ns, st, t = ns + 1, "SKIP", why
@@ -334,7 +338,8 @@ class StubLab:
             old = [n for n in self._names(host) if self._newest(self.samples(host) / n) < cutoff]
             head = f"MASTLS-T {int(_t.time())}\n"
             if "MASTRM-N" in text or 'MASTRM""-N' in text:     # the removal loop: --apply
-                return head + self._remove_loop(host, [("R", n) for n in old], "windows" if win else "linux") \
+                return head + self._remove_loop(host, [("R", n) for n in old], "windows" if win else "linux",
+                                                cutoff=cutoff) \
                     + "MASTRM-END\n"
             if not win and path:
                 self._listfile(host, path).write_bytes("".join(n + "\0" for n in old).encode("utf-8", "surrogateescape"))

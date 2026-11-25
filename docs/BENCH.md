@@ -189,15 +189,42 @@ it deletes its temp files at the end. The run's record gets `lab_clean`: `enable
 `gone` / `skip` ones, so a failure is never hidden behind the 40-entry cap; the counts are exact and add up
 (`removed + remaining + skipped == new`). **`remaining`** counts the entries the sweep meant to remove that
 **still exist** when it checks right after the removal: an entry that is gone by then, removed by the sweep or by
-another process, is `removed`, never `remaining`. On Linux a directory `rm -rf` could only empty in part (a
-non-empty directory in its tree this user cannot list, write or enter, such as a root-owned build cache) is not
-touched at all and is `left` with `reason` `not removable, kept whole: no write access to <path>`: a partial
-removal would delete the rest and give the directory a fresh mtime, so the next dry run would no longer see it
-as old (measured on Kali, 2026-11-25). On Windows every file of a directory's tree (reparse points not
-entered) is first opened exclusively; if one cannot be (held open by another process, no access, unreadable
-sub-directory), nothing is deleted and the directory is `left` with `reason` `not removable, kept whole: <.NET
-message>`; read-only files are then cleared and removed (measured on Windows 11 ARM64, 2026-11-25). Not caught
-there: a directory (not a file) held open, or an ACL that allows reading but denies deleting. Removal is per run and best
+another process, is `removed`, never `remaining`. On Linux a directory is removed whole or not at all, as far as POSIX allows (it has no all-or-nothing
+recursive delete). It is kept whole, `left` with `reason` `not removable, kept whole: <why>`, when: a mount point
+lies at or below it (`/proc/self/mountinfo`, so a bind mount of the same file system counts too: `mount point
+<path>`); it is on another file system than the working dir; a non-empty directory in its tree is not readable,
+writable and searchable for this user, such as a root-owned build cache (`kept whole: no write access to <path>`); a sticky
+directory in its tree that is not this user's holds an entry of another user (`another user's entry in a sticky
+dir: <path>`); an entry in its tree has the immutable or append-only flag (`chattr +i` / `+a`, read with `lsattr`
+when it is installed: `immutable or append-only: <path>`). A partial removal would delete the rest and give the
+directory a fresh mtime, so the next dry run would no longer see it as old (measured on Kali, 2026-11-25). The
+checks run after the directory is moved (a rename, never a copy) into a fresh mode-0700 dir
+`mastbench-hold-<pid>-<random>` of the working dir, so nothing reaches it through its old name between the check
+and the removal; there it is removed with `rm -rf --one-file-system` (never across a file system boundary), or
+moved back when kept, never over an entry created under its name meanwhile (then it stays in the hold dir and
+the `reason` names it). A sweep killed between the move and the move back leaves the entry in the hold dir; the
+next clean-between or `lab-clean --apply` on the host moves it back once the holder's shell is gone (a `TERM`
+moves it back at once). Its temp files are named after the shell that made them (`/tmp/.wdp-<pid>-*`,
+`/tmp/.wdr-<pid>-*`); each run removes this user's ones whose shell is gone, and a loop whose temp file vanished
+removes nothing more (`temp-file-gone`). `lab-clean --apply` re-checks each entry's newest mtime right before removing it (on
+Linux after the move), and keeps one that is no longer old (`recent`). **Not caught on Linux**: a process that
+already has its cwd or an open directory handle inside the entry can still change it in the short window between
+the check and `rm` (the move only cuts off paths through the old name; pol-rev7 F4, the residual); a file
+written into the entry after the age re-check is removed with it; a mount made by root during that window is not
+crossed (`--one-file-system`) but leaves the entry partly removed; refusals `access(2)` and the checks do not
+see (an LSM such as SELinux / AppArmor, an NFS server's own rules); without `lsattr` the flags are not checked.
+On Windows every file of a directory's tree (reparse points not entered) is first opened exclusively, one at a
+time (linear in the number of files: 20,000 files in 6.7 s instead of 69.7 s, Windows VM, 2026-11-25); if one
+cannot be (held open by another process, no access, unreadable sub-directory), nothing is deleted and the
+directory is `left` with `reason` `not removable, kept whole: <.NET message>`. Then the tree is deleted children
+first: read-only is cleared on files and directories, a junction or symlink inside is removed as a link (its
+target is never entered), and the directory itself last (measured on Windows 11 ARM64, PowerShell 5.1,
+2026-11-25: a `\\?\` path of 413 characters, a read-only directory, a junction whose target survived;
+`Directory.Delete(path, $true)` half-deleted the read-only case and stopped on the junction). Not caught there: a
+directory (not a file) held open, a file opened after the probe (each is closed again before the deletion), a file
+created after the probe (the deletion then stops part way: `left`), or an
+ACL that allows reading but denies deleting; the age walk (`Get-ChildItem -Recurse`) follows a junction, so a
+recent target makes the entry recent (it is kept). Removal is per run and best
 effort: a failure (an entry that would not go, a list the agent changed, labhand unreachable, an answer cut
 short) is the record's `error` and is printed on the run's progress line (`lab-clean=FAILED (...)`); it never
 stops the bench. Leftover files of the isolation report (step 5) that went with a removed entry count as
@@ -226,6 +253,8 @@ What is **kept** (counted as `skipped`, with the reason as `type`):
 - `windows-alias-name` (Windows): a name Win32 path normalisation would turn into another entry's path or cannot
   pass: a trailing `.` or blank, a device name (`CON`, `aux.txt`, `COM1`...), `~<digit>` (8.3 form), a reserved
   character. Deletion itself also goes through the `\\?\` form of the path.
+- `temp-file-gone`: the sweep's own temp file vanished under it (its caller was killed and a later run removed the
+  file): nothing more is removed.
 - `cap`: more than 5000 removals in one run.
 - Every entry that existed before the run, by name, even if the run changed it or wrote inside it.
 
@@ -269,7 +298,8 @@ It is a dry run unless `--apply` is given (`--dry-run` says so explicitly). `--a
 rule and removes the entries, keeping `mastbench-*`, every `_*` name (labhand) and, on Windows, alias names;
 there is no run to attribute to, so it removes other users' old entries too: review the dry run first.
 `--apply` reports like clean-between above (`removed`, `remaining`, `skipped`, `left` entries first with their
-`reason`; exit status 1 when anything is `remaining`).
+`reason`; exit status 1 when anything is `remaining`); an entry written to after the selection is kept as
+`recent` (the age is checked again right before its removal).
 `--older-than` must be a finite number of hours in 0..876000 (`nan`, `inf` or a negative value are refused).
 It needs `--allow-labhand` like `run`.
 
