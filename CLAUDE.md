@@ -95,7 +95,7 @@ H=$(mktemp -d) && env HOME=$H RUSTUP_HOME=$HOME/.rustup CARGO_HOME=$HOME/.cargo 
 ```
 
 Use an empty HOME so tests never touch `~/.mast`; keep `RUSTUP_HOME`/`CARGO_HOME` on the real ones, else the
-rust carrier builds in `tests/bench_carriers/test_car_rust_carrier.py` fail (no toolchain). The whole suite takes about 12 minutes (rules compile ~3 s per gateway session; parallel workers can fail
+rust carrier builds in `tests/bench_carriers/test_car_rust_carrier.py` fail (no toolchain). The whole suite takes ~12 minutes (rules compile ~3 s per gateway session; parallel workers can fail
 the ReDoS timing tests): run it once at the end, targeted files / `-k` while iterating. No lab, no network.
 
 ## Write sets (who owns what when workers run in parallel)

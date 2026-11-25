@@ -34,6 +34,11 @@ link, .NET ``Delete`` on a reparse point without recursion), so nothing outside 
 Names that are ``.``/``..``, absolute, or hold a path separator are refused wherever a name comes from the
 runner's side (``check_name``).
 
+An entry that is still there after its removal is ``LEFT`` (counted as ``remaining``) with the host's reason; one
+gone by then (removed by another process too) is ``GONE``. On Linux a directory ``rm -rf`` could only empty in part
+(a non-empty dir in its tree this user cannot list, write or enter) is not touched: ``LEFT``, ``not removable``.
+``LEFT`` lines have their own :data:`MAX_SHOWN` cap and :func:`removal_record` lists them first.
+
 ``lab-clean`` judges a top-level entry by the newest modification time in its tree (a directory whose own
 mtime is old but whose content changed recently is recent), and keeps the same ``bench-scratch``,
 ``labhand-scratch`` and ``windows-alias-name`` names.
@@ -57,7 +62,7 @@ SHA_RE = re.compile(r"[0-9a-f]{64}")
 SCRATCH_RE = re.compile(r"mastbench-[A-Za-z0-9]{1,40}-[0-9]{1,6}")
 # Win32 path normalisation turns these names into another entry's path (trailing dot / blank stripped, a DOS
 # device, an 8.3 short-name form) or cannot pass them at all (reserved characters, controls).
-WIN_ALIAS = (r"^(?:con|prn|aux|nul|conin\$|conout\$|com[0-9\u00b9\u00b2\u00b3]|lpt[0-9\u00b9\u00b2\u00b3])"
+WIN_ALIAS = (r"^(?:con|prn|aux|nul|conin\$|conout\$|(?:com|lpt)[0-9\u00b9\u00b2\u00b3])"
              r"\s*(?:\..*)?$|[. ]$|[<>:\"/\\|?*\x00-\x1f]|~[0-9]")
 _WIN_ALIAS = re.compile(WIN_ALIAS, re.I | re.S)
 _LINE = re.compile(r"^(MASTLS|MASTRM)-([A-Z]+) ?(.*)$")
@@ -148,7 +153,7 @@ _Q = '""'   # labhand echoes the command: only the shell's output starts a line 
 # substitution late); uses $I (pre-existing ids, or empty) and the find arguments ${fa[@]} / count $nv of the
 # pre-existing entries gone from the top; prints GONE/LEFT/SKIP lines and the N line.
 _LINUX_REMOVE_LOOP = (
-    "nn=0; ng=0; nl=0; ns=0; k=0; "
+    "nn=0; ng=0; nl=0; ns=0; k=0; kl=0; "
     "while IFS= read -r -d '' r; do nn=$((nn+1)); tag=${r%%/*}; n=${r#*/}; why=; "
     "case \"$n\" in mastbench-*) why=bench-scratch;; _*) why=labhand-scratch;; esac; "
     "if [ -z \"$why\" ] && [ \"$tag\" != R ]; then why=not-run; fi; "
@@ -161,11 +166,22 @@ _LINUX_REMOVE_LOOP = (
     "stat -c %d:%i:%.9W -- \"$h\" 2>/dev/null; done | grep -qxF -f \"$V\"; then "
     "why=holds-preexisting; fi; fi; "
     "if [ -z \"$why\" ] && [ $((ng+nl)) -ge " + str(MAX_REMOVE) + " ]; then why=cap; fi; "
-    "if [ -n \"$why\" ]; then ns=$((ns+1)); st=SKIP; t=$why; else "
+    "e=; if [ -n \"$why\" ]; then ns=$((ns+1)); st=SKIP; t=$why; else "
     "if [ -L \"./$n\" ]; then t=l; elif [ -d \"./$n\" ]; then t=d; else t=f; fi; "
-    "rm -rf -- \"./$n\" 2>/dev/null; "
-    "if [ -e \"./$n\" ] || [ -L \"./$n\" ]; then nl=$((nl+1)); st=LEFT; else ng=$((ng+1)); st=GONE; fi; fi; "
-    f"if [ $k -lt {MAX_SHOWN} ]; then k=$((k+1)); "
+    # a directory rm -rf could only empty in part is kept whole: a non-empty dir in its tree that this user
+    # cannot list, write or enter (rm would delete the rest and give the dir a fresh mtime, docs/BENCH.md)
+    "if [ $t = d ]; then if [ ! -w . ] || [ ! -x . ]; then b=.; else "
+    "b=$(find \"./$n\" -type d ! -empty -print0 2>/dev/null | while IFS= read -r -d '' x; do "
+    "if [ ! -r \"$x\" ] || [ ! -w \"$x\" ] || [ ! -x \"$x\" ]; then printf '%s' \"${x#./}\"; break; fi; done); fi; "
+    "[ -z \"$b\" ] || e=\"not removable, kept whole: no write access to $b\"; fi; "
+    "[ -n \"$e\" ] || e=$(LC_ALL=C rm -rf -- \"./$n\" 2>&1 >/dev/null | sed -n 1p); "
+    "if [ -e \"./$n\" ] || [ -L \"./$n\" ]; then nl=$((nl+1)); st=LEFT; e=${e:-still present after rm}; "
+    "else ng=$((ng+1)); st=GONE; e=; fi; fi; "
+    # failures have their own MAX_SHOWN lines, so the record can list every one of them first
+    f"if [ $st = LEFT ]; then if [ $kl -lt {MAX_SHOWN} ]; then kl=$((kl+1)); "
+    f"echo \"MASTRM{_Q}-$st $t $(printf '%s' \"$n\" | base64 | tr -d '\\n') "
+    f"$(printf '%s' \"${{e:0:300}}\" | base64 | tr -d '\\n')\"; fi; "
+    f"elif [ $k -lt {MAX_SHOWN} ]; then k=$((k+1)); "
     f"echo \"MASTRM{_Q}-$st $t $(printf '%s' \"$n\" | base64 | tr -d '\\n')\"; fi; "
     "done; "
     f"echo \"MASTRM{_Q}-N $nn $ng $nl $ns\""
@@ -274,41 +290,48 @@ def linux_drop_command(page_path: str) -> str:
 # Get-ChildItem and stay PowerShell strings; NTFS names hold no newline. Identity: CreationTimeUtc ticks.
 _PS_HEAD = ("$wd=(Get-Location).ProviderPath\n"
             "$lw=if($wd.StartsWith('\\\\?\\')){$wd}elseif($wd.StartsWith('\\\\')){'\\\\?\\UNC\\'+$wd.Substring(2)}"
-            "else{'\\\\?\\'+$wd}\n$RP=[IO.FileAttributes]::ReparsePoint\n"
+            "else{'\\\\?\\'+$wd}\n$RP=[IO.FileAttributes]::ReparsePoint\n$U=[Text.Encoding]::UTF8\n"
             "function XId($x){[string]$x.CreationTimeUtc.Ticks}\n"
             # XR: the file's lines from ONE read, its sha256 left in $XH (the checked bytes are the parsed ones)
-            "function XR($f){$b=[IO.File]::ReadAllBytes($f);$global:XH=-join([Security.Cryptography.SHA256]::"
-            "Create().ComputeHash($b)|%{$_.ToString('x2')});[Text.Encoding]::UTF8.GetString($b) -split \"`r?`n\"}\n")
-_PS_LIST = "$items=@(gci -LiteralPath $wd -Force|sort Name)\n"
+            # (a missing file or a reparse point: no lines, $XH empty)
+            "function XR($f){$global:XH='';$i=gi -Li $f -Fo -EA 0;if($i -and !($i.Attributes -band $RP)){"
+            "$b=[IO.File]::ReadAllBytes($f);$global:XH=-join([Security.Cryptography.SHA256]::"
+            "Create().ComputeHash($b)|%{$_.ToString('x2')});$U.GetString($b) -split \"`r?`n\"}}\n")
+_PS_LIST = "$items=@(gci -Li $wd -Fo|sort Name)\n"
 # $new: the items to consider; $own: the run's names ($null: all); $oid / $van: ids before / gone from the top.
+# the alias regex for .NET, superscripts as characters (each \u00XX escape costs 16 chars of the encoded line)
+_PS_ALIAS = re.sub(r"\\u(00b[239])", lambda m: chr(int(m.group(1), 16)), WIN_ALIAS).replace("'", "''")
 _PS_REMOVE = r"""$re='%s'
-$nn=0;$ng=0;$nl=0;$ns=0;$k=0
-foreach($it in $new){$n=$it.Name;$nn++;$why=''
-if($n -like 'mastbench-*'){$why='bench-scratch'}elseif($n.StartsWith('_')){$why='labhand-scratch'}
-elseif($n -match $re){$why='windows-alias-name'}
-elseif($null -ne $own -and -not $own.ContainsKey($n)){$why='not-run'}
-elseif($oid.ContainsKey((XId $it))){$why='moved-preexisting'}
-elseif($van.Count -gt 0 -and $it.PSIsContainer -and -not($it.Attributes -band $RP)){
-if($van.Count -gt %d){$why='holds-preexisting'}
-elseif(@(gci -LiteralPath $it.FullName -Recurse -Force -EA 0|?{$van.ContainsKey((XId $_))}|select -First 1).Count){$why='holds-preexisting'}}
-if(-not $why -and ($ng+$nl) -ge %d){$why='cap'}
-if($why){$ns++;$st='SKIP';$t=$why}else{$t='f';$lp=$lw+'\'+$n
+function XB($s){[Convert]::ToBase64String($U.GetBytes($s))}
+function XK($d){foreach($c in $d.GetFileSystemInfos()){$a=$c.Attributes;if(!($a -band $RP)){if($a -band 16){XK $c}else{$c.FullName}}}}
+$nn=$ng=$nl=$ns=$k=$kl=0
+foreach($it in $new){$n=$it.Name;$nn++;$w=''
+if($n -like 'mastbench-*'){$w='bench-scratch'}elseif($n -like '_*'){$w='labhand-scratch'}
+elseif($n -match $re){$w='windows-alias-name'}
+elseif($null -ne $own -and !$own.ContainsKey($n)){$w='not-run'}
+elseif($oid.ContainsKey((XId $it))){$w='moved-preexisting'}
+elseif($van.Count -and $it.PSIsContainer -and !($it.Attributes -band $RP) -and ($van.Count -gt %d -or
+@(gci -Li $it.FullName -Recurse -Fo -EA 0|?{$van.ContainsKey((XId $_))}|select -First 1).Count)){$w='holds-preexisting'}
+if(!$w -and $ng+$nl -ge %d){$w='cap'}
+if($w){$ns++;$st='SKIP';$t=$w}else{$t='f';$lp=$lw+'\'+$n;$e=''
 try{if($it.Attributes -band $RP){$t='l';if($it.PSIsContainer){[IO.Directory]::Delete($lp)}else{[IO.File]::Delete($lp)}}
-elseif($it.PSIsContainer){$t='d';[IO.Directory]::Delete($lp,$true)}
-else{[IO.File]::SetAttributes($lp,'Normal');[IO.File]::Delete($lp)}}catch{}
-if(Test-Path -LiteralPath (Join-Path $wd $n)){$nl++;$st='LEFT'}else{$ng++;$st='GONE'}}
-if($k -lt %d){$k++;"MASTRM-"+$st+" "+$t+" "+[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($n))}}
+elseif($it.PSIsContainer){$t='d';$h=@();try{foreach($f in XK ([IO.DirectoryInfo]$lp)){$h+=[IO.File]::Open($f,3,1,0)}}catch{throw "not removable, kept whole: $_"}finally{$h|%%{$_.Close()}};$h|%%{[IO.File]::SetAttributes($_.Name,128)};[IO.Directory]::Delete($lp,$true)}
+else{[IO.File]::SetAttributes($lp,128);[IO.File]::Delete($lp)}}catch{$e="$_"}
+if(gi -Li $lp -Fo -EA 0){$nl++;$st='LEFT'}else{$ng++;$st='GONE'}}
+$b=XB $n
+if($st -eq 'LEFT'){if($kl -lt %d){$kl++;"MASTRM-LEFT $t $b "+(XB $e)}}
+elseif($k -lt %d){$k++;"MASTRM-$st $t $b"}}
 "MASTRM-N $nn $ng $nl $ns"
-""" % (WIN_ALIAS.replace("'", "''"), MAX_VANISHED, MAX_REMOVE, MAX_SHOWN)
+""" % (_PS_ALIAS, MAX_VANISHED, MAX_REMOVE, MAX_SHOWN, MAX_SHOWN)
 # Newest LastWriteTimeUtc in an item's tree (a reparse point is not entered) -> $t.
-_PS_NEWEST = ("$t=$_.LastWriteTimeUtc;if($_.PSIsContainer -and -not($_.Attributes -band $RP)){"
-              "foreach($c in gci -LiteralPath $_.FullName -Recurse -Force -EA 0){"
+_PS_NEWEST = ("$t=$_.LastWriteTimeUtc;if($_.PSIsContainer -and !($_.Attributes -band $RP)){"
+              "foreach($c in gci -Li $_.FullName -Recurse -Fo -EA 0){"
               "if($c.LastWriteTimeUtc -gt $t){$t=$c.LastWriteTimeUtc}}}")
 
 
 def _ps(script: str) -> str:
     enc = base64.b64encode(script.encode("utf-16-le")).decode("ascii")
-    return f"powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand {enc}"
+    return f"powershell -NoP -NonI -EP Bypass -EncodedCommand {enc}"   # short flags: cmd.exe budget
 
 
 def _win_path(token: str) -> str:
@@ -318,7 +341,7 @@ def _win_path(token: str) -> str:
 
 
 def windows_pre_command(token: str, scratch: str = "") -> str:
-    guard = (f"if(-not(Test-Path -LiteralPath (Join-Path $wd '{_check_scratch(scratch)}') -PathType Container)){{"
+    guard = (f"if(!(Test-Path -LiteralPath (Join-Path $wd '{_check_scratch(scratch)}') -PathType Container)){{"
              "\"MASTLS-ERR wrong-working-dir\";\"MASTLS-END\";exit}\n" if scratch else "")
     return _ps(_PS_HEAD + guard + _win_path(token) + _PS_LIST
                + "$L=[string[]]@($items|%{(XId $_)+\"`t\"+$_.Name})\n"
@@ -334,22 +357,19 @@ def windows_post_command(token: str, sha: str, own: str = "", own_sha: str = "")
                 or not SHA_RE.fullmatch(own_sha)):
         raise ValueError("bad own-names file or sha256")
     own_load = (f"$A=Join-Path $wd '{own.replace('/', chr(92))}'\n"
-                "$ai=gi -LiteralPath $A -Force -EA 0\n"
-                f"$XH='';$AL=if($ai -and -not($ai.Attributes -band $RP)){{XR $A}}\n"
+                "$AL=XR $A\n"
                 f"if($XH -eq '{own_sha}'){{foreach($l in $AL){{if($l){{$own[$l]=1}}}}}}"
                 "else{$own=$null}\n" if own else "")
     return _ps(_PS_HEAD + _win_path(token)
-               + "$pi=gi -LiteralPath $P -Force -EA 0\n"
-               "$XH='';$PL=if($pi -and -not($pi.Attributes -band $RP)){XR $P}\n"
+               + "$PL=XR $P\n"
                f"if($XH -ne '{sha}'){{\"MASTRM-ERR pre-listing-missing-or-changed\"}}else{{\n"
                "$own=@{}\n" + own_load
                + "if($null -eq $own){\"MASTRM-ERR own-list-missing-or-changed\"}else{\n"
-               "$old=@{};$oid=@{}\nforeach($l in $PL){$i=$l.IndexOf(\"`t\")\n"
-               "if($i -gt 0){$oid[$l.Substring(0,$i)]=1;$old[$l.Substring($i+1)]=1}}\n" + _PS_LIST
-               + "$cid=@{};foreach($i in $items){$cid[(XId $i)]=1}\n"
-               "$van=@{};foreach($x in $oid.Keys){if(-not $cid.ContainsKey($x)){$van[$x]=1}}\n"
-               "$new=@($items|?{-not $old.ContainsKey($_.Name)})\n" + _PS_REMOVE + "}}\n"
-               "ri -LiteralPath $P -Force -EA 0\n\"MASTRM-END\"\n")
+               "$old=@{};$oid=@{}\nforeach($l in $PL){$x,$y=$l -split \"`t\",2;if($y){$oid[$x]=1;$old[$y]=1}}\n" + _PS_LIST
+               + "$cid=@{};$items|%{$cid[(XId $_)]=1}\n"
+               "$van=@{};foreach($x in $oid.Keys){if(!$cid.ContainsKey($x)){$van[$x]=1}}\n"
+               "$new=@($items|?{!$old.ContainsKey($_.Name)})\n" + _PS_REMOVE + "}}\n"
+               "ri -Li $P -Fo -EA 0\n\"MASTRM-END\"\n")
 
 
 def windows_sweep_command(older_than_s: int, apply: bool) -> str:
@@ -357,7 +377,7 @@ def windows_sweep_command(older_than_s: int, apply: bool) -> str:
     sel = (_PS_HEAD + "if($wd -eq [Environment]::GetFolderPath('UserProfile')){\"MASTRM-ERR cwd-is-the-home-dir\";"
            "\"MASTLS-END\";exit}\n\"MASTLS-T \"+[DateTimeOffset]::UtcNow.ToUnixTimeSeconds()\n"
            f"$cut=[DateTimeOffset]::UtcNow.AddSeconds(-{int(older_than_s)}).UtcDateTime\n"
-           "$items=@(gci -LiteralPath $wd -Force|%{" + _PS_NEWEST
+           "$items=@(gci -Li $wd -Fo|%{" + _PS_NEWEST
            + ";if($t -lt $cut){$_|Add-Member -NotePropertyName MastNewest -NotePropertyValue $t -Force;$_}}"
            "|sort Name)\n")
     if apply:
@@ -366,7 +386,7 @@ def windows_sweep_command(older_than_s: int, apply: bool) -> str:
                f"{MAX_SHOWN * 2}){{$k++\n"
                "$t=if($i.Attributes -band $RP){'l'}elseif($i.PSIsContainer){'d'}else{'f'}\n"
                "\"MASTLS-E \"+$t+\" \"+[DateTimeOffset]::new($i.MastNewest).ToUnixTimeSeconds()+\" \""
-               "+[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($i.Name))}}\n\"MASTLS-END\"\n")
+               "+[Convert]::ToBase64String($U.GetBytes($i.Name))}}\n\"MASTLS-END\"\n")
 
 
 # ------------------------------------------------------------------------------------------------ parsing
@@ -410,10 +430,15 @@ def parse(text: str) -> Answer:
             if len(p) == 4 and all(x.isdigit() for x in p):
                 a.counts = (int(p[0]), int(p[1]), int(p[2]), int(p[3]))
         elif kind in ("GONE", "LEFT", "SKIP") and len(a.entries) < 4 * MAX_SHOWN:
-            p = rest.split(" ", 1)
-            name = _b64name(p[1]) if len(p) == 2 else None
+            p = rest.split(" ", 2)
+            name = _b64name(p[1]) if len(p) >= 2 else None
             if name is not None:
-                a.entries.append({"name": name, "status": kind.lower(), "type": p[0][:20]})
+                e: dict[str, Any] = {"name": name, "status": kind.lower(), "type": p[0][:20]}
+                why = _b64name(p[2]) if len(p) == 3 else None
+                why = " ".join((why or "").split())[:300] or ("still present after removal" if kind == "LEFT" else "")
+                if why:
+                    e["reason"] = why
+                a.entries.append(e)
         elif kind == "E" and len(a.entries) < 100000:
             p = rest.split(" ", 2)
             name = _b64name(p[2]) if len(p) == 3 else None
@@ -436,10 +461,15 @@ def post_command(host_os: str, token: str, sha: str, own: str = "", own_sha: str
     return linux_post_command(f"/tmp/.wd-{token}", sha, own, own_sha)
 
 
+def failures_first(entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """``left`` entries (not removed, with the host's reason) before the others, each group in host order."""
+    return sorted(entries, key=lambda e: e.get("status") != "left")
+
+
 def removal_record(a: Answer, call_error: str = "") -> dict[str, Any]:
     """The ``lab_clean`` record of one removal answer; ``error`` set on any failure (never raises)."""
     out: dict[str, Any] = {"ok": False, "new": 0, "removed": 0, "remaining": 0, "skipped": 0,
-                           "entries": a.entries[:MAX_SHOWN], "error": call_error}
+                           "entries": failures_first(a.entries)[:MAX_SHOWN], "error": call_error}
     if a.counts:
         out["new"], out["removed"], out["remaining"], out["skipped"] = a.counts
     if not out["error"]:

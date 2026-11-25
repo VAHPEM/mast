@@ -164,7 +164,10 @@ def test_bench_rev6_f3_windows_removal_guards_aliases_and_uses_long_paths(which)
            if which == "post" else H.windows_sweep_command(3600, True))
     s = _ps_script(cmd)
     assert "$n -match $re" in s and "windows-alias-name" in s
-    assert re.search(r"\$re='(.*)'", s).group(1) == H.WIN_ALIAS.replace("'", "''")
+    ps_re = re.search(r"\$re='(.*)'", s).group(1).replace("''", "'")
+    assert ps_re == H.WIN_ALIAS.replace("\\u00b9", "¹").replace("\\u00b2", "²").replace("\\u00b3", "³")
+    for n in ("COM¹", "lpt².txt", "com3", "con", "a.", "a ", "x¹", "com⁴", "ok"):   # same names
+        assert bool(re.search(ps_re, n, re.I | re.S)) == bool(re.search(H.WIN_ALIAS, n, re.I | re.S)), n
     # every .NET delete goes through the \\?\ form of the path, never a normalised Win32 path
     assert re.findall(r"\[IO\.(?:File|Directory)\]::Delete\((\$\w+)", s) and \
         set(re.findall(r"\[IO\.(?:File|Directory)\]::Delete\((\$\w+)", s)) == {"$lp"}
