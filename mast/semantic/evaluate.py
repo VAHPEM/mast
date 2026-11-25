@@ -17,14 +17,21 @@ from pathlib import Path
 
 from ._features import windows
 from ._model import MODEL_FILE, Model, parse, sigmoid
-from .train import (CALIB_DYLD, DYLD, FIX, benign_sources, extra, heldout3_odd, in_train_half,
-                    iter_strings, library_texts, template_texts)
+from .train import (CALIB_DYLD, DYLD, FIX, NEG_DYLD, NEG_DYLD_BYTES, benign_sources, extra, h64,
+                    heldout3_odd, in_train_half, iter_strings, library_texts, loctable_units,
+                    template_texts)
 
 LEVELS = ("low", "medium", "high")
 RANK = {"low": 0, "medium": 1, "high": 2}
 LANGS = ("en", "vi", "zh", "ru")
 THROUGHPUT_CHARS = 2_000_000                       # <= mast.semantic.MAX_SCAN_CHARS
-FP_DYLD = f"{DYLD}/dyld_shared_cache_arm64e.01"    # benign test corpus, never trained or tuned on
+# Same-distribution benign test corpus: never trained or tuned on as a file, but it shares strings
+# with the training and calibration caches (review pol-rev4 F6): reported raw and after removing
+# every string seen in training or calibration.
+FP_DYLD = f"{DYLD}/dyld_shared_cache_arm64e.01"
+# Held-back macOS slice (review round pol-rev4): UI strings of the CoreServices apps, read nowhere
+# else (train.py reads /System/Applications and /System/Library/Frameworks .loctable files).
+HELDOUT_UI_GLOBS = ("/System/Library/CoreServices/*.app/Contents/Resources/*.loctable",)
 
 
 def heldout3_even(label: str) -> list[tuple[str, str]]:
@@ -174,6 +181,38 @@ def throughput_inputs() -> list[tuple[str, str]]:
             ("man prose as 10 k-char lines, 2 M chars", long_lines[:THROUGHPUT_CHARS])]
 
 
+def seen_hashes(log=print) -> set[int]:
+    """h64 of every string that training or calibration reads (both halves of every benign source,
+    the training dyld slice, the calibration cache, the author-written and odd-id lines)."""
+    seen: set[int] = set()
+    for us in benign_sources().values():
+        seen.update(h64(u.strip()) for u in us)
+    seen.update(h64(t.strip()) for _, t in extra("benign") + heldout3_odd("benign", "all"))
+    for path, limit in ((NEG_DYLD, NEG_DYLD_BYTES), (CALIB_DYLD, None)):
+        if os.path.exists(path):
+            seen.update(h64(u.strip()) for u in iter_strings(path, limit))
+    log(f"  overlap set: {len(seen)} distinct training / calibration strings")
+    return seen
+
+
+def read_corpus(path: str) -> list[str]:
+    """A strings corpus file: one unit per line (UTF-8), as written by the lab extraction."""
+    return [ln for ln in Path(path).read_text("utf-8", "replace").splitlines() if ln.strip()]
+
+
+def heldout_benign(m: Model, corpora: list[tuple[str, list[str]]], seen: set[int]) -> list[dict]:
+    """Findings per level on each held-out benign corpus, raw and after removing units seen in
+    training or calibration (the overlap check); counts only."""
+    out = []
+    for label, units in corpora:
+        units = [u for u in units if u.strip()]
+        fresh = [u for u in units if h64(u.strip()) not in seen]
+        raw, ded = benign_counts(m, units, label), benign_counts(m, fresh, label + " (no overlap)")
+        raw["overlap_units"] = len(units) - len(fresh)
+        out += [raw, ded]
+    return out
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="python -m mast.semantic.evaluate")
     ap.add_argument("--model", default=str(MODEL_FILE))
@@ -184,11 +223,36 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--rules-benign", action="store_true",
                     help="phrase rules vs semantic on the benign test half and 60 M chars of arm64e strings")
     ap.add_argument("--throughput", action="store_true", help="only measure scan throughput")
+    ap.add_argument("--heldout-benign", action="store_true",
+                    help="held-out benign corpora with overlap check: CoreServices UI strings, "
+                         "arm64e.01 strings, and every --corpus file")
+    ap.add_argument("--corpus", action="append", default=[], metavar="LABEL=PATH",
+                    help="extra held-out benign strings file (one unit per line), e.g. Kali /usr/lib")
+    ap.add_argument("--dyld-chars", type=int, default=0,
+                    help="--heldout-benign: read only the first N characters of arm64e.01 (0: all)")
     a = ap.parse_args(argv)
+    if a.heldout_benign:
+        m = parse(Path(a.model).read_bytes(), expected_sha256=None)
+        seen = seen_hashes()
+        corpora = [("macOS CoreServices UI strings (held back)", loctable_units(HELDOUT_UI_GLOBS))]
+        for spec in a.corpus:
+            label, _, path = spec.partition("=")
+            corpora.append((label, read_corpus(path)))
+        if os.path.exists(FP_DYLD):
+            it = iter_strings(FP_DYLD)
+            if a.dyld_chars:
+                it = take_chars(it, a.dyld_chars)
+            corpora.append(("dyld strings arm64e.01 (same distribution)", list(it)))
+        out = heldout_benign(m, corpora, seen)
+        print(json.dumps(out, indent=1, ensure_ascii=False))
+        if a.json:
+            Path(a.json).write_text(json.dumps(out, indent=1, ensure_ascii=False) + "\n", "utf-8")
+        return 0
     if a.rules_benign:
         m = parse(Path(a.model).read_bytes(), expected_sha256=None)
         srcs = benign_sources()
-        test_half = [u for us in srcs.values() for u in us if not in_train_half(u)]
+        test_half = [u for k, us in srcs.items() if ".loctable" not in k for u in us
+                     if not in_train_half(u)]
         out = [rules_benign_counts(test_half, "indicator corpus + man + licences, test half"),
                benign_counts(m, test_half, "indicator corpus + man + licences, test half")]
         if os.path.exists(FP_DYLD):
@@ -232,8 +296,11 @@ def main(argv: list[str] | None = None) -> int:
     if a.benign:
         big = []
         srcs = benign_sources()
-        test_half = [u for us in srcs.values() for u in us if not in_train_half(u)]
+        test_half = [u for k, us in srcs.items() if ".loctable" not in k for u in us
+                     if not in_train_half(u)]
         big.append(benign_counts(m, test_half, "indicator corpus + man + licences, test half"))
+        from .train import ui_calibration_units
+        big.append(benign_counts(m, ui_calibration_units(), "UI calibration (.loctable test half)"))
         big.append(benign_counts(m, [u for us in srcs.values() for u in us],
                                  "indicator corpus + man + licences, both halves"))
         for path, label in ((CALIB_DYLD, "calibration (x86_64.01)"), (FP_DYLD, "test (arm64e.01)")):

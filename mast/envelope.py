@@ -37,29 +37,35 @@ HEADER_PREFIX = "[mast] "
 HANDLE_OPEN = "⟦"  # ⟦
 HANDLE_CLOSE = "⟧"  # ⟧
 
-_RANGES: tuple[tuple[int, int], ...] = (
-    (0x0000, 0x0008),  # C0 (TAB 0x09 kept)
-    (0x000A, 0x001F),  # C0 incl. LF/VT/FF/CR/FS/GS/RS (LF never survives line splitting)
-    (0x007F, 0x009F),  # DEL + C1 (incl. NEL U+0085)
+# Invisible / format characters (made visible here; mast.semantic drops the same set and more
+# before scoring, so the two lists cannot drift: tests/semantic checks the inclusion).
+INVISIBLE_RANGES: tuple[tuple[int, int], ...] = (
     (0x00AD, 0x00AD),  # soft hyphen (invisible)
     (0x034F, 0x034F),  # combining grapheme joiner
     (0x061C, 0x061C),  # Arabic letter mark (bidi)
     (0x115F, 0x1160),  # Hangul fillers (invisible)
     (0x180E, 0x180E),  # Mongolian vowel separator
     (0x200B, 0x200F),  # ZWSP, ZWNJ, ZWJ, LRM, RLM
-    (0x2028, 0x202E),  # line sep, paragraph sep, bidi embeddings/overrides
+    (0x202A, 0x202E),  # bidi embeddings/overrides
     (0x2060, 0x2064),  # word joiner, invisible operators
     (0x2066, 0x206F),  # bidi isolates + deprecated format characters
     (0x3164, 0x3164),  # Hangul filler
-    (0xD800, 0xDFFF),  # lone surrogates
     (0xFE00, 0xFE0F),  # variation selectors (payload smuggling)
     (0xFEFF, 0xFEFF),  # BOM / ZWNBSP
     (0xFFA0, 0xFFA0),  # halfwidth Hangul filler
     (0xFFF9, 0xFFFB),  # interlinear annotation controls
-    (0xFFFE, 0xFFFF),  # noncharacters
     (0xE0000, 0xE007F),  # tag characters (ASCII smuggling)
     (0xE0100, 0xE01EF),  # variation selectors supplement (payload smuggling)
 )
+
+_RANGES: tuple[tuple[int, int], ...] = (
+    (0x0000, 0x0008),  # C0 (TAB 0x09 kept)
+    (0x000A, 0x001F),  # C0 incl. LF/VT/FF/CR/FS/GS/RS (LF never survives line splitting)
+    (0x007F, 0x009F),  # DEL + C1 (incl. NEL U+0085)
+    (0x2028, 0x2029),  # line sep, paragraph sep
+    (0xD800, 0xDFFF),  # lone surrogates
+    (0xFFFE, 0xFFFF),  # noncharacters
+) + INVISIBLE_RANGES
 
 ESCAPED_CODEPOINTS: frozenset[int] = frozenset(
     cp for lo, hi in _RANGES for cp in range(lo, hi + 1))

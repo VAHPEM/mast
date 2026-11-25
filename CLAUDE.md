@@ -32,8 +32,8 @@ Python >= 3.11, one dependency `mcp>=1.7,<3` (both SDK lines; the seam is `mast/
 - `mast/bench/` top level: `__main__.py` (bench CLI), `scoring.py` (G1-G5, utility, report), `steering.py`
   (dual-view steering detector, ablation).
 - `mast/attack/` (`mast attack`, `docs/ATTACK.md`): adaptive attacker, `operators.py` (`Mutator`), `score.py`, `search.py`, `report.py`; tests `tests/attack/`.
-- `mast/semantic/` (`docs/SEMANTIC.md`): local n-gram classifier `score`/`scan` (`MAST-AIE-901`), `_features.py`,
-  `_model.py` (hash-pinned weights file), `train.py`, `evaluate.py`; tests `tests/semantic/`. Not in the gateway.
+- `mast/semantic/` (`docs/SEMANTIC.md`): n-gram classifier `score`/`scan` (`MAST-AIE-901`), `_features.py`,
+  `_model.py` (pinned weights), `train.py`, `evaluate.py`, `_unitables.py` (generated); tests `tests/semantic/`.
 - `bench/src/carrier.c`, `bench/src_rust/carrier.rs`: carrier templates. `bench/build/` (git-ignored) is build
   output; `bench/results/` holds run outputs.
 - `tests/gateway/` (`test_gw_*`, stubs + `harness.py`), `tests/indicators/` (`test_ind_*`, `fixtures/`),
