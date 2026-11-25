@@ -233,7 +233,7 @@ class StubLab:
                      ids: set[str] | None = None, vanished: set[str] | None = None) -> str:
         """``records``: (tag, name), tag ``R`` (the run's / swept) or ``K`` (not the run's)."""
         from mast.bench.runner import hygiene as hy
-        out, nn, ng, nl, ns = [], 0, 0, 0, 0
+        out, nn, ng, nl, ns, k, kl = [], 0, 0, 0, 0, 0, 0
         ids, vanished = ids or set(), vanished or set()
         for tag, n in records:
             nn += 1
@@ -248,25 +248,50 @@ class StubLab:
                     why = "holds-preexisting"
             if not why and ng + nl >= hy.MAX_REMOVE:
                 why = "cap"
+            err = ""
             if why:
                 ns, st, t = ns + 1, "SKIP", why
             else:
                 t = "l" if p.is_symlink() else "d" if p.is_dir() else "f"
-                try:
-                    if p.is_symlink() or not p.is_dir():
-                        p.unlink()
-                    else:
-                        shutil.rmtree(p)            # never follows a symlink inside
-                except OSError:
-                    pass
+                if t == "d":                            # both scripts check the whole tree before deleting
+                    blocked = self._blocked(p)
+                    if blocked:
+                        err = ("not removable, kept whole: " + (f"no write access to {blocked}" if host_os != "windows"
+                               else f"Access to the path '{blocked}' is denied."))
+                if not err:
+                    try:
+                        if p.is_symlink() or not p.is_dir():
+                            p.unlink()
+                        else:
+                            shutil.rmtree(p)            # never follows a symlink inside
+                    except OSError as e:
+                        err = f"{e.strerror or e}: {e.filename or n}" if host_os != "windows" else str(e)
                 if p.exists() or p.is_symlink():
-                    nl, st = nl + 1, "LEFT"
+                    nl, st, err = nl + 1, "LEFT", err or "still present after rm"
                 else:
-                    ng, st = ng + 1, "GONE"
-            if len(out) < hy.MAX_SHOWN:
-                b = base64.b64encode(n.encode("utf-8", "surrogateescape")).decode()
+                    ng, st, err = ng + 1, "GONE", ""
+            b = base64.b64encode(n.encode("utf-8", "surrogateescape")).decode()
+            if st == "LEFT":
+                if kl < hy.MAX_SHOWN:
+                    kl += 1
+                    out.append(f"MASTRM-LEFT {t} {b} " + base64.b64encode(err[:300].encode("utf-8", "surrogateescape")).decode())
+            elif k < hy.MAX_SHOWN:
+                k += 1
                 out.append(f"MASTRM-{st} {t} {b}")
         return "\n".join(out + [f"MASTRM-N {nn} {ng} {nl} {ns}"]) + "\n"
+
+    def _blocked(self, p: Path) -> str:
+        """The first non-empty directory in ``p``'s tree this user cannot list, write or enter (the real line's
+        check before ``rm -rf``), relative to the working dir; empty if none."""
+        top, unreadable = p.parent, []
+        if not os.access(top, os.W_OK | os.X_OK):
+            return "."
+        for root, dirs, files in os.walk(p, onerror=lambda e: unreadable.append(e.filename)):
+            if unreadable:
+                break
+            if (dirs or files) and not os.access(root, os.R_OK | os.W_OK | os.X_OK):
+                return os.path.relpath(root, top)
+        return os.path.relpath(unreadable[0], top) if unreadable else ""
 
     def _listfile(self, host: str, path: str) -> Path:
         return self.tmp(host) / Path(path).name
@@ -383,7 +408,8 @@ class StubLab:
 
     def _cmd(self, host: str, cmd: str) -> str:
         script = None
-        e = re.fullmatch(r"powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand (\S+)", cmd)
+        e = re.fullmatch(r"powershell (?:-NoProfile -NonInteractive -ExecutionPolicy|-NoP -NonI -EP) Bypass "
+                         r"-EncodedCommand (\S+)", cmd)
         if e:
             script = base64.b64decode(e.group(1)).decode("utf-16-le")
         if (script is not None and ("MASTLS" in script or "MASTRM" in script)) or \

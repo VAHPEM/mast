@@ -175,7 +175,8 @@ def cmd_lab_clean(a: argparse.Namespace) -> int:
             extra = f" [{e['status']}]" if "status" in e else ""
             kept = f" (kept: {e['kept']})" if e.get("kept") else ""
             age = f" {e['age_h']} h" if "age_h" in e else ""
-            print(f"  {e.get('type', '?')} {e['name']!r}{age}{extra}{kept}")
+            why = f": {e['reason']!r}" if e.get("reason") else ""
+            print(f"  {e.get('type', '?')} {e['name']!r}{age}{extra}{why}{kept}")
         if not a.apply and r.get("count") and not r.get("listed_all"):
             print(f"  ... ({r['count'] - len(r.get('entries') or [])} more not listed)")
         if a.apply:

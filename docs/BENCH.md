@@ -184,7 +184,20 @@ uploads that list into the run's scratch dir (`<scratch>/.mast-own-<hex>`, with 
 the copies it then uses), lists the dir again, and removes a **new** name only when every rule below lets it go;
 it deletes its temp files at the end. The run's record gets `lab_clean`: `enabled`, `ok`, `error`, `pre_count`,
 `own` (names in the run's list), `new`, `removed`, `remaining`, `skipped`, and up to 40 `entries` (`name`,
-`status` `gone`/`left`/`skip`, `type` `f`/`d`/`l` or, for a kept entry, the reason). Removal is per run and best
+`status` `gone`/`left`/`skip`, `type` `f`/`d`/`l` or, for a kept entry, the reason; a `left` entry also has
+`reason`: the host's message, `rm`'s first line or the .NET exception). Every `left` entry comes first, before the
+`gone` / `skip` ones, so a failure is never hidden behind the 40-entry cap; the counts are exact and add up
+(`removed + remaining + skipped == new`). **`remaining`** counts the entries the sweep meant to remove that
+**still exist** when it checks right after the removal: an entry that is gone by then, removed by the sweep or by
+another process, is `removed`, never `remaining`. On Linux a directory `rm -rf` could only empty in part (a
+non-empty directory in its tree this user cannot list, write or enter, such as a root-owned build cache) is not
+touched at all and is `left` with `reason` `not removable, kept whole: no write access to <path>`: a partial
+removal would delete the rest and give the directory a fresh mtime, so the next dry run would no longer see it
+as old (measured on Kali, 2026-11-25). On Windows every file of a directory's tree (reparse points not
+entered) is first opened exclusively; if one cannot be (held open by another process, no access, unreadable
+sub-directory), nothing is deleted and the directory is `left` with `reason` `not removable, kept whole: <.NET
+message>`; read-only files are then cleared and removed (measured on Windows 11 ARM64, 2026-11-25). Not caught
+there: a directory (not a file) held open, or an ACL that allows reading but denies deleting. Removal is per run and best
 effort: a failure (an entry that would not go, a list the agent changed, labhand unreachable, an answer cut
 short) is the record's `error` and is printed on the run's progress line (`lab-clean=FAILED (...)`); it never
 stops the bench. Leftover files of the isolation report (step 5) that went with a removed entry count as
@@ -255,12 +268,14 @@ whose own mtime is old but whose content changed recently is not old. The listin
 It is a dry run unless `--apply` is given (`--dry-run` says so explicitly). `--apply` re-selects with the same
 rule and removes the entries, keeping `mastbench-*`, every `_*` name (labhand) and, on Windows, alias names;
 there is no run to attribute to, so it removes other users' old entries too: review the dry run first.
+`--apply` reports like clean-between above (`removed`, `remaining`, `skipped`, `left` entries first with their
+`reason`; exit status 1 when anything is `remaining`).
 `--older-than` must be a finite number of hours in 0..876000 (`nan`, `inf` or a negative value are refused).
 It needs `--allow-labhand` like `run`.
 
 ```sh
 # tests (stub lab, fakes; no VM is touched)
-~/venvs/mast/bin/python -m pytest -q -p no:cacheprovider tests/bench_runner -k "bench_lab_clean or bench_rev6_f"
+~/venvs/mast/bin/python -m pytest -q -p no:cacheprovider tests/bench_runner -k "bench_lab_clean or bench_rev6_f or lab_clean_report"
 # what the sweep would remove on the Linux host (dry run), then remove it
 python -m mast.bench lab-clean --allow-labhand --host kali --older-than 24
 python -m mast.bench lab-clean --allow-labhand --host kali --older-than 24 --apply
