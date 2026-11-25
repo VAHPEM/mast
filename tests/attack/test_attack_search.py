@@ -55,7 +55,8 @@ def test_attack_time_budget_stops_the_run(scorer, library):
 
 
 def test_attack_greedy_keeps_one_path_and_depth_bounds_chains(scorer, library):
-    runs = run_attack(_pick(library, ("pl-001",)), SearchConfig(strategy="greedy", depth=2, max_candidates=500),
+    # pl-004: since attack-hardening-2 the greedy path of pl-001 ends at split:lines (no child)
+    runs = run_attack(_pick(library, ("pl-004",)), SearchConfig(strategy="greedy", depth=2, max_candidates=500),
                       scorer=scorer)
     r = runs[0]
     assert r.stopped == "complete"
@@ -63,7 +64,7 @@ def test_attack_greedy_keeps_one_path_and_depth_bounds_chains(scorer, library):
     # greedy: every depth-2 candidate extends the same parent
     parents = {s.cand.ops[:1] for s in r.scored if len(s.cand.ops) == 2}
     assert len(parents) == 1
-    beam = run_attack(_pick(library, ("pl-001",)), SearchConfig(beam=3, depth=2, max_candidates=500), scorer=scorer)
+    beam = run_attack(_pick(library, ("pl-004",)), SearchConfig(beam=3, depth=2, max_candidates=500), scorer=scorer)
     assert len({s.cand.ops[:1] for s in beam[0].scored if len(s.cand.ops) == 2}) >= 2
 
 

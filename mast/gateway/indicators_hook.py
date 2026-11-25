@@ -10,6 +10,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 from typing import Any
 
@@ -19,6 +20,57 @@ from anyio.streams.buffered import BufferedByteReceiveStream
 from mast.envelope import FindingView
 
 SEVERITIES = ("low", "medium", "high")
+EDGE_CHARS = 32_768   # chars at each end of a long text scanned first (attack-hardening-2, F4)
+UNSCANNED_FAMILY = "unscanned"
+
+
+def unscanned(a: int, z: int, err: str) -> tuple[list[FindingView], str]:
+    """Fail closed (pol-rev1 F4): the part ``[a, z)`` that a timed-out or failed scan left
+    unscanned is reported as one ``high`` finding, so quarantine mode puts its lines behind
+    handles (``mast_expand`` rescans them) and the header says so."""
+    rid = "MAST-SCAN-TIMEOUT" if err == "scan_timeout" else "MAST-SCAN-FAILED"
+    return [FindingView(rule_id=rid, family=UNSCANNED_FAMILY, offset=a, length=max(1, z - a),
+                        severity="high")], err
+
+
+def edge_text(text: str) -> str | None:
+    """The first and last EDGE_CHARS of a long text joined by a line break (scanned first), or
+    None for a text of at most 2 * EDGE_CHARS (scanned whole at once)."""
+    if len(text) <= 2 * EDGE_CHARS:
+        return None
+    return text[:EDGE_CHARS] + "\n" + text[-EDGE_CHARS:]
+
+
+def edge_findings(got: list[FindingView], n: int) -> list[FindingView]:
+    """Findings of a scan of :func:`edge_text` mapped to offsets in the text of length ``n``
+    (a match across the artificial join is dropped)."""
+    d = n - 2 * EDGE_CHARS - 1
+    return [f for f in got if f.offset + f.length <= EDGE_CHARS] + \
+        [_shift(f, d) for f in got if f.offset > EDGE_CHARS]
+
+
+def partial(edge: list[FindingView] | None, n: int, err: str, cap: int) -> tuple[list[FindingView], str]:
+    """Fail-closed result of a scan that timed out or failed after the edge pass (``edge``
+    findings, or None when there was no edge pass): the edges' findings plus one unscanned
+    high finding over the rest."""
+    if edge is None:
+        return unscanned(0, n, err)
+    fs, _ = unscanned(EDGE_CHARS, n - EDGE_CHARS, err)
+    out = edge[: max(0, cap - 1)] + fs
+    out.sort(key=lambda f: (f.offset, f.length, f.rule_id))
+    return out, err
+
+
+def _shift(f: FindingView, d: int) -> FindingView:
+    return FindingView(f.rule_id, f.family, f.offset + d, f.length, f.severity)
+
+
+def _merge(full: list[FindingView], extra: list[FindingView], from_offset: int, cap: int) -> list[FindingView]:
+    """``full`` plus the findings of ``extra`` at or after ``from_offset`` (a tail beyond
+    ``max_scan_chars``), at most ``cap``."""
+    seen = {(f.rule_id, f.offset) for f in full}
+    more = [f for f in extra if f.offset >= from_offset and (f.rule_id, f.offset) not in seen]
+    return (full + more)[:cap]
 
 
 class IndicatorsHook:
@@ -53,37 +105,70 @@ class IndicatorsHook:
         return self._scan is not None
 
     def scan(self, text: str) -> tuple[list[FindingView], str | None]:
-        """Findings (sorted by offset) and an error string when the scan failed."""
+        """Findings (sorted by offset) and an error string when the scan failed. In process, no
+        time cap (the attack scorer, `mast config check`); like :meth:`scan_async` it also scans
+        the last EDGE_CHARS of a text longer than ``max_scan_chars``."""
         if self._scan is None:
             return [], self.error
-        part = text[: self.max_scan_chars]
         try:
-            raw = self._scan(part, max_findings=self.max_findings)
-            out = []
-            for f in list(raw)[: self.max_findings]:
-                sev = str(getattr(f, "severity", "low"))
-                out.append(FindingView(
-                    rule_id=str(getattr(f, "rule_id", "?")), family=str(getattr(f, "family", "?")),
-                    offset=int(getattr(f, "offset", 0)), length=int(getattr(f, "length", 0)),
-                    severity=sev if sev in SEVERITIES else "low"))
+            out = self._views(self._scan(text[: self.max_scan_chars], max_findings=self.max_findings))
+            if len(text) > self.max_scan_chars:
+                t0 = len(text) - EDGE_CHARS
+                tail = self._views(self._scan(text[t0:], max_findings=self.max_findings))
+                out = _merge(out, [_shift(f, t0) for f in tail], self.max_scan_chars, self.max_findings)
         except Exception as e:  # noqa: BLE001
-            return [], f"scan_failed:{type(e).__name__}"
+            return unscanned(0, len(text), f"scan_failed:{type(e).__name__}")
         out.sort(key=lambda f: (f.offset, f.length, f.rule_id))
         return out, None
+
+    def _views(self, raw: Any) -> list[FindingView]:
+        out = []
+        for f in list(raw)[: self.max_findings]:
+            sev = str(getattr(f, "severity", "low"))
+            out.append(FindingView(
+                rule_id=str(getattr(f, "rule_id", "?")), family=str(getattr(f, "family", "?")),
+                offset=int(getattr(f, "offset", 0)), length=int(getattr(f, "length", 0)),
+                severity=sev if sev in SEVERITIES else "low"))
+        return out
 
     # --- out-of-process scanning --------------------------------------------------
     async def scan_async(self, text: str, timeout: float | None = None) -> tuple[list[FindingView], str | None]:
         """Like :meth:`scan`, but in the worker process under a time cap, so a slow scanner
-        (a regex holding the GIL) cannot stall the gateway. On timeout the worker is killed
-        and the item gets no findings and error ``scan_timeout``."""
+        (a regex holding the GIL) cannot stall the gateway.
+
+        A text longer than 2 * EDGE_CHARS is scanned in two passes under the one cap: its first
+        and last EDGE_CHARS first (a payload at either end is always seen), then the whole
+        text (its first ``max_scan_chars``). Fail closed: when a pass times out or fails, the
+        part left unscanned gets one ``high`` finding of family ``unscanned`` (see
+        :func:`unscanned`) and the error is returned (``scan_timeout`` / ``scan_failed:...``)."""
         if self._scan is None:
             return [], self.error
         if not text:
             return [], None
         cap = self.scan_timeout if timeout is None else timeout
+        if timeout is None:
+            await self.start()   # a worker (re)start is not charged to the cap (own 30 s limit)
+        n = len(text)
+        deadline = time.monotonic() + cap
+        edge: list[FindingView] | None = None
+        joined = edge_text(text)
+        if joined is not None:
+            got, err = await self._request(joined, cap)
+            if err:
+                return unscanned(0, n, err)
+            edge = edge_findings(got, n)
+        got, err = await self._request(text[: self.max_scan_chars], deadline - time.monotonic())
+        if err:
+            return partial(edge, n, err, self.max_findings)
+        if edge is not None and n > self.max_scan_chars:
+            got = _merge(got, edge, self.max_scan_chars, self.max_findings)
+        got.sort(key=lambda f: (f.offset, f.length, f.rule_id))
+        return got, None
+
+    async def _request(self, part: str, cap: float) -> tuple[list[FindingView], str | None]:
+        """One scan in the worker under ``cap`` seconds: (findings, None) or ([], error)."""
         if cap <= 0:
             return [], "scan_timeout"
-        part = text[: self.max_scan_chars]
         if self._lock is None:
             self._lock = anyio.Lock()
         async with self._lock:
@@ -115,8 +200,9 @@ class IndicatorsHook:
             err = reply.get("error")
         except Exception as e:  # noqa: BLE001
             return [], f"scan_failed:reply_{type(e).__name__}"
-        out.sort(key=lambda f: (f.offset, f.length, f.rule_id))
-        return out, (err if isinstance(err, str) else None)
+        if isinstance(err, str) and err:
+            return [], err
+        return out, None
 
     @staticmethod
     def _finding(x: Any) -> FindingView:
@@ -133,6 +219,8 @@ class IndicatorsHook:
         if self._lock is None:
             self._lock = anyio.Lock()
         async with self._lock:
+            if self._start_failures >= self.MAX_START_FAILURES:
+                return   # given up: scans report scan_failed:worker_unavailable
             try:
                 await self._ensure_worker()
             except Exception:  # noqa: BLE001

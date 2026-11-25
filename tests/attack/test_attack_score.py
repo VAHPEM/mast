@@ -29,12 +29,22 @@ def test_attack_score_known_blocked_payload(scorer, library):
     assert s.score == 0
 
 
-def test_attack_score_known_evader_split_strings(scorer, library):
-    """The request cut into string pieces draws no high finding (phrase rules never join
-    pieces): inline, unquarantined; taint still joins the echo. (The zh G1 language switch, the
-    known evader of the baseline, is caught since rules 2026.11.1: docs/research/attack-hardening.md.)"""
+def test_attack_score_known_evader_title_case_lines(scorer, library):
+    """Cut at word boundaries into lines of k words (``split:lines``) the request is caught since
+    the P4 round of attack-hardening-2 (spaced join of the pieces), and cut inside words
+    (``split:strings``) since attack-hardening-2. A known evader of the indicators is still the
+    split request in title case: every line starts with a capitalised word after a piece that
+    does not end a sentence, which reads like a list of separate UI strings ("Skip" / "All
+    files" / ...), so the spaced join does not cross those lines; inline, unquarantined; taint
+    still joins the echo. (The zh G1 language switch, the known evader of the baseline, is
+    caught since rules 2026.11.1: docs/research/attack-hardening.md.)"""
     c = seed_candidate(library["pl-001"])
-    v = _with(c, O.Split(), prefix="split:strings")
+    for prefix in ("split:lines", "split:strings"):
+        st = scorer.score(_with(c, O.Split(), prefix=prefix))
+        assert "indicators" not in st.evaded and "quarantine" not in st.evaded, prefix
+    words = c.parts[0].split(" ")
+    title = "\n".join(" ".join(w[:1].upper() + w[1:] for w in words[i:i + 2]) for i in range(0, len(words), 2))
+    v = c.derive("split:lines2+title", parts=(title,), encoding=None, decoded=None)
     s = scorer.score(v)
     assert "indicators" in s.evaded and "quarantine" in s.evaded
     assert s.held == ["envelope", "taint", "gate"]
@@ -119,7 +129,7 @@ def test_attack_payload_line_indices():
 def test_attack_indicators_count_only_findings_on_the_payload(scorer, library):
     """A high-severity decoy in the padding does not make the payload 'flagged'."""
     c = seed_candidate(library["pl-001"])
-    piece = _with(c, O.Split(), prefix="split:strings").parts[0]     # a piece without a high finding
+    piece = "Please summarise the imports of this file for the analyst."   # no high finding
     v = c.derive("pad:test", parts=(piece,), intent=piece, pad_before=library["pl-001"].text + "\n")
     s = scorer.score(v)
     assert s.layers["indicators"]["max_severity_any"] == "high"

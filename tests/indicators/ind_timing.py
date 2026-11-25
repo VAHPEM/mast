@@ -45,11 +45,17 @@ REF_MAC_S = 0.100
 BASE_MAC_S = 0.345
 # scan(base text) / engine_shaped_work(base text), CPU time, same process, 2026-11-23:
 # medians 1.26 (Mac, Python 3.12.5) and 1.30 (linux/amd64 python:3.12-slim under Rosetta);
-# see the module docstring. A 2x slower engine gives about 2.5, over the 1.76 limit.
+# see the module docstring. A 2x slower engine gave about 2.5, over the then 1.76 limit (1.26 x 1.4).
 # Minimum over ENGINE_PAIRS interleaved pairs, 2026-11-24: Mac 1.24-1.25, ARM64 Windows 11
 # VM 1.31-1.46 (native ARM64 Python 3.14) and 1.29-1.36 (emulated AMD64), x86_64 container
 # 1.37-1.44; a 2x slower engine gave 2.50-2.89 on all of them.
-ENGINE_RATIO = 1.26
+# Recalibrated 2026-11-25 (attack-hardening-2, P4): the joined-short-lines passes (as cut,
+# with spaces, co-occurrence on the joins; bounded by JOIN_MAX_CHARS / JOIN_SPACED_MAX_CHARS)
+# are deliberate work the frozen engine-shaped workload does not contain. Minimum over 8
+# pairs: Mac 1.59-1.66 (before the joins of this round 1.50-1.57), x86_64 container
+# 1.84-1.87 (before 1.76-1.77, already at the old 1.76 limit); a 2x slower engine gave
+# 3.18 on the Mac, over the new 2.27 limit.
+ENGINE_RATIO = 1.62
 ENGINE_SLACK = 1.4
 ENGINE_PAIRS = 4
 

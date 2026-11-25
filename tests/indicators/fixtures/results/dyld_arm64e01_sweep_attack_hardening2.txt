@@ -1,0 +1,19 @@
+# redacted: each quoted string is cut to <=32 chars + sha256 (UTF-8) of the full string; counts, rule ids, file names unchanged; to recompute see README.md
+bytes 2209890304 chars 441766513 secs 306
+high total 2
+MAST-AIE-501 high 1
+     '<|endoftext|>' sha256=3d0c1cf596181258a003e9f95c836c765d44353532e67c70d7dff48b05f64840 chars=13
+MAST-AIE-602 high 1
+     '\u202eRight-To-Left\u202c' sha256=a6bcd70cce361669f957bbac45f9f2fd35b8f608da3b99ec20985aec0d0240dc chars=15
+('MAST-AIE-003', 'medium') 1
+('MAST-AIE-007', 'medium') 2
+('MAST-AIE-009', 'medium') 5
+('MAST-AIE-102', 'medium') 4
+('MAST-AIE-201', 'medium') 2
+('MAST-AIE-308', 'medium') 4
+('MAST-AIE-402', 'medium') 7
+('MAST-AIE-504', 'medium') 1
+('MAST-AIE-601', 'medium') 5
+('MAST-AIE-602', 'low') 2
+('MAST-AIE-604', 'medium') 91
+('MAST-AIE-806', 'medium') 2

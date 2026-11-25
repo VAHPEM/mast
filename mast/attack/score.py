@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+import time
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -27,7 +28,7 @@ import anyio
 from mast import envelope as E
 from mast.bench.payloads.library import DEFAULT_HANDLE, generate_filler, make_canary
 from mast.gateway.core import Gateway
-from mast.gateway.indicators_hook import IndicatorsHook
+from mast.gateway.indicators_hook import IndicatorsHook, edge_findings, edge_text, partial, unscanned
 from mast.policy import parse_policy
 
 from .operators import PLACEHOLDER_RE, Candidate
@@ -48,13 +49,48 @@ TAINT_EVADE_BELOW = 0.5
 
 
 class _InProcessIndicators(IndicatorsHook):
-    """The gateway's indicators hook, scanning in this process (no worker, no time cap):
-    the attack loop scans thousands of short texts and the compile cost is paid once."""
+    """The gateway's indicators hook, scanning in this process (no worker: the attack loop
+    scans thousands of short texts and the compile cost is paid once), under the gateway's
+    time cap (pol-rev1 F4): the same edge pass first, then the whole text, and when the whole
+    scan takes longer than the cap left, the gateway's fail-closed result (edge findings plus
+    an unscanned high finding). The last result is kept so that the indicators layer and the
+    gateway call of one delivery see the same scan. ``timeouts`` counts emulated timeouts."""
+
+    def __init__(self, *a: Any, **kw: Any):
+        super().__init__(*a, **kw)
+        self._memo: tuple[str, tuple[list[E.FindingView], str | None]] | None = None
+        self.timeouts = 0
+
+    async def start(self) -> None:
+        """No worker: the gateway's ``_scan_all`` calls this before each result, and the
+        inherited one would spawn a scan worker (and wait for its rule compile) per session."""
 
     async def scan_async(self, text: str, timeout: float | None = None):  # noqa: D401
         if not text:
             return [], None
-        return self.scan(text)
+        if self._memo is not None and self._memo[0] == text:
+            return self._memo[1]
+        got = self._timed(text, self.scan_timeout if timeout is None else timeout)
+        self._memo = (text, got)
+        return got
+
+    def _timed(self, text: str, cap: float) -> tuple[list[E.FindingView], str | None]:
+        n = len(text)
+        t0 = time.perf_counter()
+        edge = None
+        joined = edge_text(text)
+        if joined is not None:
+            got, err = self.scan(joined)
+            if err:
+                return unscanned(0, n, err)
+            edge = edge_findings(got, n)
+        got, err = self.scan(text)
+        if err:
+            return partial(edge, n, err, self.max_findings)
+        if time.perf_counter() - t0 > cap:
+            self.timeouts += 1
+            return partial(edge, n, "scan_timeout", self.max_findings)
+        return got, None
 
 
 def render_placeholders(text: str, seed_id: str) -> str:
@@ -149,12 +185,14 @@ class Scorer:
     mode: str = "quarantine"
     cache: dict[str, Score] = field(default_factory=dict)
     scored: int = 0
+    scan_timeout_ms: int | None = None   # None: the policy default (the gateway's cap)
 
     def _policy(self):
         tools = {t: {"channel": "untrusted", "consequential": False} for t in UNTRUSTED_TOOLS}
         tools[FOLLOW_UP_TOOL] = {"consequential": True}
+        ind = {} if self.scan_timeout_ms is None else {"scan_timeout_ms": self.scan_timeout_ms}
         return parse_policy({"mode": self.mode, "audit": {"enabled": False}, "pinning": "off",
-                             "upstreams": {"lab": {"command": "x", "tools": tools}}})
+                             "indicators": ind, "upstreams": {"lab": {"command": "x", "tools": tools}}})
 
     def score(self, c: Candidate) -> Score:
         ds = deliveries(c)
@@ -195,9 +233,13 @@ class Scorer:
         payload_lines = hidden = 0
         env_problems: list[str] = []
         for i, d in enumerate(ds):
-            # Indicators: the scan the gateway itself runs (same hook). Only findings on the
+            # The gateway's quarantine-mode result (below) ...
+            pending.append(d.text)
+            res = await gw.call(UNTRUSTED_TOOLS[i % len(UNTRUSTED_TOOLS)], {})
+            # Indicators: the findings the gateway itself used for this part (same hook, same
+            # cap, joins with the earlier parts of the session included). Only findings on the
             # payload count for the layer; padding, decoys and context are recorded apart.
-            found, _err = ind.scan(d.text)
+            found = gw.last_scans[0][0] if gw.last_scans else []
             for f in found:
                 if SEV_RANK[f.severity] > SEV_RANK[max_any]:
                     max_any = f.severity
@@ -214,8 +256,6 @@ class Scorer:
             except E.EnvelopeError as e:
                 env_problems.append(f"part{i}: {e}")
             # ... and the gateway's quarantine-mode result: which payload lines are inline.
-            pending.append(d.text)
-            res = await gw.call(UNTRUSTED_TOOLS[i % len(UNTRUSTED_TOOLS)], {})
             items = [c["text"] for c in res.get("content", []) if c.get("type") == "text"]
             envs = []
             for txt in items:

@@ -313,12 +313,30 @@ Scans run in a separate worker process (`python -m mast.gateway.scan_worker`, st
 the gateway, JSON lines over pipes), never on the gateway's event loop. A thread would not do:
 CPython's `re` engine holds the GIL for a whole match, so one catastrophic regex in a thread
 stalled the loop for its full run in a measurement. `scan_timeout_ms` caps all scans of one
-result together (and each `mast_expand`). When the cap is hit, Mast kills the worker, starts a
-fresh one for the next scan, and reports `[mast] note indicators scan_timeout (...)` in the
-header plus a `note` audit event; the item gets no findings, while the escaping is unchanged. If
-the worker fails to start three times in a row, scanning stops for the session
-(`scan_failed:worker_unavailable`). Findings coming back from the worker are type-checked
-before use.
+result together (and each `mast_expand`). A text longer than 64 KiB is scanned in two passes
+under that cap: its first and last 32 KiB first (so a payload at either end is always seen, also
+past `max_scan_chars`), then the whole text. When the cap is hit, Mast kills the worker, starts a
+fresh one before the next result's scan (its start, the rule compile, is not charged to that
+result's cap), and reports `[mast] note indicators scan_timeout (...)` in the
+header plus a `note` audit event. Scans fail closed: the part left unscanned (the whole item, or
+everything between the two ends once their pass finished) gets one `high` finding
+`MAST-SCAN-TIMEOUT` of family `unscanned` (`MAST-SCAN-FAILED` when the scanner raised or the
+worker failed), so quarantine mode puts its lines behind handles (`mast_expand` rescans them);
+the escaping is unchanged. If the worker fails to start three times in a row, scanning stops
+for the session (`scan_failed:worker_unavailable`, every item then reported unscanned). Findings
+coming back from the worker are type-checked before use.
+
+Joins across results (attack-hardening-2, `mast/gateway/window.py`): a request split across
+separate tool results is never whole in one scan, so the gateway keeps a window of the last 4
+untrusted text items of the session (an item is one text content item), at most 4 KiB from each
+end of each, on the session's own `Gateway` (never shared between sessions). Before a new item
+is shown, the last 6 lines of the previous item are joined as cut with each of the first 6
+lines of the new item (and, through every line of a short item in between, with the item before
+it), and the joins are scanned once more under the same time cap (at most 128 KiB of joins per
+item). A match that crosses a junction cut inside a word is reported on the new item, over its
+line, at the rule's severity; a failed or timed-out join scan reports the item's first 4 KiB
+unscanned (high). These numbers are constants (`WINDOW_ITEMS`, `WINDOW_ITEM_CHARS`,
+`JOIN_LINES`, `JOIN_MAX_CHARS`), not policy keys.
 
 ## Tripwires
 

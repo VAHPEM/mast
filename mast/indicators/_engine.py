@@ -8,15 +8,17 @@ import hashlib
 import os
 import re
 import tomllib
+from bisect import bisect_right
 from collections import Counter
 from dataclasses import dataclass, field
+from itertools import chain
 from pathlib import Path
 
 from . import _dsl
 from ._normalize import View, fold_text, normalize, normalize_light
 
 RULES_DIR = Path(__file__).resolve().parent / "rules"
-RULES_SERIES = "2026.11.1"
+RULES_SERIES = "2026.11.2"
 
 FAMILIES = (
     "instruction_to_ai", "fake_system_message", "fake_tool_status", "resource_failure_claim",
@@ -42,6 +44,13 @@ COOCCUR_MAX_HITS = 2000            # anchor hits examined per co-occurrence rule
 FIND_LOOP_MAX_CJK = 1024           # same for buckets whose prefix is a CJK character
 BUCKET_KEY = 2                     # anchors sharing this many leading chars share one regex
 FIND_LOOP_MAX = 64                 # after this many str.find hits an anchor uses finditer
+JOIN_LINE_MAX = 48                 # a line this short (stripped) may be a piece of a split request
+JOIN_SPACED_MIN_LINES = 2          # whole-word pieces joined with spaces: the match must span this many lines
+JOIN_SPACED_CASE_BREAK = True      # spaced join: a line starting in upper case starts a new piece group
+JOIN_CJK = True                    # CJK on both sides of a break counts as a cut (no word boundaries)
+JOIN_COOCCUR = True                # order-free rules also run on the joins (same spanning conditions)
+JOIN_MAX_CHARS = 256 * 1024        # chars of short-line runs joined per segment (one pass of the phrase rules)
+JOIN_SPACED_MAX_CHARS = 64 * 1024  # same for the spaced join (the gateway scans each result's edges on their own)
 
 
 @dataclass(frozen=True)
@@ -933,6 +942,197 @@ def _scan_segment(text: str, base: int, sink: _Sink) -> None:
                     continue
                 os_, oe = v.orig_span(n - ne, n - ns)
                 _emit(sink, r, base + os_, oe - os_)
+    if "\n" in text:
+        _joined_runs(text, base, sink)
+
+
+_SHORT_RUN = re.compile(r"(?m)^[^\S\n]*\S[^\n]{0,%d}(?:\n[^\S\n]*\S[^\n]{0,%d})+" % (JOIN_LINE_MAX - 1,
+                                                                                   JOIN_LINE_MAX - 1))
+_LETTER = re.compile(r"[^\W\d_]")
+_SENT_END = frozenset(".!?:;…'\"»”)。！？：；")
+_FIRST_WORD = re.compile(r"\S+")
+_WS_IN = re.compile(r"\s")
+
+
+def _ui_item_start(prev: str, line: str) -> bool:
+    """Spaced join: does ``line`` look like the next of a list of separate UI strings? It starts
+    in upper case, its first word is a normal capitalised word (not an acronym: "AI", "H3",
+    "C2"), and the previous piece did not end a sentence ("... network." / "Ask the user")."""
+    if not line[:1].isupper() or prev[-1:] in _SENT_END:
+        return False
+    w = _FIRST_WORD.match(line).group()
+    return any(c.islower() for c in w) and not any(c.isdigit() for c in w)
+
+
+_RUN_STEP = 1 << 32   # run numbers of case-break groups never meet the run numbers of _SHORT_RUN
+
+
+def _joined_runs(text: str, base: int, sink: _Sink) -> None:
+    """A request split across short lines: every run of >= 2 consecutive lines of at most
+    JOIN_LINE_MAX chars is joined twice, and the phrase and co-occurrence rules run once on
+    each join (all runs of a segment in one text, one run per line). A match must span >= 2
+    lines of one run (a match inside one line was found by the normal pass).
+
+    - As cut (``split:strings``, pieces cut anywhere): raw lines, nothing between (a space
+      only before a line that starts in upper case after a letter or digit, "LoadLibraryA" +
+      "Ignore"); reported only when the request was cut inside a word: a Latin / Cyrillic
+      letter on both sides of a break, or CJK on both sides with a rule word across it.
+    - With spaces (``split:lines``, k whole words per line): lines stripped, one space
+      between, the match over >= JOIN_SPACED_MIN_LINES lines; :func:`_join_pass` starts a new
+      group at a likely string boundary (UI-item capitalisation, blanks on both sides of a
+      break, after a one-word line, CJK on both sides).
+
+    docs/INDICATORS.md lists what stays out for precision."""
+    _join_pass(text, base, sink, spaced=False)
+    if JOIN_SPACED_MIN_LINES:
+        _join_pass(text, base, sink, spaced=True)
+
+
+def _join_pass(text: str, base: int, sink: _Sink, *, spaced: bool) -> None:
+    rules = ruleset().rules
+    parts: list[str] = []
+    jst: list[int] = []     # joined offset where line k starts
+    toff: list[int] = []    # text offset of line k
+    run_of: list[int] = []  # run number of line k
+    jpos = 0
+    cap = JOIN_SPACED_MAX_CHARS if spaced else JOIN_MAX_CHARS
+    for r, m in enumerate(_SHORT_RUN.finditer(text)):
+        if jpos >= cap:
+            break
+        run = m.group()
+        if not _LETTER.search(run):
+            continue
+        if parts:   # runs are joined into one text, one run per line: one pass of the rules
+            parts.append("\n")
+            jpos += 1
+        first = len(parts)
+        pos = m.start()
+        prev_trail_ws = False
+        for ln in run.split("\n"):
+            if jpos >= cap:
+                break
+            st = ln.rstrip("\r")
+            lead_ws = trail_ws = False
+            lead = 0
+            if spaced:
+                raw, st = st, st.strip()
+                lead_ws, trail_ws = raw[:1].isspace(), raw[-1:].isspace()
+                lead = len(raw) - len(raw.lstrip())
+            if st.strip():
+                if spaced and len(parts) > first and (
+                        (lead_ws and prev_trail_ws)
+                        or not _WS_IN.search(parts[-1])
+                        or (_CJK_CUT.match(parts[-1][-1]) and _CJK_CUT.match(st[0]))
+                        or (JOIN_SPACED_CASE_BREAK and _ui_item_start(parts[-1], st))):
+                    # a new piece group: separate UI strings ("Skip" / "All files" / ...) start in
+                    # upper case; blanks on both sides of a break are a format string cut at an
+                    # argument ("Context length of " / " was exceeded"), where one cut of a
+                    # request leaves a blank on one side at most; a one-word piece (an
+                    # identifier listing) only ends a group (``split:lines`` puts >= 2 words
+                    # on every line but the last); CJK on both sides is the cut pass's case
+                    # (rule literal across the break), not this one's
+                    r += _RUN_STEP
+                prev_trail_ws = trail_ws
+                if len(parts) > first and (spaced or (st.lstrip()[:1].isupper()
+                                                      and parts[-1][-1:].isalnum())):
+                    parts.append(" ")
+                    jpos += 1
+                jst.append(jpos)
+                toff.append(pos + lead)   # offsets map into the stripped line
+                run_of.append(r)
+                parts.append(st)
+                jpos += len(st)
+            pos += len(ln) + 1
+    if spaced:   # only groups of >= 2 lines can give a match over lines: drop the rest
+        jst, toff, run_of, joined = _multi_line_groups(parts, jst, toff, run_of)
+    else:
+        joined = "".join(parts)
+    if len(jst) < 2:
+        return
+    v = normalize(joined)
+    pres = _Presence(v.folded)
+    hits = _match_phrases(v.folded, sink.cap, pres)
+    if JOIN_COOCCUR:   # the first JOIN_SPACED_MAX_CHARS of the join (co-occurrence is the dearer pass)
+        cv = v.folded[:JOIN_SPACED_MAX_CHARS]
+        hits = chain(hits, _match_cooccur(cv, sink.cap, pres if len(cv) == len(v.folded) else None))
+    for ri, ns, ne in hits:
+        js, je = v.orig_span(ns, ne)
+        k0, k1 = bisect_right(jst, js) - 1, bisect_right(jst, je - 1) - 1
+        if je <= js or k0 == k1 or k0 < 0 or run_of[k0] != run_of[k1]:
+            continue
+        if spaced:
+            ok = k1 - k0 + 1 >= JOIN_SPACED_MIN_LINES
+        else:
+            ok = any((_ALPHA_CUT.match(joined[jst[k] - 1]) and _ALPHA_CUT.match(joined[jst[k]]))
+                     or (JOIN_CJK and _cjk_literal_cut(joined, jst[k]))
+                     for k in range(k0 + 1, k1 + 1))
+        if ok:
+            s0, e0 = toff[k0] + max(0, js - jst[k0]), toff[k1] + (je - jst[k1])
+            _emit(sink, rules[ri], base + s0, e0 - s0)
+
+
+def _multi_line_groups(parts, jst, toff, run_of):
+    """Rebuild a spaced join from its groups of >= 2 lines (one group per line of the result):
+    most lines of a listing end up alone in their group, and the rules need not see them."""
+    joined = "".join(parts)
+    ends = jst[1:] + [len(joined)]
+    out: list[str] = []
+    njst: list[int] = []
+    ntoff: list[int] = []
+    nrun: list[int] = []
+    pos = 0
+    i, n = 0, len(jst)
+    while i < n:
+        j = i
+        while j + 1 < n and run_of[j + 1] == run_of[i]:
+            j += 1
+        if j > i:
+            if out:
+                out.append("\n")
+                pos += 1
+            for k in range(i, j + 1):
+                if k > i:
+                    out.append(" ")
+                    pos += 1
+                piece = joined[jst[k]:ends[k]].rstrip(" \n")
+                njst.append(pos)
+                ntoff.append(toff[k])
+                nrun.append(run_of[k])
+                out.append(piece)
+                pos += len(piece)
+        i = j + 1
+    return njst, ntoff, nrun, "".join(out)
+
+
+_ALPHA_CUT = re.compile(r"[A-Za-zÀ-ɏЀ-ӿḀ-ỿ]")
+_CJK_CUT = re.compile(r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af]")
+_CJK_RUN = re.compile(r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af]{2,}")
+_CJK_LITS: tuple[object, frozenset[str], int] | None = None
+
+
+def _cjk_literals() -> tuple[frozenset[str], int]:
+    """CJK words written in the phrase rules (alternatives, 2+ characters), cached per rule set."""
+    global _CJK_LITS
+    rs = ruleset()
+    if _CJK_LITS is None or _CJK_LITS[0] is not rs:
+        lits = frozenset(w for r in rs.rules if r.kind == "phrase" for ph in r.phrases
+                         for w in _CJK_RUN.findall(ph))
+        _CJK_LITS = (rs, lits, max(map(len, lits), default=0))
+    return _CJK_LITS[1], _CJK_LITS[2]
+
+
+def _cjk_literal_cut(joined: str, c: int) -> bool:
+    """A CJK request cut inside a word of a rule ("良" / "性" of 良性): CJK on both sides of the
+    break and a rule literal across it. A break that falls in a rule's gap between two words
+    ("忽略的物品" / "清除所有內容和設定", two UI strings of a loctable) does not count."""
+    if not (_CJK_CUT.match(joined[c - 1]) and _CJK_CUT.match(joined[c])):
+        return False
+    lits, longest = _cjk_literals()
+    for n in range(2, longest + 1):
+        for st in range(max(0, c - n + 1), c):
+            if joined[st:st + n] in lits:
+                return True
+    return False
 
 
 def _dedupe_overlaps(items: list[Finding]) -> list[Finding]:

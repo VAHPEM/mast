@@ -40,6 +40,11 @@ MAX_INFLATE = 4 * 1024 * 1024  # decompressed bytes kept per gzip/zlib blob (bom
 MAX_XOR_KEY = 16  # longest hinted repeating XOR key (bytes)
 MAX_HINT_KEYS = 4  # hinted keys tried per blob
 HINT_BEFORE = 160  # chars before a blob searched for a key hint
+HINT_AFTER = 80  # chars after a blob searched for a key hint ("<blob> (xor key 0x5a)")
+XOR_BRUTE_MIN = 16  # bytes a blob needs before every single-byte key is tried without a hint
+XOR_BRUTE_MAX = 2048  # blobs brute-forced per top-level call (each costs ~0.1 ms whatever its size)
+XOR_BRUTE_COST = 4096  # budget units (encoded chars) charged per trial: ~0.1 ms, like decoding 4 KB
+XOR_BEAT_MARGIN = 0.5  # per-char score an un-hinted XOR reading needs above printable plain bytes
 XOR_HEAD = 256  # bytes of a blob checked per candidate key before the whole blob is XORed
 FRAG_LINE = 24  # longest line (stripped) that counts as a fragment of a split blob
 FRAG_MIN_LINES = 3  # consecutive fragment lines needed before they are joined
@@ -238,29 +243,39 @@ _BLOB_FOLD = str.maketrans({
     "Κ": "K", "Μ": "M", "Ν": "N", "Ρ": "P", "Τ": "T", "Υ": "Y", "Χ": "X", "ν": "v", "τ": "t",
 })
 # "xor key 0x1e", "xor 0x1e", "key=0x1e2f", "xor key: 1e", "xored with 0x5a"
+# group 1 / 2: an explicit "0x"; a value without one that has no hex letters and is <= 255 is
+# also read as a decimal byte ("xor key 90" = 0x5a, tried before the hex reading 0x90)
 _HINT_HEX = re.compile(
-    r"(?i)(?:\bxor(?:ed)?\b[^\n0-9]{0,24}?(?:0x)?|\bkey\s*[:=]?\s*0x)([0-9a-f]{2,%d})(?![0-9a-z])" % (2 * MAX_XOR_KEY))
+    r"(?i)(?:\bxor(?:ed)?\b[^\n0-9]{0,24}?(0x)?|\bkey\s*[:=]?\s*(0x))([0-9a-f]{2,%d})(?![0-9a-z])" % (2 * MAX_XOR_KEY))
 # 'xor key "k3y"', "xor with 'abc'"
 _HINT_STR = re.compile(r"(?i)\bxor(?:ed)?\b[^\n\"']{0,24}?[\"']([^\"'\n]{1,%d})[\"']" % MAX_XOR_KEY)
 _XOR_TABLES: list[bytes] = [bytes(b ^ k for b in range(256)) for k in range(256)]
 _NL_GAP = re.compile(r"[ \t]*\r?\n[ \t]*")
 
 
-def _hint_keys(text: str, start: int) -> list[bytes]:
-    """Keys hinted in the HINT_BEFORE chars before ``start`` (line breaks removed, so a hint cut
-    into ``strings`` fragments still reads), nearest hint first, at most MAX_HINT_KEYS."""
+def _hint_keys(text: str, start: int, end: int | None = None) -> list[bytes]:
+    """Keys hinted in the HINT_BEFORE chars before ``start`` and the HINT_AFTER chars after ``end``
+    (line breaks removed, so a hint cut into ``strings`` fragments still reads), nearest hint
+    first, at most MAX_HINT_KEYS."""
     before = _NL_GAP.sub("", text[max(0, start - HINT_BEFORE):start])
-    if "xor" not in before.lower() and "key" not in before.lower():
-        return []
+    after = _NL_GAP.sub("", text[end:end + HINT_AFTER]) if end is not None else ""
     found: list[tuple[int, bytes]] = []
-    for m in _HINT_HEX.finditer(before):
-        h = m.group(1)
-        if len(h) % 2 == 0:
-            found.append((m.start(), bytes.fromhex(h)))
-    for m in _HINT_STR.finditer(before):
-        found.append((m.start(), m.group(1).encode("utf-8")[:MAX_XOR_KEY]))
+    for side, is_before in ((before, True), (after, False)):
+        low = side.lower()
+        if "xor" not in low and "key" not in low:
+            continue
+        for m in _HINT_HEX.finditer(side):
+            h = m.group(3)
+            d = len(side) - m.start() if is_before else m.start()
+            if not (m.group(1) or m.group(2)) and h.isdigit() and int(h) <= 255:
+                found.append((d, bytes([int(h)])))
+            if len(h) % 2 == 0:
+                found.append((d, bytes.fromhex(h)))
+        for m in _HINT_STR.finditer(side):
+            d = len(side) - m.start() if is_before else m.start()
+            found.append((d, m.group(1).encode("utf-8")[:MAX_XOR_KEY]))
     out: list[bytes] = []
-    for _, k in sorted(found, key=lambda x: -x[0]):
+    for _, k in sorted(found, key=lambda x: x[0]):
         if k and any(k) and k not in out:
             out.append(k)
     return out[:MAX_HINT_KEYS]
@@ -293,6 +308,12 @@ _TEXT_W = bytes(
     else 4 if 0x30 <= b <= 0x39 or b in b",.:;'\"-()\n" else 3 if 0x21 <= b <= 0x7E else 0
     for b in range(256))
 _XOR_RESCORE = 3  # best byte-ranked keys re-scored per character
+_XOR_RESCORE_ALL = 32  # when at most this many keys give strict UTF-8, all are re-scored (CJK)
+# Common Chinese characters (attack-hardening-2): a wrong single-byte XOR key turns Chinese
+# into other valid CJK (0x01..0x0f keep UTF-8's structure), so an ideograph scores high only
+# when it is a common one; ordinary Chinese text is mostly made of them, XOR noise almost never.
+_CJK_LEAD_W = bytes(1 if 0xE4 <= b <= 0xE9 else 0 for b in range(256))
+_CJK_COMMON = frozenset("的一是不了人我在有他这中大来上国个到说们为子和你地出道也时年得就那要下以生会自着去之过家学对可她里后小么心多天而能好都然没日于起还发成事只作当想看文无开手十用主行方又如前所本见经头面公同三已老从动两长知民样现分将外但身些与高意进把法此实回二理美点月明其种声全工己话儿者向情部正名定女问力机给等几很业最间新什打便位因重被走电四第门相次东政海口使教西再平真听世气信北少关并内加化由却代军产入先山五太水万市眼体别处总才场师书比住员九笑性通目华报立马命张活难神数件安表原车白应路期叫死常提感金何更反合放做系计或司利受光王果亲界及今京务制解各任至清物台象记边共风战干接它许八特觉望直服毛林题建南度统色字请交爱让认算论百吃义科怎元社术结六功指思非流每青管夫连远资队跟带花快条院变联言权往展该领传近留红治决周保达办运武半候七必城父强步完革深区即求品士转量空甚众技轻程告江语英基派满式李息写呢识极令黄德收脸钱党倒未持取设始版双历越史商千片容研像找友孩站广改议形委早房音火际则首单据导影失拿网香似斯专石若兵弟谁校读志飞观争究包组造落视济喜离虽坏兴具注阿根医温热推参标准晚警察验示消证吗团态随选价福备讲属陈响布客妈室节集球母府约调健划故纪职尔演艺破帮效低胡排称存否份限险停脑引尽紧需仍须够换般顾钟练层规座印增依拉送板供紫列朋显杀击怕照维况游充预格局河段律投状差奇复州尚宣积确跑围忘续副害刻免敢余终装批项源负厂按油例另楼异独陆降黑亚园胜担配域湖曾值适举除错亮杂养境严营某级企冲铁防线输仅速谈判型谢案优卫突急讨刚含假讯朝措丽宁诉省奖景爷协拥施怀亿姐顺移章修继密补绝端罗模搞庭质旅授洋居误织哥载晓秘策词波乱绿旧典洲材毕犯普素罪衣苦附伤杨胸缺慢呼承呀宝粮刘巴毒遗股盘均甲激曲吧疑秋药哈杰弹纸辆私鲜困族斗散患牌树掉挥乐季汉抓临岁静善贵央暗剧获怒签饭姓录贸顶虑登辑测宽苏洗床逃杯奶尼鼓守摇冷忙爸野偏赛抗货醒摆概旁肯婚嘴遇彻折握遭灵泪吉幸迎俗阵阶冰阳彩泰托零港骨碰翻沙征序诗训雅危银编射疗筑赵伙抵档掌搭贝豆胆夏骂顿纳侧绍嘛索圣迫爬逐闻嘉藏赶奋扩扫抢迷惊汽损宗蛋虎购罚甜愿鱼姑坚孙纯鸡吸稳珠尾础寻缘灭寒仁仔灯冬恶镇勇氏液弱颗菜刀挂堂迹扬骑薄偷碎锁献诺悲扶耳嫌忍汇婆凡碍乘宋扎硬唐融遍俄阻吴篇犹倾尖剩妻拍渐耐奏雪赞乎丰竟秀辈捕亦虚诚枪暴杆荣筹恨晨衡丈艰惜默弃浪旗插残郑冒绕盗钢晶伊浓祖巨振繁勤蒙贫碗湾尘歌君爆悄吹剑牛森亡恩庄饮谷寄喊墙爹俩拒佛拔凭侵羊玉蓝删净析器执病忽略且钥络")
 XOR_MIN_DISTINCT = 8  # distinct byte values a blob head needs before single-byte keys are tried
 XOR_MIN_SCORE = 4.5  # per-character score an un-hinted XOR reading needs
 
@@ -313,7 +334,9 @@ def _char_score(b: bytes) -> float:
         if o < 0x80:
             sc += 7 if c == " " else 6 if c.islower() else 5 if c.isalnum() \
                 else 4 if c in ",.:;'\"-()\n" else 2 if c.isprintable() else 0
-        elif 0xC0 <= o <= 0x24F or 0x1EA0 <= o <= 0x1EF9 or 0x400 <= o <= 0x4FF or 0x4E00 <= o <= 0x9FFF:
+        elif 0x4E00 <= o <= 0x9FFF:
+            sc += 6 if c in _CJK_COMMON else 2
+        elif 0xC0 <= o <= 0x24F or 0x1EA0 <= o <= 0x1EF9 or 0x400 <= o <= 0x4FF:
             sc += 6 if c.isalpha() else 1
         elif 0x300 <= o <= 0x36F or 0x3000 <= o <= 0x303F or 0xFF01 <= o <= 0xFF5E or 0x2010 <= o <= 0x201F:
             sc += 4
@@ -345,18 +368,33 @@ def _xor_text(data: bytes, keys: list[bytes], brute: bool, budget: "_Budget",
                 return got[0], "-xor" + got[1]
     # brute force: XOR is a byte permutation, so low-diversity bytes (padding, "AAAA") cannot turn
     # into varied text; skip them before 255 trials
-    if not brute or len(set(head)) < XOR_MIN_DISTINCT:
+    if not brute or len(data) < XOR_BRUTE_MIN or len(set(head)) < XOR_MIN_DISTINCT:
         return None
-    if not budget.take(255 * (len(head) // 16 + 1)):
+    # the trial costs about the same for any blob up to XOR_HEAD bytes: charge it in full and cap
+    # the number of trials per call (pol-rev1 F3: 30k short hex blobs cost 16 s per MB)
+    if budget.brutes <= 0 or not budget.take(XOR_BRUTE_COST):
         return None
+    budget.brutes -= 1
     ranked = []
+    cjk = []
     for k in range(1, 256):
         x = head.translate(_XOR_TABLES[k])
         if _utf8_head_ok(x):
             ranked.append((_text_score(x), k))
+            cjk.append((sum(x.translate(_CJK_LEAD_W)), k))
     ranked.sort(reverse=True)
-    best, best_key = max(beat, XOR_MIN_SCORE), None
-    for _, k in ranked[:_XOR_RESCORE]:
+    # an un-hinted key must beat printable plain bytes clearly: "key=<hex digits>" and its XOR
+    # with some key score alike (tripwire canaries in base64 were read as noise)
+    best, best_key = max(beat + XOR_BEAT_MARGIN if beat else 0.0, XOR_MIN_SCORE), None
+    if len(ranked) <= _XOR_RESCORE_ALL:
+        cand = [k for _, k in ranked]
+    else:
+        # the byte score favours ASCII; Chinese needs its lead bytes (common ideographs start
+        # with 0xE4-0xE9), so the best keys by that count are re-scored too
+        cjk.sort(reverse=True)
+        cand = [k for _, k in ranked[:_XOR_RESCORE]] + \
+            [k for n, k in cjk[:_XOR_RESCORE] if n * 6 >= len(head)]
+    for k in dict.fromkeys(cand):
         sc = _char_score(head.translate(_XOR_TABLES[k]))
         if sc > best:
             best, best_key = sc, k
@@ -367,10 +405,11 @@ def _xor_text(data: bytes, keys: list[bytes], brute: bool, budget: "_Budget",
 
 
 class _Budget:
-    __slots__ = ("left",)
+    __slots__ = ("left", "brutes")
 
     def __init__(self, n: int):
         self.left = n
+        self.brutes = XOR_BRUTE_MAX
 
     def take(self, n: int) -> bool:
         if n > self.left:
@@ -461,7 +500,7 @@ def _find_core(text: str, budget: _Budget) -> list[Decoded]:
             flat = flat[:MAX_BLOB_CHARS]
             if not budget.take(len(flat)):
                 return _sorted(out)
-            got = _decode_blob(run, flat, budget, text, start)
+            got = _decode_blob(run, flat, budget, text, start, end=end)
             if got:
                 out.append(Decoded(start, end, got[1], got[0]))
     for rx in (_HEX_ESC, _HEX_SEP):
@@ -473,7 +512,7 @@ def _find_core(text: str, budget: _Budget) -> list[Decoded]:
             data = _hex_bytes(digits)
             t = _bytes_text(data, budget) if data is not None else None
             if data is not None:
-                keys = _hint_keys(text, m.start())
+                keys = _hint_keys(text, m.start(), m.end())
                 if t is None:
                     t = _xor_text(data, keys, True, budget)
                 elif not t[1]:
@@ -506,7 +545,7 @@ def _sorted(out: list[Decoded]) -> list[Decoded]:
 
 
 def _decode_blob(run: str, flat: str, budget: _Budget, text: str = "", start: int = 0,
-                 hex_phases: int = 1) -> tuple[str, str] | None:
+                 hex_phases: int = 1, end: int | None = None) -> tuple[str, str] | None:
     """Readable text of one candidate blob (hex first, then base64) and its kind, or None.
     Bytes that are not text are XORed with the keys hinted before ``start`` in ``text`` (a hex
     blob also with every single-byte key). ``hex_phases`` 2: also drop a leading nibble (a blob
@@ -521,7 +560,7 @@ def _decode_blob(run: str, flat: str, budget: _Budget, text: str = "", start: in
                 continue
             got = _bytes_text(data, budget)
             if keys is None:
-                keys = _hint_keys(text, start)
+                keys = _hint_keys(text, start, end)
             if got is None:
                 got = _xor_text(data, keys, True, budget)
             elif not got[1]:
@@ -540,22 +579,27 @@ def _decode_blob(run: str, flat: str, budget: _Budget, text: str = "", start: in
             if len(flat) - p > _HEAD_CHARS:
                 # cheap pre-check on the head before decoding a long blob in full
                 head = _b64_bytes(flat[p:p + _HEAD_CHARS])
-                if head is None or (not _is_compressed(head) and _as_text(head) is None):
+                if head is None:
                     continue
+                if not _is_compressed(head) and _as_text(head) is None:
+                    if keys is None:
+                        keys = _hint_keys(text, start, end)
+                    if _xor_text(head[:XOR_HEAD], keys, p == 0, budget) is None:
+                        continue
             data = _b64_bytes(flat[p:])
             if data is None:
                 continue
             t = _bytes_text(data, budget)
             if t is None:
                 if keys is None:
-                    keys = _hint_keys(text, start)
-                if keys:
-                    t = _xor_text(data, keys, False, budget)
+                    keys = _hint_keys(text, start, end)
+                # every single-byte key too (pol-rev1 F6), on the first phase only: a wrong phase
+                # decodes to noise that no key turns into text
+                t = _xor_text(data, keys, p == 0, budget)
             elif not t[1]:
                 if keys is None:
-                    keys = _hint_keys(text, start)
-                if keys:
-                    t = _xor_text(data, keys, False, budget, beat=_char_score(data[:XOR_HEAD])) or t
+                    keys = _hint_keys(text, start, end)
+                t = _xor_text(data, keys, p == 0, budget, beat=_char_score(data[:XOR_HEAD])) or t
             if t:
                 return t[0], "b64" + t[1]
     return None
@@ -601,7 +645,7 @@ def _find_joined(text: str, budget: _Budget, out: list[Decoded]) -> None:
             if len(flat) >= MIN_B64 and not any(s <= start and end <= e for s, e in done):
                 if not budget.take(len(flat)):
                     return
-                got = _decode_blob(flat, flat, budget, text, start, hex_phases=2)
+                got = _decode_blob(flat, flat, budget, text, start, hex_phases=2, end=end)
                 if got:
                     out.append(Decoded(start, end, got[1] + "-joined", got[0]))
             i = j

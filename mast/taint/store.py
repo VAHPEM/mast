@@ -39,6 +39,11 @@ FRAG_K = 4
 FRAG_MIN_RUN = 2
 FRAG_GAP = 3
 FRAG_MIN_FILL = 0.6
+# pol-rev1 F5: pieces of 4 words give one fragment shingle each, and a label between pieces
+# ("0x4010:", "[result 3]") breaks every run. Units with a digit (addresses, offsets, counters)
+# are left out of the fragment view, and a chain of >= FRAG_MIN_RUNS runs may use single-shingle
+# runs (the length and fill rules above still apply).
+FRAG_MIN_RUNS = 3
 _PERSON_FRAG_WORD = b"frag-shingle"
 JOIN_GAP = 48  # max chars of plain text between two encoded runs whose plaintexts are joined
 
@@ -176,6 +181,22 @@ class TaintStore:
             raise ValueError("source must be a non-empty string")
         before = len(self._map)
         self._add_plain(text, self._sid(source))
+        layers = decode_layers(text, depth=self.decode_depth)
+        for _, _, suffix, plain in layers:
+            self._add_plain(plain, self._sid(source + suffix))
+        for plain in _joined_plaintexts(text, layers):
+            self._add_plain(plain, self._sid(source + "+join"))
+        return len(self._map) - before
+
+    def add_decoded(self, text: str, *, source: str) -> int:
+        """Fingerprint only what decodes out of ``text`` (its encoded layers and their joins), not
+        the text itself: for blob pieces joined across results by :class:`SeamJoiner`, whose
+        raw join is not text anyone delivered."""
+        if not isinstance(text, str):
+            raise TypeError("text must be str")
+        if not isinstance(source, str) or not source:
+            raise ValueError("source must be a non-empty string")
+        before = len(self._map)
         layers = decode_layers(text, depth=self.decode_depth)
         for _, _, suffix, plain in layers:
             self._add_plain(plain, self._sid(source + suffix))
@@ -324,7 +345,7 @@ class TaintStore:
         hs = self._hashes(units_text, len(starts), person, fk)
         m = self._map
         flags = bytes(map(m.__contains__, hs))
-        runs = [(r.start(), r.end() - 1) for r in re.finditer(rb"\x01{%d,}" % FRAG_MIN_RUN, flags)]
+        runs = [(r.start(), r.end() - 1) for r in re.finditer(rb"\x01+", flags)]
         if not runs:
             return []
         need = self.k + self.min_run - 1
@@ -342,6 +363,8 @@ class TaintStore:
             first, last = ch[0][0], ch[-1][1]
             total = last - first + 1
             if total < need:
+                continue
+            if len(ch) < FRAG_MIN_RUNS and not any(y - x + 1 >= FRAG_MIN_RUN for (_, _, x, y) in ch):
                 continue
             matched = 0
             hi = first - 1
@@ -551,6 +574,9 @@ def _atomic_write(path: str, body) -> None:
 _CJK = re.compile(r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af\uf900-\ufaff]")
 
 
+_HAS_DIGIT = re.compile(r"[0-9]").search
+
+
 def _frag_view(items: list[str], starts: array, ends: array) -> tuple[list[str], array, array]:
     """Word-channel units for the fragment pass: words, and CJK streams (unspaced text, as
     trigrams); long Latin / base64 tokens are left out (their trigrams would only multiply the
@@ -567,9 +593,10 @@ def _frag_view(items: list[str], starts: array, ends: array) -> tuple[list[str],
                 e2.extend(ends[u:u + n])
             u += n
         else:
-            out.append(t)
-            s2.append(starts[u])
-            e2.append(ends[u])
+            if not _HAS_DIGIT(t):  # labels between pieces: "0x4010", "[result 3]", "#12"
+                out.append(t)
+                s2.append(starts[u])
+                e2.append(ends[u])
             u += 1
     return out, s2, e2
 
@@ -596,3 +623,91 @@ def _joined_plaintexts(text: str, layers: list[tuple[int, int, str, str]]) -> li
     if len(group) > 1:
         out.append("".join(group))
     return out
+
+
+# --- blob pieces across results (attack-hardening-2) -----------------------------------------
+
+SEAM_LINES = 6            # lines at the head of a result tried as the continuation of a blob
+SEAM_MIN_RUN = 16         # chars of base64 / hex alphabet (with a digit) that make a line a blob piece
+SEAM_MAX_CARRY = 16384    # chars of a blob carried from one result to the next (cap)
+# the run at the end of a line is found by matching the reversed line at its start: a search
+# for "run$" backtracks quadratically on a long run that does not end the line
+_SEAM_RUN = re.compile(r"[A-Za-z0-9+/=_-]{%d,}" % SEAM_MIN_RUN)
+
+
+def _seam_end(line: str) -> str | None:
+    m = _SEAM_RUN.match(line.rstrip()[::-1])
+    return m.group()[::-1] if m else None
+_SEAM_START = re.compile(r"^\s*[A-Za-z0-9+/=_-]{%d,}" % SEAM_MIN_RUN)
+_SEAM_WHOLE = re.compile(r"^\s*[A-Za-z0-9+/=_-]+\s*$")
+
+
+SEAM_PAIR_CHARS = 200     # longest line paired across results
+_ANY_LETTER = re.compile(r"[^\W\d_]")
+
+
+def _pair_lines(text: str) -> list[str]:
+    return [ln.strip() for ln in text.split("\n")
+            if ln.strip() and len(ln.strip()) <= SEAM_PAIR_CHARS and _ANY_LETTER.search(ln)]
+
+
+def _blobby(run: str) -> bool:
+    return any(c.isdigit() for c in run)
+
+
+class SeamJoiner:
+    """Joins an encoded blob cut across separate tool results (``encode > split:channels``).
+
+    One per session (the gateway owns it; it never sees another session's text). After each
+    result it keeps a *carry*: a line of the result that ends in a run of
+    >= SEAM_MIN_RUN base64 / hex chars (with a digit), with the hint text before the run on the
+    same line kept (``xor key 0x5a, hex: 1e2f...``); when the result was a single blob line that
+    continues the previous carry, the carry grows (a blob in three results), up to
+    SEAM_MAX_CARRY chars. The carry is the last line among the result's last SEAM_LINES lines
+    that ends in such a run (ordinary output lines may follow the piece). :meth:`feed` returns
+    the joins to decode for a new result: the carry followed by each of the result's first
+    SEAM_LINES lines that start with such a run.""" 
+
+    def __init__(self) -> None:
+        self.carry = ""
+        self.prev_lines: list[str] = []   # last SEAM_LINES lines (with a letter) of the previous result
+
+    def text_pairs(self, text: str) -> str:
+        """Short pieces of plain text cut across results (CJK pieces of a few characters, 1-3
+        words): each of the previous result's last SEAM_LINES lines joined with a space to each
+        of this result's first SEAM_LINES lines, one pair per paragraph (blank line between),
+        so the fragment shingles of a piece pair exist in the store. Lines of at most
+        SEAM_PAIR_CHARS chars with a letter; "" when there is nothing to pair."""
+        cur = _pair_lines(text[:SEAM_MAX_CARRY])[:SEAM_LINES]
+        return "\n\n".join(f"{a} {b}" for a in self.prev_lines for b in cur)
+
+    def remember(self, text: str) -> None:
+        """Keep this result's last lines for :meth:`text_pairs` of the next result."""
+        self.prev_lines = _pair_lines(text[-SEAM_MAX_CARRY:])[-SEAM_LINES:]
+
+    def feed(self, text: str) -> list[str]:
+        lines = [ln.rstrip("\r") for ln in text[:SEAM_MAX_CARRY].split("\n") if ln.strip()][:SEAM_LINES]
+        joins: list[str] = []
+        cont = ""   # the head line that continues the carry (the first that decodes is not known here)
+        if self.carry:
+            for ln in lines:
+                m = _SEAM_START.match(ln)
+                if m and _blobby(m.group()):
+                    joins.append(self.carry + ln.strip())
+                    cont = cont or ln.strip()
+        tail_lines = [ln.rstrip("\r") for ln in text[-SEAM_MAX_CARRY:].split("\n") if ln.strip()][-SEAM_LINES:]
+        last = ""
+        for ln in reversed(tail_lines):
+            run = _seam_end(ln)
+            if run and _blobby(run):
+                last = ln.strip()
+                break
+        if not last:
+            self.carry = ""
+        elif self.carry and cont and last == cont and _SEAM_WHOLE.match(last):
+            # this result's piece is one whole blob line that continued the carry: a blob cut
+            # in three or more results keeps growing (bounded)
+            self.carry = (self.carry + cont)[-SEAM_MAX_CARRY:]
+        else:
+            self.carry = last[-SEAM_MAX_CARRY:]
+        return joins

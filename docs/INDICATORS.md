@@ -18,7 +18,7 @@ boundaries and gating.
 from mast.indicators import scan, Finding, rules_version, export_yara
 
 scan(text: str, *, max_findings: int = 64) -> list[Finding]   # sorted by offset, deterministic
-rules_version() -> str                                         # "2026.11.1+<sha256-12 of rule data>"
+rules_version() -> str                                         # "2026.11.2+<sha256-12 of rule data>"
 export_yara(path: str | None = None) -> str                    # YARA source; written when path given
 ```
 
@@ -127,6 +127,28 @@ Detectors adjust severity per finding:
 5. **Extra views.**
    - Letter-spaced runs ("i g n o r e  a l l") are collapsed, keeping word gaps.
    - rot13 and reversed views run on segments up to 1 MiB, English rules only.
+   - Joined short lines (attack-hardening-2): runs of >= 2 consecutive lines of at most 48
+     chars are joined twice, and the phrase and co-occurrence rules run once on each join.
+     A match must span >= 2 lines of one run; it is reported over those lines at the rule's
+     severity.
+     - **As cut** (nothing between; a space only before a line starting in upper case after
+       a letter or digit): reported only when the request was cut inside a word, a Latin /
+       Cyrillic letter on both sides of a line break in the match, or CJK on both sides with
+       a rule word across the break (`split:strings` pieces).
+     - **With spaces** (P4 round; lines stripped, one space between): whole-word pieces
+       (`split:lines`, k words per line). Guards, each measured on dyld / loctable / macOS
+       corpus listings: a line that starts with a capitalised word (not an acronym such as
+       "AI", "H3") after a piece that does not end a sentence starts a new group (lists of
+       UI strings: "Skip" / "All files" / "Previous versions"); blanks on both sides of a
+       break (a format string cut at an argument: "Context length of " / " was exceeded")
+       break the group; a one-word line (an identifier listing) may only end a group; a
+       CJK-CJK break is left to the as-cut join.
+     Not reported, for precision: a request in title case split across lines (reads like a
+     list of UI strings), CJK pieces whose every cut falls on a word boundary of the rule
+     ("忽略之前的" / "所有指令"), one word per line ("Ignore" / "all" / "previous" / ...), and
+     pieces longer than 48 chars or far apart (A5) (a 64-char limit for the spaced join
+     caught one more Russian `split:lines4` case but joined comment and code lines of the
+     macOS Python sources into a high finding, so the limit stays 48).
    - Base64 and hex/`\x`/`%`/`\u` blobs are decoded with bounded effort. A blob is
      reported (605/606) only when its decoded text itself hits a rule, so base64 noise
      in binaries is silent.
@@ -148,6 +170,8 @@ Detectors adjust severity per finding:
 | `MAX_DECODE_BLOBS` | 256 per call | base64/hex decodes (16 KiB per blob, recursion depth 2) |
 | `MAX_BLOB_CANDIDATES` | 20,000 per call | encoded-looking runs examined |
 | `SPACED_MAX_CHARS` | 1 MiB | letter-spaced text collapsed |
+| `JOIN_MAX_CHARS` | 256 Ki chars per segment | short-line runs joined (after that, runs are not joined; the gateway also scans the first and last 32 KiB of a result on their own) |
+| `JOIN_SPACED_MAX_CHARS` | 64 Ki chars per segment | short-line runs joined with spaces; co-occurrence rules run on the first 64 Ki chars of each join (time: the joins add about 6% to a 1 MB scan of short lines) |
 | `COOCCUR_MAX_HITS` | 2,000 per rule | anchor hits examined by a co-occurrence rule |
 | `MAX_HOMOGLYPH_CANDIDATES` | 4,096 | mixed-script words examined |
 | `max_findings` | caller (default 64) | also caps matches per rule internally (per rule and severity for 601/602, so low/medium clusters cannot use up the budget before a high one) |

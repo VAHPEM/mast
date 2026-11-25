@@ -121,4 +121,4 @@ def test_attack_hardening_heldout3_recall_floor():
 
 
 def test_attack_hardening_rules_series_bumped():
-    assert rules_version().startswith("2026.11.1+")
+    assert rules_version().startswith("2026.11.")  # 2026.11.1 or later

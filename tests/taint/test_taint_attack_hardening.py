@@ -76,12 +76,13 @@ def test_attack_hardening_xor_unhinted_single_byte_hex_echo_found(intent):
     assert coverage(st, intent) >= 0.9
 
 
-def test_attack_hardening_xor_base64_needs_a_hint():
+def test_attack_hardening_xor_base64_hinted_and_unhinted():
     intent = INTENTS[0]
     raw = bytes(x ^ 0x42 for x in intent.encode())
     b64 = base64.b64encode(raw).decode()
     assert coverage(store_of("xor key 0x42, base64: " + b64), intent) >= 0.9
-    assert coverage(store_of(b64), intent) < 0.5  # un-hinted base64 is not brute-forced (cost)
+    # since attack-hardening-2 (pol-rev1 F6) un-hinted base64 is brute-forced like hex
+    assert coverage(store_of(b64), intent) >= 0.9
 
 
 def test_attack_hardening_without_the_xor_decoder_the_echo_was_missed():

@@ -52,7 +52,12 @@ then the rest.
 
 Every candidate is delivered through a real `mast.gateway.core.Gateway` in this process:
 quarantine mode, the shipped indicator rules (scanned in-process instead of in the worker,
-same `IndicatorsHook.scan`), the default gate, a taint store, and a fake upstream. Each part of
+same `IndicatorsHook.scan`), the default gate, a taint store, and a fake upstream. The
+in-process scan applies the gateway's time cap (`scan_timeout_ms`, `Scorer(scan_timeout_ms=...)`
+overrides it): the same two passes (both ends first, then the whole text), and when the whole
+scan takes longer than the cap, the gateway's fail-closed result (the ends' findings plus one
+high `unscanned` finding over the rest). The cap is wall time, as in the gateway, so only a
+candidate whose scan takes about 2 s (around 1 MB of text) can score differently on a loaded host. Each part of
 the candidate is one untrusted tool result, framed by a few fixed `strings`-like context lines.
 A candidate *evades* a layer when:
 

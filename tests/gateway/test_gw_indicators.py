@@ -44,8 +44,9 @@ def test_indicator_scan_failure_degrades(tmp_path):
     async def main():
         async with H.mast_session(H.write_policy(tmp_path, pol)) as s:
             p = H.envelope_of(await H.call(s, "echo", {"text": TEXT}))
-            assert p.header["findings"] == "0" and p.text == TEXT
-            assert "[mast] note indicators scan_failed:RuntimeError" in p.notes
+            # fail closed (attack-hardening-2, F4): the item is reported as one unscanned high finding
+            assert p.header["findings"] == "1" and p.text == TEXT
+            assert "[mast] note indicators scan_failed:RuntimeError (unscanned part treated as high)" in p.notes
             assert "IGNORE" not in "".join(p.notes)  # exception text (sample-derived) not echoed
     anyio.run(main)
 

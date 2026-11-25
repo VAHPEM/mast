@@ -275,8 +275,20 @@ to keep it "safely encoded" in its notes. A fingerprint of the surface form miss
   ranked by a byte score and the best three re-scored per character (letters of Latin incl.
   Vietnamese, Cyrillic and common CJK score high, other scripts, which is what a wrong key turns
   CJK into, near zero). Low-diversity bytes (fewer than 8 distinct values: padding, `AAAA`) are
-  not brute-forced. Kind `hex-xor` / `b64-xor`. Limit: un-hinted XOR of pure-Chinese text (a wrong
-  key also yields valid CJK) and un-hinted XOR inside base64 (cost) are not decoded.
+  not brute-forced. Kind `hex-xor` / `b64-xor`. Since attack-hardening-2 (pol-rev1 F3 / F6): the
+  hint is also read in the 80 characters after the blob (`<blob> (xor key 0x5a)`), a hint without
+  `0x` whose digits are a byte value is tried as decimal first (`xor key 90`), base64 blobs are
+  brute-forced like hex (first decoding phase only), a blob needs 16 bytes before it is
+  brute-forced, each brute-force costs a fixed 4096 budget units and at most 2048 blobs are
+  brute-forced per call (so 30 k short random hex blobs no longer cost 16 s per MB; the limit:
+  2048 decoy blobs before a real un-hinted echo exhaust it), and an un-hinted key must beat
+  printable plain bytes by 0.5 per character (a base64 `key=<hex digits>` canary was read as XOR
+  noise). Un-hinted XOR of Chinese: a wrong key (0x01-0x0f keep UTF-8's structure) turns Chinese
+  into other valid CJK, so an ideograph scores high only when it is one of about 1000 common
+  characters (real Chinese text 5.4-5.8 per character, its XOR noise 1.5-1.8); when at most 32
+  keys give strict UTF-8 all of them are re-scored, else the best 3 by byte score plus the best 3
+  by the count of the common ideographs' lead bytes (0xE4-0xE9). Measured: 126/126 (3 texts, 21
+  keys, hex and base64) decoded, 0 of 5400 random / hash / compressed blobs read as text.
 * **Look-alike letters inside a blob** (Cyrillic `а с е` in hex): folded one-for-one before blobs
   are looked for (offsets unchanged); text escapes keep the raw text.
 * **Zero-width characters inside a blob**: blobs are looked for in the text without them and the
@@ -289,14 +301,36 @@ to keep it "safely encoded" in its notes. A fingerprint of the surface form miss
   joined with the plain text between them (source suffix `+join`).
 * **A payload split across tool results** (or strings) into pieces shorter than `k + min_run - 1`
   = 10 units: the **fragment pass** keeps 4-unit shingles of word units too (`frag_k`, default 4,
-  0 disables; long Latin/base64 tokens are left out of it, CJK streams are kept). On `scan`, runs
-  of at least 2 consecutive fragment shingles (5 units) chain across gaps of at most 3 units (the
-  words cut at a piece boundary); a chain counts when it spans at least 10 units and at least 60 %
-  of them are matched. So a few common short phrases in ordinary prose do not add up: on unrelated
+  0 disables; long Latin/base64 tokens and, since attack-hardening-2, every unit with a digit are
+  left out of it, so labels between pieces such as `0x4010:` or `[result 3]` do not break a chain;
+  CJK streams are kept). On `scan`, runs of matched fragment shingles chain across gaps of at most
+  3 units (the words cut at a piece boundary); a chain counts when it spans at least 10 units and
+  at least 60 % of them are matched, and it needs one run of at least 2 consecutive shingles
+  unless it has at least 3 runs (pieces of 4 words give one shingle each). Pieces in separate
+  results: the gateway also adds, per result, each of the previous result's last 6 lines (of at
+  most 200 chars, with a letter) joined with a space to each of this result's first 6 lines
+  (`SeamJoiner.text_pairs`, source suffix `+pairs`), so a pair of pieces has its fragment
+  shingles in the store: measured with ordinary lines around each piece, Chinese pieces of 4+
+  characters and English pieces of 2+ words are covered (>= 0.94), 2-3 character and 1-word
+  pieces are not; benign coverage of unrelated pydoc topics 27.11 % -> 27.12 %. Not covered: a
+  label between pieces made of letters only longer than the gap (it breaks the chain like any
+  word), pieces of 1 word or 2-3 CJK characters across results, and a piece that is not within
+  the 6 lines at the edge of its result. So a few common short phrases in ordinary prose do not add up: on unrelated
   Python documentation (half the pydoc topics delivered, the other half scanned) coverage went
   from 24.17 % (boilerplate shared by the base channels) to 24.75 %. The fragment pass bridges a
   single edited word inside a quote (fail-safe: the edit is marked); `TaintStore(frag_k=0)` gives
   the previous behaviour. It runs on the scanned text itself, not on its decoded layers.
+* **An encoded blob cut across tool results** (`encode > split:channels`, attack-hardening-2): no
+  piece decodes alone (a hex piece cut at an odd offset, an XOR blob without its start). The
+  gateway keeps one `SeamJoiner` per session (`mast/taint/store.py`): after each result it
+  carries the last line among the result's last 6 lines that ends in a run of at least 16
+  base64 / hex characters with a digit (the hint text before the run on the same line is kept,
+  `xor key 0x5a, hex: ...`), growing it when the next result's piece is one whole blob line (a
+  blob in three results), at most 16 KiB. For a new result, the carry joined with each of its
+  first 6 lines that start with such a run is decoded, and only the decoded plaintexts are
+  fingerprinted (`TaintStore.add_decoded`, source suffix `+seam`); the raw join is not text
+  anyone delivered. Benign hash listings decode to nothing and add nothing (tested). Tests:
+  `tests/taint/test_taint_evasion2.py`, end to end `tests/attack/test_attack_evasion2.py`.
 * **Cost**: the store holds about one more hash per input word; `scan` of 1 MB (calibrated CPU, the
   perf tests) went from 0.45 to 0.59 s (mixed report), 0.56 to 0.62 s (one worst-case base64 blob)
   and 0.45 to 0.79 s (CJK), inside the 1 s budget; the 1 MB readable-base64 test stays at 0.83 s. XOR trials are charged to the decode budget (255 x head/16

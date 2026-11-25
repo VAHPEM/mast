@@ -22,7 +22,8 @@ from mast import envelope as E
 from mast.audit import AuditLog, args_sha256, make_private_dirs
 from mast.gateway.gate import CallContext, Decision, load_gate, run_check
 from mast.gateway.handles import HandleStore
-from mast.gateway.indicators_hook import IndicatorsHook
+from mast.gateway.indicators_hook import IndicatorsHook, unscanned
+from mast.gateway.window import WINDOW_ITEM_CHARS, RecentWindow, map_findings
 from mast.gateway.pins import PinError, PinStore
 from mast.gateway.redact import marker as redact_marker
 from mast.gateway.relay import OVERSIZE_TAG
@@ -122,6 +123,10 @@ class Gateway:
         self.tainted = False
         self.history: list[dict[str, Any]] = []
         self._calls = 0
+        # recent untrusted text of this session only (joins across results, mast/gateway/window.py)
+        self.window = RecentWindow()
+        self._seam: Any = None   # mast.taint.store.SeamJoiner, made with the first taint update
+        self.last_scans: list[tuple[list[E.FindingView], str | None]] = []   # of the last result
         self._indicator_note_sent = False
         self._pending_evictions: list[str] = []
         # request_state nonce -> pending confirmation (2026-07-28 InputRequiredResult flow)
@@ -522,10 +527,30 @@ class Gateway:
     async def _scan_all(self, texts: list[str]) -> list[tuple[list[E.FindingView], str | None]]:
         """Scan every text item of one result out of process; one time cap for the whole
         result, so a result of many items cannot multiply it."""
+        # (re)start the worker first: a start after an earlier timeout (rule compile, seconds)
+        # must not eat this result's cap, else its join scan fails closed on benign text
+        await self.indicators.start()
         deadline = time.monotonic() + self.indicators.scan_timeout
         out = []
         for t in texts:
-            out.append(await self.indicators.scan_async(t, deadline - time.monotonic()))
+            found, err = await self.indicators.scan_async(t, deadline - time.monotonic())
+            # joins with the session's recent untrusted text (a request split across results,
+            # mast/gateway/window.py); one more scan under the same cap, fail closed
+            plan = self.window.plan(t) if self.indicators.available and t else None
+            if plan is not None and any(f.family == "unscanned" and f.offset == 0 for f in found):
+                plan = None   # the item's start is already reported unscanned (fail closed)
+            if plan is not None:
+                jf, jerr = await self.indicators.scan_async(plan.text, deadline - time.monotonic())
+                if jerr:
+                    extra, _ = unscanned(0, min(len(t), WINDOW_ITEM_CHARS), jerr)
+                    err = err or jerr
+                else:
+                    extra = map_findings(plan, jf)
+                if extra:
+                    found = sorted([*found, *extra], key=lambda f: (f.offset, f.length, f.rule_id))
+            self.window.push(t)
+            out.append((found, err))
+        self.last_scans = out
         return out
 
     async def _wrap_untrusted(self, entry: ToolEntry, call_id: str, res: dict[str, Any],
@@ -679,8 +704,21 @@ class Gateway:
             return
         store, path = self.taint, self.taint_path
 
+        if self._seam is None:
+            from mast.taint.store import SeamJoiner
+            self._seam = SeamJoiner()   # blob pieces across results (this session only)
+        seam = self._seam
+
         def work() -> None:
             store.add(text, source=source)
+            # pieces cut across results (session-local state, mast/taint/store.py SeamJoiner):
+            # an encoded blob's pieces joined and decoded, short plain pieces paired
+            for joined in seam.feed(text):
+                store.add_decoded(joined, source=source + "+seam")
+            pairs = seam.text_pairs(text)
+            seam.remember(text)
+            if pairs:
+                store.add(pairs, source=source + "+pairs")
             if path:
                 make_private_dirs(Path(path).parent)
                 store.save(path)
@@ -982,8 +1020,10 @@ class Gateway:
 
     def _scan_error_note(self, call_id: str, tool: str, err: str) -> str:
         self.audit.write("note", call=call_id, tool=tool, note=f"indicators {err}")
-        extra = (f" (scan exceeded {self.indicators.scan_timeout:g}s: no findings for this item)"
-                 if err == "scan_timeout" else "")
+        # fail closed (pol-rev1 F4): the hook reported the unscanned part as one high finding
+        # of family "unscanned"; in quarantine mode its lines are behind handles
+        extra = (f" (scan exceeded {self.indicators.scan_timeout:g}s: unscanned part treated as high)"
+                 if err == "scan_timeout" else " (unscanned part treated as high)")
         return f"[mast] note indicators {E.header_value(err)}{extra}"
 
     def _new_handle(self, seg: str, lines: int, fams: tuple[str, ...], call_id: str, tool: str,

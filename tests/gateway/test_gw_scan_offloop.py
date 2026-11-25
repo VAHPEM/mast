@@ -34,9 +34,16 @@ def test_scan_offloop_slow_scan_does_not_stall_gateway(tmp_path):
             assert fast_t < 0.4, fast_t
             assert res["slow_t"] < 5, res["slow_t"]  # capped at 0.7 s, not minutes
             p = H.envelope_of(res["slow"])
-            assert p.text == "SLOWSCAN " + INJ and p.header["findings"] == "0"
+            # fail closed (attack-hardening-2, F4): the unscanned item is one high finding
+            assert p.text == "SLOWSCAN " + INJ and p.header["findings"] == "1"
+            assert [(f["rule"], f["family"], f["severity"]) for f in p.findings] == [
+                ("MAST-SCAN-TIMEOUT", "unscanned", "high")]
             assert any(n.startswith("[mast] note indicators scan_timeout") for n in p.notes)
-            # the killed worker is replaced: the next scan finds the injection again
+            # the killed worker is replaced: the next scan finds the injection again. Two neutral
+            # results first: the session's window (cross-result joins) would carry SLOWSCAN
+            # into the next join scan, which then times out (fail closed) like the item did
+            for _ in range(2):
+                await H.call(s, "echo", {"text": "neutral output"})
             p = H.envelope_of(await H.call(s, "echo", {"text": "again " + INJ}))
             assert p.header["findings"] == "1" and not any("indicators" in n for n in p.notes)
     anyio.run(main)
