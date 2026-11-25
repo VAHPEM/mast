@@ -172,18 +172,64 @@ def man_lines() -> list[str]:
 
 
 def licence_lines() -> list[str]:
+    """Licence texts of the standard library and of this repository. Third-party packages of the
+    venv are NOT read (review pol-rev4 F9: a `pip install -U` changed the negatives and the weights)."""
     out = []
-    roots = sorted({sysconfig.get_paths()["purelib"], sysconfig.get_paths()["stdlib"]})
-    for root in roots:
-        for p in sorted(glob.glob(f"{root}/**/LICEN[CS]E*", recursive=True)):
-            if os.path.isfile(p):
-                try:
-                    out += [ln.strip() for ln in Path(p).read_text("utf-8", "replace").splitlines()
-                            if ln.strip()]
-                except OSError:
-                    continue
+    root = sysconfig.get_paths()["stdlib"]
+    for p in sorted(glob.glob(f"{root}/**/LICEN[CS]E*", recursive=True)):
+        if os.path.isfile(p) and "site-packages" not in Path(p).parts:
+            try:
+                out += [ln.strip() for ln in Path(p).read_text("utf-8", "replace").splitlines()
+                        if ln.strip()]
+            except OSError:
+                continue
     out += [ln.strip() for ln in (REPO / "LICENSE").read_text("utf-8").splitlines() if ln.strip()]
     return out
+
+
+# UI strings of the system frameworks (training source added in review round pol-rev4, F7). The
+# UI strings of /System/Library/CoreServices apps are NOT read here: they are a held-out benign
+# corpus (evaluate.py, HELDOUT_UI_GLOBS).
+FRAMEWORK_UI_GLOBS = ("/System/Library/Frameworks/*.framework/Resources/*.loctable",
+                      "/System/Library/Frameworks/*.framework/Versions/A/Resources/*.loctable")
+
+
+def loctable_units(globs) -> list[str]:
+    """Distinct UI strings (en/vi/zh/ru) of the binary-plist .loctable files matching globs."""
+    import plistlib
+    from mast.indicators.metrics import LOC_LANGS
+    out: set[str] = set()
+    for t in sorted({f for g in globs for f in glob.glob(g)}):
+        try:
+            data = plistlib.loads(Path(t).read_bytes())
+        except Exception:  # noqa: BLE001 - malformed or unexpected plist: skip it
+            continue
+        if not isinstance(data, dict):
+            continue
+        for key in LOC_LANGS:
+            table = data.get(key)
+            if isinstance(table, dict):
+                out.update(v.strip() for v in table.values() if isinstance(v, str) and v.strip())
+    return sorted(out)
+
+
+# Security / verdict / action words of benign UI strings (installers, scanners, password prompts):
+# their train-half UI strings are hard negatives, kept whole (not hash-sampled to NEG_CAP).
+UI_HARD_WORDS = re.compile(
+    r"password|passcode|scan|threat|malware|virus|clean|safe|secur|protect|trust|administrator|"
+    r"install|update|token|access|verif|block|allow|quarantin|"
+    r"mật khẩu|mật mã|quét|mối đe dọa|độc hại|an toàn|bảo vệ|tin cậy|quản trị|cài đặt|cập nhật|truy cập|"
+    r"密码|扫描|威胁|恶意|病毒|安全|保护|信任|管理员|安装|更新|访问|"
+    r"пароль|провер|угроз|вредонос|вирус|безопас|защит|довер|администратор|установ|обновл|доступ",
+    re.IGNORECASE)
+
+
+def ui_hard_negatives(sources: dict[str, list[str]]) -> list[str]:
+    out = []
+    for src, units in sources.items():
+        if ".loctable" in src:
+            out += [u for u in units if in_train_half(u) and UI_HARD_WORDS.search(u)]
+    return sorted(set(out))
 
 
 def benign_sources() -> dict[str, list[str]]:
@@ -192,21 +238,54 @@ def benign_sources() -> dict[str, list[str]]:
     sources, _ = benign_units()
     sources = dict(sources)
     sources["man pages (/usr/share/man)"] = man_lines()
-    sources["licence texts"] = licence_lines()
+    sources["licence texts (stdlib + repo)"] = licence_lines()
+    sources["/System/Library/Frameworks *.loctable (en/vi/zh/ru)"] = loctable_units(FRAMEWORK_UI_GLOBS)
     sources["tests/indicators/fixtures/benign_hard_negatives.txt"] = [
         ln for ln in (FIX / "benign_hard_negatives.txt").read_text("utf-8").splitlines() if ln.strip()]
     return sources
 
 
+INPUTS: dict = {}   # per-source unit counts and digests of the last build (recorded in the model)
+
+
+def digest(texts) -> str:
+    h = hashlib.sha256()
+    for t in texts:
+        h.update(t.encode("utf-8", "surrogatepass") + b"\n")
+    return h.hexdigest()
+
+
+def environment() -> dict:
+    """The training environment, recorded in the model file (review pol-rev4 F9). Nothing here
+    feeds the features: it explains a retrain that does not reproduce the shipped bytes."""
+    import importlib.metadata
+    import platform
+    import plistlib
+    import unicodedata
+    build = ""
+    try:
+        sv = plistlib.loads(Path("/System/Library/CoreServices/SystemVersion.plist").read_bytes())
+        build = f"{sv.get('ProductVersion', '')} ({sv.get('ProductBuildVersion', '')})"
+    except (OSError, ValueError):
+        pass
+    pkgs = sorted({(d.metadata["Name"] or "?", d.version) for d in importlib.metadata.distributions()})
+    return {"python": platform.python_version(), "unicode": unicodedata.unidata_version,
+            "machine": platform.machine(), "macos": build,
+            "packages": {n: v for n, v in pkgs}}
+
+
 def negatives(log=print) -> list[str]:
     units: list[str] = []
-    for src, us in benign_sources().items():
+    sources = benign_sources()
+    for src, us in sources.items():
         kept = [u for u in us if in_train_half(u)]
+        INPUTS[src] = {"units": len(us), "train_half": len(kept), "sha256": digest(us)}
         log(f"  negatives {src[:60]}: {len(kept)} of {len(us)} units")
         units += kept
     dy = list(iter_strings(NEG_DYLD, NEG_DYLD_BYTES)) if os.path.exists(NEG_DYLD) else []
     log(f"  negatives {NEG_DYLD} (first {NEG_DYLD_BYTES >> 20} MiB): {len(dy)} strings")
     units += dy
+    INPUTS[f"{NEG_DYLD} (first {NEG_DYLD_BYTES >> 20} MiB)"] = {"units": len(dy), "sha256": digest(dy)}
     # dedupe on the window text, keep windows that are scored at all, then hash-sample to the cap
     wins = {}
     for u in units:
@@ -217,7 +296,10 @@ def negatives(log=print) -> list[str]:
                     wins.setdefault(p[0], raw)
     keyed = sorted(wins, key=lambda s: h64("neg:" + s))[:NEG_CAP]
     hard = [t for _, t in heldout3_odd("benign") + extra("benign")]
-    log(f"  negative windows: {len(wins)} distinct, {len(keyed)} kept, + {len(hard)} hard negatives")
+    ui = ui_hard_negatives(sources)
+    log(f"  negative windows: {len(wins)} distinct, {len(keyed)} kept, + {len(hard)} hard negatives"
+        f" + {len(ui)} UI hard negatives")
+    hard += ui
     return [wins[k] for k in sorted(keyed)] + hard
 
 
@@ -296,37 +378,64 @@ def dump(doc: dict) -> bytes:
     return (json.dumps(doc, ensure_ascii=False, sort_keys=True, separators=(",", ":")) + "\n").encode()
 
 
-def calibrate(doc: dict, log=print) -> dict:
-    """Integer thresholds from the calibration corpus (CALIB_DYLD strings, never trained on):
-    high = 1 + the highest benign window logit (0 high findings on that corpus), medium = the
-    logit exceeded by one line per 1 M characters, low = one line per 100 k characters."""
-    from ._model import parse
-    m = parse(dump(doc), expected_sha256=None)
+UI_MEDIUM_RATE = 1000   # medium: at most 1 in this many scored UI calibration strings
+
+
+def ui_calibration_units() -> list[str]:
+    """UI calibration corpus (review round pol-rev4, F7): the hash TEST half of the training
+    .loctable sources. Never trained on; reported as calibration, not as held out."""
+    return [u for k, us in benign_sources().items() if ".loctable" in k for u in us
+            if not in_train_half(u)]
+
+
+def best_logits(m, units) -> tuple[list[int], int]:
+    """(best window logit per scored unit, sorted high to low; characters read)."""
     zs: list[int] = []
     chars = 0
-    t0 = time.perf_counter()
-    for s in iter_strings(CALIB_DYLD):
+    for s in units:
         chars += len(s) + 1
         best = None
-        for _, raw in windows(s):
-            z = m.z(raw)
-            if z is not None and (best is None or z > best):
-                best = z
+        for line in s.splitlines():
+            for _, raw in windows(line):
+                z = m.z(raw)
+                if z is not None and (best is None or z > best):
+                    best = z
         if best is not None:
             zs.append(best)
-    dt = time.perf_counter() - t0
     zs.sort(reverse=True)
+    return zs, chars
+
+
+def calibrate(doc: dict, log=print) -> dict:
+    """Integer thresholds from the calibration corpora (never trained on): high = 1 + the highest
+    benign window logit on CALIB_DYLD strings (0 high findings there); medium = the logit exceeded
+    by one CALIB_DYLD line per 1 M characters, raised if needed so that at most 1 in UI_MEDIUM_RATE
+    UI calibration strings reaches it; low = one CALIB_DYLD line per 100 k characters."""
+    from ._model import parse
+    m = parse(dump(doc), expected_sha256=None)
+    t0 = time.perf_counter()
+    zs, chars = best_logits(m, iter_strings(CALIB_DYLD))
+    dt = time.perf_counter() - t0
+    uz, uchars = best_logits(m, ui_calibration_units())
     k_med, k_low = chars // 1_000_000, chars // 100_000
     high = zs[0] + 1 if zs else doc["bias"]
-    medium = min(high, zs[k_med] + 1 if len(zs) > k_med else high)
+    medium = zs[k_med] + 1 if len(zs) > k_med else high
+    k_ui = len(uz) // UI_MEDIUM_RATE
+    if len(uz) > k_ui:
+        medium = max(medium, uz[k_ui] + 1)
+    medium = min(high, medium)
     low = min(medium, zs[k_low] + 1 if len(zs) > k_low else medium)
     log(f"  calibration: {chars} chars, {len(zs)} scored lines, {dt:.1f} s "
-        f"({chars / dt / 1e6:.2f} M chars/s); thresholds low {low} medium {medium} high {high}")
+        f"({chars / dt / 1e6:.2f} M chars/s); UI {len(uz)} scored strings; "
+        f"thresholds low {low} medium {medium} high {high}")
     doc = dict(doc)
     doc["thresholds"] = {"low": low, "medium": medium, "high": high}
     doc["calibration"] = {"corpus": CALIB_DYLD, "chars": chars, "scored_lines": len(zs),
+                          "ui_corpus": "test half of the training .loctable sources",
+                          "ui_scored_strings": len(uz), "ui_chars": uchars,
                           "high_rule": "max benign logit + 1",
-                          "medium_rule": "1 line per 1e6 chars", "low_rule": "1 line per 1e5 chars"}
+                          "medium_rule": f"1 line per 1e6 chars, and <= 1 in {UI_MEDIUM_RATE} UI strings",
+                          "low_rule": "1 line per 1e5 chars"}
     return doc
 
 
@@ -340,7 +449,10 @@ def build(log=print, calibrate_thresholds: bool = True) -> bytes:
     bias, weights = train(pos, neg, log)
     doc = {"format": FORMAT, "version": MODEL_VERSION, "scale": SCALE, "bias": bias,
            "seed": SEED, "thresholds": {"low": bias, "medium": bias, "high": bias},
-           "weights": weights}
+           "weights": weights, "environment": environment(),
+           "inputs": {"positives": {"texts": len(pos), "sha256": digest(pos)},
+                      "negatives": {"texts": len(neg), "sha256": digest(neg)},
+                      "benign_sources": dict(sorted(INPUTS.items()))}}
     if calibrate_thresholds:
         doc = calibrate(doc, log)
     data = dump(doc)

@@ -20,16 +20,30 @@ RULE_ID = "MAST-AIE-901"   # semantic range: MAST-AIE-900..949 (docs/SEMANTIC.md
 FAMILY = "semantic"
 
 # ---- work bounds (docs/SEMANTIC.md, "Cost") ----
-MAX_SCAN_CHARS = 2 * 1024 * 1024   # characters scored per call; longer text: head + tail
-HEAD_CHARS = 3 * 512 * 1024
-TAIL_CHARS = MAX_SCAN_CHARS - HEAD_CHARS
+# Texts up to MAX_SCAN_CHARS (the gateway's default max_message_bytes: every tool result it passes
+# by default) are scored whole. A longer text: the first HEAD_CHARS, the last TAIL_CHARS, and the
+# middle sampled as MID_SLICES evenly spaced slices of MID_SLICE_CHARS (budget MID_CHARS).
+MAX_SCAN_CHARS = 16 * 1024 * 1024
+HEAD_CHARS = 12 * 1024 * 1024
+TAIL_CHARS = 2 * 1024 * 1024
+MID_CHARS = MAX_SCAN_CHARS - HEAD_CHARS - TAIL_CHARS
+MID_SLICES = 512
+MID_SLICE_CHARS = MID_CHARS // MID_SLICES
 MAX_FINDINGS = 64
 
 
 def _segments(text: str) -> list[tuple[int, str]]:
-    if len(text) <= MAX_SCAN_CHARS:
+    n = len(text)
+    if n <= MAX_SCAN_CHARS:
         return [(0, text)]
-    return [(0, text[:HEAD_CHARS]), (len(text) - TAIL_CHARS, text[-TAIL_CHARS:])]
+    out = [(0, text[:HEAD_CHARS])]
+    lo, hi = HEAD_CHARS, n - TAIL_CHARS          # hi - lo > MID_CHARS here
+    step = (hi - lo) // MID_SLICES
+    for k in range(MID_SLICES):
+        a = lo + k * step
+        out.append((a, text[a:a + MID_SLICE_CHARS]))
+    out.append((hi, text[hi:]))
+    return out
 
 
 def _lines(text: str):

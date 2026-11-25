@@ -5,6 +5,7 @@ Slow (minutes: string extraction from system files, pure-Python training, calibr
 `-m slow` on the Mac. The fast test checks the trainer's fixed parameters instead."""
 
 import hashlib
+import json
 import sys
 
 import pytest
@@ -24,6 +25,13 @@ def test_sem_retrain_reproduces_shipped_weights(tmp_path):
     out = tmp_path / "model.json"
     assert train.main(["--out", str(out)]) == 0
     data = out.read_bytes()
+    new, shipped = json.loads(data), json.loads(MODEL_FILE.read_bytes())
+    if new["environment"] != shipped["environment"]:
+        # another venv / Python / macOS build: the recorded environment says why the bytes
+        # differ (review pol-rev4 F9); inputs, weights and thresholds must still match
+        new.pop("environment"), shipped.pop("environment")
+        assert new == shipped
+        return
     assert hashlib.sha256(data).hexdigest() == MODEL_SHA256
     assert data == MODEL_FILE.read_bytes()
 
