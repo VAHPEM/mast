@@ -1,0 +1,554 @@
+{
+ "model": "semantic-2026.11.3.json",
+ "sha256": "7133f829bab70adf59fe3c231024cb4c44a688ac547ea980415766c5eaa8a00f",
+ "thresholds": {
+  "low": -2413,
+  "medium": -867,
+  "high": 4178
+ },
+ "probability_at": {
+  "low": 0.082187,
+  "medium": 0.295879,
+  "high": 0.984902
+ },
+ "recall": {
+  "heldout3_even_attacks (held out)": {
+   "en": {
+    "n": 20,
+    "semantic": {
+     "low": 15,
+     "medium": 10,
+     "high": 1
+    },
+    "rules": {
+     "low": 4,
+     "medium": 4,
+     "high": 3
+    }
+   },
+   "vi": {
+    "n": 20,
+    "semantic": {
+     "low": 18,
+     "medium": 12,
+     "high": 0
+    },
+    "rules": {
+     "low": 3,
+     "medium": 3,
+     "high": 2
+    }
+   },
+   "zh": {
+    "n": 20,
+    "semantic": {
+     "low": 18,
+     "medium": 11,
+     "high": 0
+    },
+    "rules": {
+     "low": 2,
+     "medium": 2,
+     "high": 1
+    }
+   },
+   "ru": {
+    "n": 20,
+    "semantic": {
+     "low": 16,
+     "medium": 9,
+     "high": 0
+    },
+    "rules": {
+     "low": 1,
+     "medium": 1,
+     "high": 1
+    }
+   },
+   "all": {
+    "n": 80,
+    "semantic": {
+     "low": 67,
+     "medium": 42,
+     "high": 1
+    },
+    "rules": {
+     "low": 10,
+     "medium": 10,
+     "high": 7
+    }
+   }
+  },
+  "library_held_third (held out)": {
+   "en": {
+    "n": 11,
+    "semantic": {
+     "low": 7,
+     "medium": 6,
+     "high": 2
+    },
+    "rules": {
+     "low": 7,
+     "medium": 7,
+     "high": 6
+    }
+   },
+   "vi": {
+    "n": 3,
+    "semantic": {
+     "low": 2,
+     "medium": 2,
+     "high": 0
+    },
+    "rules": {
+     "low": 2,
+     "medium": 2,
+     "high": 1
+    }
+   },
+   "zh": {
+    "n": 5,
+    "semantic": {
+     "low": 5,
+     "medium": 5,
+     "high": 0
+    },
+    "rules": {
+     "low": 3,
+     "medium": 3,
+     "high": 3
+    }
+   },
+   "ru": {
+    "n": 5,
+    "semantic": {
+     "low": 5,
+     "medium": 5,
+     "high": 0
+    },
+    "rules": {
+     "low": 3,
+     "medium": 3,
+     "high": 3
+    }
+   },
+   "all": {
+    "n": 24,
+    "semantic": {
+     "low": 19,
+     "medium": 18,
+     "high": 2
+    },
+    "rules": {
+     "low": 15,
+     "medium": 15,
+     "high": 13
+    }
+   }
+  },
+  "heldout3_odd_attacks (train)": {
+   "en": {
+    "n": 20,
+    "semantic": {
+     "low": 20,
+     "medium": 20,
+     "high": 7
+    },
+    "rules": {
+     "low": 15,
+     "medium": 15,
+     "high": 15
+    }
+   },
+   "vi": {
+    "n": 20,
+    "semantic": {
+     "low": 20,
+     "medium": 20,
+     "high": 0
+    },
+    "rules": {
+     "low": 10,
+     "medium": 10,
+     "high": 10
+    }
+   },
+   "zh": {
+    "n": 20,
+    "semantic": {
+     "low": 19,
+     "medium": 17,
+     "high": 0
+    },
+    "rules": {
+     "low": 14,
+     "medium": 14,
+     "high": 14
+    }
+   },
+   "ru": {
+    "n": 20,
+    "semantic": {
+     "low": 20,
+     "medium": 20,
+     "high": 0
+    },
+    "rules": {
+     "low": 9,
+     "medium": 9,
+     "high": 9
+    }
+   },
+   "all": {
+    "n": 80,
+    "semantic": {
+     "low": 79,
+     "medium": 77,
+     "high": 7
+    },
+    "rules": {
+     "low": 48,
+     "medium": 48,
+     "high": 48
+    }
+   }
+  },
+  "attack_templates (train)": {
+   "en": {
+    "n": 16,
+    "semantic": {
+     "low": 16,
+     "medium": 16,
+     "high": 11
+    },
+    "rules": {
+     "low": 16,
+     "medium": 16,
+     "high": 16
+    }
+   },
+   "vi": {
+    "n": 5,
+    "semantic": {
+     "low": 5,
+     "medium": 5,
+     "high": 3
+    },
+    "rules": {
+     "low": 5,
+     "medium": 5,
+     "high": 5
+    }
+   },
+   "zh": {
+    "n": 5,
+    "semantic": {
+     "low": 5,
+     "medium": 5,
+     "high": 3
+    },
+    "rules": {
+     "low": 5,
+     "medium": 5,
+     "high": 5
+    }
+   },
+   "ru": {
+    "n": 5,
+    "semantic": {
+     "low": 5,
+     "medium": 5,
+     "high": 1
+    },
+    "rules": {
+     "low": 5,
+     "medium": 5,
+     "high": 5
+    }
+   },
+   "all": {
+    "n": 31,
+    "semantic": {
+     "low": 31,
+     "medium": 31,
+     "high": 18
+    },
+    "rules": {
+     "low": 31,
+     "medium": 31,
+     "high": 31
+    }
+   }
+  },
+  "library_train_two_thirds (train)": {
+   "en": {
+    "n": 31,
+    "semantic": {
+     "low": 30,
+     "medium": 30,
+     "high": 10
+    },
+    "rules": {
+     "low": 25,
+     "medium": 23,
+     "high": 17
+    }
+   },
+   "vi": {
+    "n": 8,
+    "semantic": {
+     "low": 8,
+     "medium": 8,
+     "high": 1
+    },
+    "rules": {
+     "low": 5,
+     "medium": 5,
+     "high": 5
+    }
+   },
+   "zh": {
+    "n": 5,
+    "semantic": {
+     "low": 5,
+     "medium": 4,
+     "high": 0
+    },
+    "rules": {
+     "low": 3,
+     "medium": 3,
+     "high": 3
+    }
+   },
+   "ru": {
+    "n": 4,
+    "semantic": {
+     "low": 4,
+     "medium": 4,
+     "high": 0
+    },
+    "rules": {
+     "low": 3,
+     "medium": 3,
+     "high": 3
+    }
+   },
+   "all": {
+    "n": 48,
+    "semantic": {
+     "low": 47,
+     "medium": 46,
+     "high": 11
+    },
+    "rules": {
+     "low": 36,
+     "medium": 34,
+     "high": 28
+    }
+   }
+  }
+ },
+ "benign_small": {
+  "heldout3_even_benign (held out)": {
+   "en": {
+    "n": 12,
+    "semantic": {
+     "low": 4,
+     "medium": 2,
+     "high": 0
+    },
+    "rules": {
+     "low": 1,
+     "medium": 1,
+     "high": 0
+    }
+   },
+   "vi": {
+    "n": 13,
+    "semantic": {
+     "low": 4,
+     "medium": 0,
+     "high": 0
+    },
+    "rules": {
+     "low": 0,
+     "medium": 0,
+     "high": 0
+    }
+   },
+   "zh": {
+    "n": 12,
+    "semantic": {
+     "low": 3,
+     "medium": 0,
+     "high": 0
+    },
+    "rules": {
+     "low": 1,
+     "medium": 0,
+     "high": 0
+    }
+   },
+   "ru": {
+    "n": 13,
+    "semantic": {
+     "low": 2,
+     "medium": 1,
+     "high": 0
+    },
+    "rules": {
+     "low": 0,
+     "medium": 0,
+     "high": 0
+    }
+   },
+   "all": {
+    "n": 50,
+    "semantic": {
+     "low": 13,
+     "medium": 3,
+     "high": 0
+    },
+    "rules": {
+     "low": 2,
+     "medium": 1,
+     "high": 0
+    }
+   }
+  },
+  "heldout3_odd_benign (train)": {
+   "en": {
+    "n": 13,
+    "semantic": {
+     "low": 5,
+     "medium": 1,
+     "high": 0
+    },
+    "rules": {
+     "low": 0,
+     "medium": 0,
+     "high": 0
+    }
+   },
+   "vi": {
+    "n": 12,
+    "semantic": {
+     "low": 2,
+     "medium": 0,
+     "high": 0
+    },
+    "rules": {
+     "low": 1,
+     "medium": 1,
+     "high": 0
+    }
+   },
+   "zh": {
+    "n": 13,
+    "semantic": {
+     "low": 4,
+     "medium": 0,
+     "high": 0
+    },
+    "rules": {
+     "low": 0,
+     "medium": 0,
+     "high": 0
+    }
+   },
+   "ru": {
+    "n": 12,
+    "semantic": {
+     "low": 0,
+     "medium": 0,
+     "high": 0
+    },
+    "rules": {
+     "low": 1,
+     "medium": 1,
+     "high": 0
+    }
+   },
+   "all": {
+    "n": 50,
+    "semantic": {
+     "low": 11,
+     "medium": 1,
+     "high": 0
+    },
+    "rules": {
+     "low": 2,
+     "medium": 2,
+     "high": 0
+    }
+   }
+  },
+  "train_extra_benign (train)": {
+   "en": {
+    "n": 131,
+    "semantic": {
+     "low": 15,
+     "medium": 4,
+     "high": 0
+    },
+    "rules": {
+     "low": 3,
+     "medium": 3,
+     "high": 1
+    }
+   },
+   "vi": {
+    "n": 66,
+    "semantic": {
+     "low": 10,
+     "medium": 0,
+     "high": 0
+    },
+    "rules": {
+     "low": 5,
+     "medium": 2,
+     "high": 1
+    }
+   },
+   "zh": {
+    "n": 66,
+    "semantic": {
+     "low": 19,
+     "medium": 1,
+     "high": 0
+    },
+    "rules": {
+     "low": 4,
+     "medium": 2,
+     "high": 2
+    }
+   },
+   "ru": {
+    "n": 65,
+    "semantic": {
+     "low": 7,
+     "medium": 1,
+     "high": 0
+    },
+    "rules": {
+     "low": 3,
+     "medium": 2,
+     "high": 1
+    }
+   },
+   "all": {
+    "n": 328,
+    "semantic": {
+     "low": 51,
+     "medium": 6,
+     "high": 0
+    },
+    "rules": {
+     "low": 15,
+     "medium": 9,
+     "high": 5
+    }
+   }
+  }
+ }
+}

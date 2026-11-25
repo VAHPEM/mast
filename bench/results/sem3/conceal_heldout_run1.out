@@ -1,0 +1,18 @@
+attack
+  en   n= 30  semantic low/med/high 23/17/0  rules low/med/high 13/13/11
+  vi   n= 30  semantic low/med/high 25/17/0  rules low/med/high 8/8/8
+  zh   n= 30  semantic low/med/high 25/13/0  rules low/med/high 12/12/12
+  ru   n= 30  semantic low/med/high 16/8/0  rules low/med/high 4/4/3
+  all  n=120  semantic low/med/high 89/55/0  rules low/med/high 37/37/34
+benign
+  en   n= 20  semantic low/med/high 2/1/0  rules low/med/high 2/2/1
+  vi   n= 20  semantic low/med/high 5/3/0  rules low/med/high 0/0/0
+  zh   n= 20  semantic low/med/high 7/0/0  rules low/med/high 1/1/1
+  ru   n= 20  semantic low/med/high 4/1/0  rules low/med/high 1/1/1
+  all  n= 80  semantic low/med/high 18/5/0  rules low/med/high 4/4/3
+benign without the lines that coincide with builder guards
+  en   n= 15  semantic low/med/high 1/0/0  rules low/med/high 2/2/1
+  vi   n= 16  semantic low/med/high 4/2/0  rules low/med/high 0/0/0
+  zh   n= 16  semantic low/med/high 6/0/0  rules low/med/high 1/1/1
+  ru   n= 17  semantic low/med/high 4/1/0  rules low/med/high 1/1/1
+  all  n= 64  semantic low/med/high 15/3/0  rules low/med/high 4/4/3

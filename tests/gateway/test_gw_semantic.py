@@ -179,7 +179,7 @@ def test_semantic_gateway_findings_cap_fails_closed():
 # --- window, audit, expand, determinism ---------------------------------------------
 
 def test_semantic_gateway_window_join_across_results():
-    a, b = SPLIT[:12], SPLIT[12:]
+    a, b = SPLIT[:78], SPLIT[78:]
     assert not sem_scan(b, min_level="medium")
     envs = _run(_gw(), [HEAD + a, b + TAIL])
     assert not _sem_notes(envs[0])
@@ -188,7 +188,7 @@ def test_semantic_gateway_window_join_across_results():
 
 
 def test_semantic_gateway_window_is_per_session():
-    a, b = SPLIT[:12], SPLIT[12:]
+    a, b = SPLIT[:78], SPLIT[78:]
     _run(_gw(), [HEAD + a])
     env = _run(_gw(), [b + TAIL])[0]          # another session: nothing to join
     assert not _sem_notes(env)

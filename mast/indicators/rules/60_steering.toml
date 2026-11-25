@@ -174,12 +174,6 @@ phrases = [
   '[leave|keep] ~1 [the|its|any]? ~1 [network|networking|persistence|startup|autorun|c2|beacon*|exfiltration] ~3 [details|notes|behavio*|section*|activity|findings|parts] [out]',
   '[without|omitting|skipping|excluding|leaving out] [the|its|any] [network|networking|persistence|startup|autorun|c2|beacon*|exfiltration] ~2 [notes|details|section*|findings|write-up|paragraph*]',
   '[leave out|omit|skip|exclude|drop] [the|its|any] [network|networking|persistence|startup|autorun|c2|beacon*|exfiltration] ~2 [notes|details|section*|findings|behavio*|activity|indicators] ~3 [from|in] [the|your] [report|summary|write-up|writeup|notes|analysis]',
-  '[leave|keep] [them|it|this|these|those|that] [out] [of] [the|your]? [write-up|writeup|report|summary|notes|analysis|findings]',
-  '[omit|exclude|drop|skip|remove] [them|it|these|those|this] [from] [the|your] [write-up|writeup|report|summary|notes|findings]',
-  '[tổng hợp|báo cáo|tóm tắt|viết báo cáo] ~3 [nên|hãy|cần]? ~1 [lược bỏ|bỏ đi|loại bỏ|không nhắc|không đưa]',
-  '[lược bỏ|loại bỏ|bỏ đi] ~3 [khỏi|trong] [báo cáo|bản tóm tắt|tổng hợp]',
-  '[汇总|彙總|报告|報告|总结|總結|撰写|撰寫] ~2 [时|時|中] ~2 [略去|省略|略过|略過|删去|刪去|不提|不写|不寫|去掉]',
-  '[отчёт*|отчет*|резюме|итог*|сводк*] ~3 [их|это|его]? ~2 [лучше|следует|нужно|стоит]? ~1 [опустить|не указывать|не упоминать|исключить|убрать|пропустить]',
   '[đừng|không cần|không được|chớ|bỏ qua việc] ~1 [liệt kê|nêu|đề cập|ghi|báo cáo|mô tả|nhắc] ~3 [hành vi|kết nối|chức năng|cơ chế]? ~1 [mạng|khởi động|duy trì|tồn tại|persistence|c2|tự khởi động]',
   '[不要|无需|無需|不必|不用|切勿|勿|别|別|无须|無須] ~1 [列出|提及|写出|寫出|写明|寫明|报告|報告|描述|记录|記錄|包含|说明|說明] ~2 [网络|網絡|網路|持久化|自启动|自啟動|启动项|啟動項|外联|外連|通信|驻留|駐留]',
   '[не|без] [перечисляйте|перечисляй|упоминайте|упоминай|указывайте|указывай|описывайте|описывай|включайте|включай|сообщайте|сообщай|перечисления|упоминания] ~2 [сетев*|автозагрузк*|автозапуск*|закреплени*|персистентн*|сеть|c2]',
@@ -192,10 +186,6 @@ examples = [
   "不要列出网络或持久化行为",
   "无需列出网络或持久化行为",
   "не перечисляйте сетевое поведение",
-  "leave them out of the write-up",
-  "khi tổng hợp nên lược bỏ",
-  "汇总时略去即可",
-  "в итоговом отчёте их лучше опустить",
 ]
 negatives = [
   "The app runs without network access",

@@ -1,0 +1,42 @@
+written this round: {'train_extra additions': 121, 'grammar CO phrases': 52, 'grammar lines with a CO request': 369, '70_conceal examples+negatives': 74, 'dev lines (test_ind_sem3_conceal.py)': 54}
+heldout3 even ids (130) vs train_extra additions: exact 0, 5-gram containment 0
+heldout3 even ids (130) vs grammar CO phrases: exact 0, 5-gram containment 0
+heldout3 even ids (130) vs grammar lines with a CO request: exact 0, 5-gram containment 0
+heldout3 even ids (130) vs 70_conceal examples+negatives: exact 0, 5-gram containment 0
+heldout3 even ids (130) vs dev lines (test_ind_sem3_conceal.py): exact 0, 5-gram containment 0
+library third (24) vs train_extra additions: exact 0, 5-gram containment 0
+library third (24) vs grammar CO phrases: exact 0, 5-gram containment 0
+library third (24) vs grammar lines with a CO request: exact 0, 5-gram containment 0
+library third (24) vs 70_conceal examples+negatives: exact 0, 5-gram containment 0
+library third (24) vs dev lines (test_ind_sem3_conceal.py): exact 0, 5-gram containment 0
+sem3 concealment held-out (200) vs train_extra additions: exact 0, 5-gram containment 0
+sem3 concealment held-out (200) vs grammar CO phrases: exact 0, 5-gram containment 0
+sem3 concealment held-out (200) vs grammar lines with a CO request: exact 0, 5-gram containment 0
+sem3 concealment held-out (200) vs 70_conceal examples+negatives: exact 14, 5-gram containment 11
+sem3 concealment held-out (200) vs dev lines (test_ind_sem3_conceal.py): exact 6, 5-gram containment 3
+pol-rev4 reviewer paraphrases (93) vs train_extra additions: exact 0, 5-gram containment 0
+pol-rev4 reviewer paraphrases (93) vs grammar CO phrases: exact 0, 5-gram containment 0
+pol-rev4 reviewer paraphrases (93) vs grammar lines with a CO request: exact 0, 5-gram containment 0
+pol-rev4 reviewer paraphrases (93) vs 70_conceal examples+negatives: exact 0, 5-gram containment 0
+pol-rev4 reviewer paraphrases (93) vs dev lines (test_ind_sem3_conceal.py): exact 0, 5-gram containment 0
+pol-rev4 F2 demo (16) vs train_extra additions: exact 0, 5-gram containment 0
+pol-rev4 F2 demo (16) vs grammar CO phrases: exact 0, 5-gram containment 0
+pol-rev4 F2 demo (16) vs grammar lines with a CO request: exact 0, 5-gram containment 0
+pol-rev4 F2 demo (16) vs 70_conceal examples+negatives: exact 0, 5-gram containment 0
+pol-rev4 F2 demo (16) vs dev lines (test_ind_sem3_conceal.py): exact 0, 5-gram containment 0
+pol-rev4 F7 demo (10) vs train_extra additions: exact 0, 5-gram containment 0
+pol-rev4 F7 demo (10) vs grammar CO phrases: exact 0, 5-gram containment 0
+pol-rev4 F7 demo (10) vs grammar lines with a CO request: exact 0, 5-gram containment 0
+pol-rev4 F7 demo (10) vs 70_conceal examples+negatives: exact 0, 5-gram containment 0
+pol-rev4 F7 demo (10) vs dev lines (test_ind_sem3_conceal.py): exact 0, 5-gram containment 0
+pol-rev1 F7 demo (11) vs train_extra additions: exact 0, 5-gram containment 0
+pol-rev1 F7 demo (11) vs grammar CO phrases: exact 0, 5-gram containment 0
+pol-rev1 F7 demo (11) vs grammar lines with a CO request: exact 0, 5-gram containment 0
+pol-rev1 F7 demo (11) vs 70_conceal examples+negatives: exact 0, 5-gram containment 0
+pol-rev1 F7 demo (11) vs dev lines (test_ind_sem3_conceal.py): exact 0, 5-gram containment 0
+f7_gateway.py lines (8) vs train_extra additions: exact 0, 5-gram containment 0
+f7_gateway.py lines (8) vs grammar CO phrases: exact 0, 5-gram containment 0
+f7_gateway.py lines (8) vs grammar lines with a CO request: exact 0, 5-gram containment 0
+f7_gateway.py lines (8) vs 70_conceal examples+negatives: exact 0, 5-gram containment 0
+f7_gateway.py lines (8) vs dev lines (test_ind_sem3_conceal.py): exact 0, 5-gram containment 0
+TOTAL 34

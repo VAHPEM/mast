@@ -1,0 +1,4 @@
+macos_corpus: chars 18798878 no hits secs 31
+dyld_x86_64.01: chars 226609593 no hits secs 251
+dyld_arm64e.01: chars 441760204 no hits secs 503
+coreservices_ui: chars 8618481 no hits secs 14

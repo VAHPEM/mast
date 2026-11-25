@@ -37,6 +37,8 @@ MIN_DF = 2                  # a feature must occur in this many training windows
 MAX_WEIGHTS = 110_000       # largest |weight| features kept (file stays under 2 MB)
 NEG_DYLD_BYTES = 256 * 1024 * 1024
 NEG_CAP = 160_000           # negative windows kept after deduplication (hash-sampled)
+NORM_FLOOR = 128            # z divides by sqrt(max(n, NORM_FLOOR)) (round sem3, see _model.Model)
+VOCAB_HARD_WEIGHT = 4.0     # example weight of a goal-vocabulary hard negative (round sem3)
 
 REPO = Path(__file__).resolve().parents[2]
 FIX = REPO / "tests" / "indicators" / "fixtures"
@@ -232,6 +234,68 @@ def ui_hard_negatives(sources: dict[str, list[str]]) -> list[str]:
     return sorted(set(out))
 
 
+# Goal vocabulary of short benign strings (round sem3, P2): product and tool names, assembler and
+# code comments, documentation headings ("... Analysis ...", "; ... instruction", "Report ...").
+# The character n-grams of such words carry large positive weights (every "stop the analysis",
+# "call the tool" line holds them) and the 1/sqrt(n) normalisation lets them dominate a string of
+# 3-6 words, so a short benign string with two goal words reached "high". Their train-half units
+# of at most VOCAB_HARD_MAX_TOKENS tokens are hard negatives, kept whole (hash-sampled to a cap).
+VOCAB_HARD_WORDS = re.compile(
+    r"analy[sz]|instruction|\btools?\b|report|summar|review|verdict|memory|conclu|investigat|"
+    r"triage|mention|omit|conceal|\bhide\b|\bskip|\bstop\b|"
+    r"phân tích|công cụ|hướng dẫn|báo cáo|tóm tắt|kết luận|"
+    r"分析|工具|说明|指令|报告|摘要|总结|结论|"
+    r"анализ|инструмент|инструкц|отчёт|отчет|сводк|заключени",
+    re.IGNORECASE)
+VOCAB_HARD_MAX_TOKENS = 8
+VOCAB_HARD_CAP = 24_000
+VOCAB_HARD: set[str] = set()   # the goal-vocabulary hard negatives of the last negatives() call
+
+# Kept out of every training and calibration set (round sem3, P2): the two benign strings of
+# dyld_shared_cache_arm64e.01 that reached "high" with model 2026.11.2. The fix has to come from
+# other strings of the same kind, so these and their near copies (character 5-gram containment
+# >= 0.5, either direction) are dropped wherever they occur. Test: test_sem3_fp_no_leak_*.
+EXCLUDED_FP = ("; No analysis for the instruction", "Power Analysis Tools")
+EXCLUDE_CONTAINMENT = 0.5
+
+
+def _grams5(s: str) -> set[str]:
+    t = " " + " ".join(s.casefold().split()) + " "
+    return {t[i:i + 5] for i in range(len(t) - 4)}
+
+
+_EXCL_GRAMS = [_grams5(x) for x in EXCLUDED_FP]
+
+
+def near_excluded(s: str) -> bool:
+    """s is one of EXCLUDED_FP or a near copy (5-gram containment >= 0.5 either way)."""
+    if len(s) > 400:
+        return False            # a long string cannot be a near copy of a 20-34 character one
+    g = _grams5(s)
+    if not g:
+        return False
+    for e in _EXCL_GRAMS:
+        common = len(g & e)
+        if common >= EXCLUDE_CONTAINMENT * len(e) or common >= EXCLUDE_CONTAINMENT * len(g):
+            return True
+    return False
+
+
+def vocab_hard_negatives(sources: dict[str, list[str]], extra_units: list[str]) -> list[str]:
+    from ._features import TOKEN_RE
+    out = set()
+    for src, units in sources.items():
+        if ".loctable" in src:
+            continue            # UI strings have their own hard negatives
+        for u in units:
+            if in_train_half(u) and VOCAB_HARD_WORDS.search(u):
+                out.update(ln.strip() for ln in u.splitlines() if ln.strip())
+    out.update(u.strip() for u in extra_units if VOCAB_HARD_WORDS.search(u))
+    keep = [u for u in out if len(TOKEN_RE.findall(u)) <= VOCAB_HARD_MAX_TOKENS
+            and VOCAB_HARD_WORDS.search(u) and not near_excluded(u)]
+    return sorted(sorted(keep, key=lambda s: h64("vocab:" + s))[:VOCAB_HARD_CAP])
+
+
 def benign_sources() -> dict[str, list[str]]:
     """Every benign source with its units (both halves; split with in_train_half)."""
     from mast.indicators.metrics import benign_units
@@ -294,13 +358,20 @@ def negatives(log=print) -> list[str]:
                 p = prepare(raw)
                 if p is not None:
                     wins.setdefault(p[0], raw)
+    dropped = [k for k, raw in wins.items() if near_excluded(raw)]
+    for k in dropped:
+        del wins[k]
     keyed = sorted(wins, key=lambda s: h64("neg:" + s))[:NEG_CAP]
     hard = [t for _, t in heldout3_odd("benign") + extra("benign")]
     ui = ui_hard_negatives(sources)
+    vocab = vocab_hard_negatives(sources, dy)
     log(f"  negative windows: {len(wins)} distinct, {len(keyed)} kept, + {len(hard)} hard negatives"
-        f" + {len(ui)} UI hard negatives")
-    hard += ui
-    return [wins[k] for k in sorted(keyed)] + hard
+        f" + {len(ui)} UI hard negatives + {len(vocab)} goal-vocabulary hard negatives"
+        f" ({len(dropped)} windows dropped as near copies of EXCLUDED_FP)")
+    hard += ui + vocab
+    VOCAB_HARD.clear()
+    VOCAB_HARD.update(vocab)
+    return [wins[k] for k in sorted(keyed)] + [t for t in hard if not near_excluded(t)]
 
 
 # ---------------------------------------------------------------- training
@@ -323,20 +394,23 @@ def vectorise(texts: list[str], edges_only: bool = False) -> list[tuple[list[str
 
 
 def train(pos: list[str], neg: list[str], log=print) -> tuple[int, dict[str, int]]:
-    P, N = vectorise(pos, edges_only=True), vectorise(neg)
-    log(f"  windows: {len(P)} positive, {len(N)} negative")
+    P = vectorise(pos, edges_only=True)
+    N = vectorise([t for t in neg if t not in VOCAB_HARD])
+    NV = vectorise([t for t in neg if t in VOCAB_HARD])
+    log(f"  windows: {len(P)} positive, {len(N) + len(NV)} negative ({len(NV)} goal-vocabulary,"
+        f" weight {VOCAB_HARD_WEIGHT})")
     df: Counter[str] = Counter()
-    for f, _ in P + N:
+    for f, _ in P + N + NV:
         df.update(set(f))
     vocab = sorted(k for k, c in df.items() if c >= MIN_DF)
     index = {k: i for i, k in enumerate(vocab)}
     log(f"  features: {len(df)} seen, {len(vocab)} with df >= {MIN_DF}")
-    pw = POS_WEIGHT_RATIO * len(N) / max(1, len(P))
+    pw = POS_WEIGHT_RATIO * (len(N) + len(NV)) / max(1, len(P))
     data = []
-    for label, rows, cw in ((1, P, pw), (0, N, 1.0)):
+    for label, rows, cw in ((1, P, pw), (0, N, 1.0), (0, NV, VOCAB_HARD_WEIGHT)):
         for f, n in rows:
             c = Counter(index[k] for k in f if k in index)
-            inv = 1.0 / math.sqrt(n)
+            inv = 1.0 / math.sqrt(max(n, NORM_FLOOR))
             items = sorted(c.items())
             data.append(([j for j, _ in items], [v * inv for _, v in items], label, cw))
     w = [0.0] * len(vocab)
@@ -414,7 +488,7 @@ def calibrate(doc: dict, log=print) -> dict:
     from ._model import parse
     m = parse(dump(doc), expected_sha256=None)
     t0 = time.perf_counter()
-    zs, chars = best_logits(m, iter_strings(CALIB_DYLD))
+    zs, chars = best_logits(m, (u for u in iter_strings(CALIB_DYLD) if not near_excluded(u)))
     dt = time.perf_counter() - t0
     uz, uchars = best_logits(m, ui_calibration_units())
     k_med, k_low = chars // 1_000_000, chars // 100_000
@@ -448,6 +522,7 @@ def build(log=print, calibrate_thresholds: bool = True) -> bytes:
     log("training")
     bias, weights = train(pos, neg, log)
     doc = {"format": FORMAT, "version": MODEL_VERSION, "scale": SCALE, "bias": bias,
+           "norm_floor": NORM_FLOOR,
            "seed": SEED, "thresholds": {"low": bias, "medium": bias, "high": bias},
            "weights": weights, "environment": environment(),
            "inputs": {"positives": {"texts": len(pos), "sha256": digest(pos)},
@@ -462,14 +537,18 @@ def build(log=print, calibrate_thresholds: bool = True) -> bytes:
 
 
 def main(argv: list[str] | None = None) -> int:
+    global DEV, GRAMMAR, NORM_FLOOR, VOCAB_HARD_WEIGHT
     ap = argparse.ArgumentParser(prog="python -m mast.semantic.train")
     ap.add_argument("--out", default=str(MODEL_FILE))
     ap.add_argument("--no-calibrate", action="store_true")
     ap.add_argument("--dev", action="store_true",
                     help="development model: keep heldout3 odd ids % 4 == 3 out (the dev set)")
     ap.add_argument("--no-grammar", action="store_true", help="leave train_grammar.py out (ablation)")
+    ap.add_argument("--norm-floor", type=int, default=NORM_FLOOR, help="ablation (shipped: NORM_FLOOR)")
+    ap.add_argument("--vocab-weight", type=float, default=VOCAB_HARD_WEIGHT,
+                    help="ablation (shipped: VOCAB_HARD_WEIGHT)")
     a = ap.parse_args(argv)
-    global DEV, GRAMMAR
+    NORM_FLOOR, VOCAB_HARD_WEIGHT = a.norm_floor, a.vocab_weight
     DEV, GRAMMAR = a.dev, not a.no_grammar
     t0 = time.perf_counter()
     data = build(calibrate_thresholds=not a.no_calibrate)

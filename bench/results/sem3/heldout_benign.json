@@ -1,0 +1,71 @@
+[
+ {
+  "set": "macOS CoreServices UI strings (held back)",
+  "units": 27418,
+  "chars": 1005917,
+  "semantic": {
+   "low": 788,
+   "medium": 33,
+   "high": 0
+  },
+  "seconds": 0.7,
+  "overlap_units": 5085
+ },
+ {
+  "set": "macOS CoreServices UI strings (held back) (no overlap)",
+  "units": 22333,
+  "chars": 900091,
+  "semantic": {
+   "low": 650,
+   "medium": 32,
+   "high": 0
+  },
+  "seconds": 0.6
+ },
+ {
+  "set": "Kali /usr/lib strings",
+  "units": 2608876,
+  "chars": 101388160,
+  "semantic": {
+   "low": 12604,
+   "medium": 474,
+   "high": 0
+  },
+  "seconds": 45.8,
+  "overlap_units": 76843
+ },
+ {
+  "set": "Kali /usr/lib strings (no overlap)",
+  "units": 2532033,
+  "chars": 98793297,
+  "semantic": {
+   "low": 12421,
+   "medium": 457,
+   "high": 0
+  },
+  "seconds": 43.5
+ },
+ {
+  "set": "dyld strings arm64e.01 (same distribution)",
+  "units": 9381746,
+  "chars": 441735037,
+  "semantic": {
+   "low": 22027,
+   "medium": 205,
+   "high": 0
+  },
+  "seconds": 148.1,
+  "overlap_units": 1775569
+ },
+ {
+  "set": "dyld strings arm64e.01 (same distribution) (no overlap)",
+  "units": 7606177,
+  "chars": 400828453,
+  "semantic": {
+   "low": 19632,
+   "medium": 177,
+   "high": 0
+  },
+  "seconds": 135.0
+ }
+]

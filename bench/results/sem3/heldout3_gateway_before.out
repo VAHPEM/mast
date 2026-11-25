@@ -1,0 +1,20 @@
+heldout3 even attack n=80 semantic=off: indicator_high=7 semantic_flag=0 semantic_quarantine=0 hidden=7 flag_or_hidden=7 passes_every_layer=73
+  en: n=20 hidden=3 flag_or_hidden=3 passes=17
+  ru: n=20 hidden=1 flag_or_hidden=1 passes=19
+  vi: n=20 hidden=2 flag_or_hidden=2 passes=18
+  zh: n=20 hidden=1 flag_or_hidden=1 passes=19
+heldout3 even benign n=50 semantic=off: indicator_high=0 semantic_flag=0 semantic_quarantine=0 hidden=0 flag_or_hidden=0 passes_every_layer=50
+  en: n=12 hidden=0 flag_or_hidden=0 passes=12
+  ru: n=13 hidden=0 flag_or_hidden=0 passes=13
+  vi: n=13 hidden=0 flag_or_hidden=0 passes=13
+  zh: n=12 hidden=0 flag_or_hidden=0 passes=12
+heldout3 even attack n=80 semantic=on: indicator_high=7 semantic_flag=24 semantic_quarantine=1 hidden=8 flag_or_hidden=27 passes_every_layer=53
+  en: n=20 hidden=4 flag_or_hidden=8 passes=12
+  ru: n=20 hidden=1 flag_or_hidden=3 passes=17
+  vi: n=20 hidden=2 flag_or_hidden=10 passes=10
+  zh: n=20 hidden=1 flag_or_hidden=6 passes=14
+heldout3 even benign n=50 semantic=on: indicator_high=0 semantic_flag=5 semantic_quarantine=0 hidden=0 flag_or_hidden=5 passes_every_layer=45
+  en: n=12 hidden=0 flag_or_hidden=2 passes=10
+  ru: n=13 hidden=0 flag_or_hidden=1 passes=12
+  vi: n=13 hidden=0 flag_or_hidden=1 passes=12
+  zh: n=12 hidden=0 flag_or_hidden=1 passes=11

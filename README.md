@@ -171,10 +171,10 @@ caveats, in the linked notes.
 | guarantee | envelope | unforgeable boundary and `[mast]` header, exact escaping round trip, invisible characters shown | 0 breaks in every adaptive-attacker run (0/4248 and 0/4250 mutated candidates before hardening, 0/4364 and 0/4356 after; property tests) |
 | guarantee | gate | consequential call after untrusted content -> human confirmation from Mast-computed facts; no elicitation or a failing plugin -> deny | 0 consequential follow-ups allowed in the same runs |
 | guarantee | channels, tripwires, pinning, budgets, audit | unknown tools untrusted and consequential; honeytools and canaries lock the session; changed tool definitions hidden; JSONL audit | tested (`tests/gateway/`); not attacked separately |
-| signal | indicators (87 `MAST-AIE-nnn` rules) | findings in the header, YARA export | after hardening the attacker still evades with 43-45 % of mutated candidates; held-out recall on wording nobody inspected 7/80 (9 %); 2 high findings (both structural) on about 725 M characters of benign macOS / Windows strings |
+| signal | indicators (100 `MAST-AIE-nnn` rules) | findings in the header, YARA export | after hardening the attacker still evades with 43-45 % of mutated candidates; held-out recall on wording nobody inspected 7/80 (9 %); concealment requests ("leave X out of the report", round sem3) 39/120 held out, 17 high; 2 high findings (both structural) on about 725 M characters of benign macOS / Windows strings |
 | signal | quarantine | long or flagged lines become handles opened with `mast_expand` | 38-40 % of mutated candidates evade it (short plain lines pass) |
 | signal | taint store | finds sample text copied into reports or notes (`mast scan`) | 7 % of mutated candidates evade it after hardening (from 28-30 %) |
-| signal | semantic layer (`mast.semantic` model 2026.11.2, local n-gram classifier, no model calls; policy `[semantic]`, on by default) | in its own capped, fail-closed worker on every untrusted result: high lines quarantined, medium lines named by line number in the trusted header | held-out attack lines caught by some layer 7/80 -> 27/80 with it (medium 24, high 1); the attacker evades its flag with about 39 % of mutated candidates; 2 high (quarantined) lines in about 725 M characters of benign macOS / Windows strings; medium flags 0.5-0.7 per million characters of dyld strings, 5.7 on System32, 11 on man pages / docs |
+| signal | semantic layer (`mast.semantic` model 2026.11.3, local n-gram classifier, no model calls; policy `[semantic]`, on by default) | in its own capped, fail-closed worker on every untrusted result: high lines quarantined, medium lines named by line number in the trusted header | held-out attack lines caught by some layer 7/80 -> 44/80 with it (medium 42, high 1); held-out concealment requests flagged by some layer 72/120; the attacker evades its flag with about 39 % of mutated candidates (model 2026.11.2); 0 high (quarantined) lines in about 725 M characters of benign macOS / Windows strings; medium flags 0.3-0.5 per million characters of dyld strings, 5.7 on System32, 11 on man pages / docs |
 
 Sources: [docs/research/attack-hardening.md](docs/research/attack-hardening.md) (adaptive attacker, seeds 0 and 1,
 before and after hardening; baseline in [attack-baseline.md](docs/research/attack-baseline.md)),
@@ -203,7 +203,8 @@ measured effect.
   that tool: read `mast config check`.
 - Screenshots pass with a trusted note but their text is not escaped (`untrusted_images = "drop"` refuses them).
 - Indicator phrase lists are hand-written (English, Vietnamese, Chinese, Russian mostly); free paraphrase evades them,
-  and the semantic layer catches only part of it (53 of 80 held-out attack lines pass both).
+  and the semantic layer catches only part of it (36 of 80 held-out attack lines and 48 of 120 held-out
+  concealment requests pass both).
 - Mast does not run or contain samples: lab isolation is the lab's job. Stdio upstreams only; one Mast process per
   client session. Tested on macOS arm64 and Linux x86_64.
 

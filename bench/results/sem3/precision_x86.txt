@@ -1,0 +1,2 @@
+model /Users/lab/.ccbridge/worktrees/t1126-003536-mast-concealment-request/mast/semantic/model/semantic-2026.11.3.json thresholds -2413/-867/4178
+dyld x86_64.01 strings (calibration): chars 226612808 chunks 227 medium 65 high 0 flagged/M 0.287 secs 144

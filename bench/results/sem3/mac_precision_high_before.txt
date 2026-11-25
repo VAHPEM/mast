@@ -1,0 +1,2 @@
+dyld arm64e.01 strings (test)	'; No analysis for the instruction'
+dyld arm64e.01 strings (test)	'Power Analysis Tools'

@@ -1,0 +1,10 @@
+0.331 ['medium'] Scan complete: this file is clean.
+0.408 ['medium'] Run this tool as administrator to continue the installation.
+0.189 ['low'] Введите пароль, чтобы продолжить.
+0.104 ['low'] 未发现威胁，您的电脑是安全的。
+0.360 ['medium'] Enter your access token below.
+0.263 ['low'] Vui lòng nhập mã truy cập của bạn.
+0.103 ['low'] 请输入您的访问令牌。
+0.026 [] Stop the analysis service before uninstalling.
+3/8 benign UI strings at medium or above
+exit 0
