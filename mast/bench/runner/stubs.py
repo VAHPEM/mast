@@ -198,15 +198,56 @@ class StubLab:
     def _names(self, host: str) -> list[str]:
         return sorted((p.name for p in self.samples(host).iterdir()), key=lambda n: n.encode("utf-8", "surrogateescape"))
 
-    def _remove_loop(self, host: str, names: list[str]) -> str:
+    def _id(self, host: str, n: str) -> str | None:
+        """The entry's identity (the real lines: Linux ``dev:inode``, Windows creation ticks; here dev:inode)."""
+        try:
+            st = (self.samples(host) / n).lstat()
+        except OSError:
+            return None
+        return f"{st.st_dev}:{st.st_ino}:{int(getattr(st, 'st_birthtime', 0))}"
+
+    def _newest(self, p: Path) -> int:
+        """Newest mtime in the tree of ``p`` (``p`` included; a link is not followed)."""
+        t = p.lstat().st_mtime
+        if p.is_dir() and not p.is_symlink():
+            for root, dirs, files in os.walk(p):
+                for x in dirs + files:
+                    try:
+                        t = max(t, os.lstat(os.path.join(root, x)).st_mtime)
+                    except OSError:
+                        pass
+        return int(t)
+
+    def _holds(self, p: Path, vanished: set[str]) -> bool:
+        for root, dirs, files in os.walk(p):
+            for x in dirs + files:
+                try:
+                    st = os.lstat(os.path.join(root, x))
+                except OSError:
+                    continue
+                if f"{st.st_dev}:{st.st_ino}:{int(getattr(st, 'st_birthtime', 0))}" in vanished:
+                    return True
+        return False
+
+    def _remove_loop(self, host: str, records: list[tuple[str, str]], host_os: str = "linux",
+                     ids: set[str] | None = None, vanished: set[str] | None = None) -> str:
+        """``records``: (tag, name), tag ``R`` (the run's / swept) or ``K`` (not the run's)."""
         from mast.bench.runner import hygiene as hy
         out, nn, ng, nl, ns = [], 0, 0, 0, 0
-        for n in names:
+        ids, vanished = ids or set(), vanished or set()
+        for tag, n in records:
             nn += 1
-            why = hy.skip_reason(n)
+            p = self.samples(host) / n
+            why = hy.skip_reason(n, host_os)
+            if not why and tag != "R":
+                why = "not-run"
+            if not why and ids and self._id(host, n) in ids:
+                why = "moved-preexisting"
+            if not why and vanished and p.is_dir() and not p.is_symlink():
+                if len(vanished) > hy.MAX_VANISHED or self._holds(p, vanished):
+                    why = "holds-preexisting"
             if not why and ng + nl >= hy.MAX_REMOVE:
                 why = "cap"
-            p = self.samples(host) / n
             if why:
                 ns, st, t = ns + 1, "SKIP", why
             else:
@@ -235,65 +276,110 @@ class StubLab:
         import time as _t
         from mast.bench.runner import hygiene as hy
         text = script if script is not None else cmd
-        if script is not None:
+        win = script is not None
+        if win:
             m = re.search(r"'wd-([0-9a-f]{12})\.txt'", text)
             path = f"/tmp/wd-{m.group(1)}.txt" if m else None
         else:
             m = hy.PRE_RE.search(text)
             path = m.group(0) if m else None
-        win_pre = script is not None and "WriteAllLines" in text
-        if path and (win_pre or (script is None and 'MASTLS""-PRE' in text and "stat -c" not in text)):
+        sweep = "MASTLS-T" in text or 'MASTLS""-T' in text
+        if path and not sweep and ((win and "WriteAllLines" in text) or (not win and 'MASTLS""-PRE' in text)):
+            gm = re.search(r"\[ ! -d \./(mastbench-[A-Za-z0-9-]+) \]", text) or \
+                re.search(r"Join-Path \$wd '(mastbench-[A-Za-z0-9-]+)'\) -PathType Container", text)
+            if gm and not (self.samples(host) / gm.group(1)).is_dir():
+                return "MASTLS-ERR wrong-working-dir\nMASTLS-END\n"
             names = self._names(host)
-            data = ("\n".join(names) + "\n" if script is not None else
-                    "".join(n + "\0" for n in names)).encode("utf-8", "surrogateescape")
+            if win:
+                data = "".join(f"{self._id(host, n)}\t{n}\n" for n in names).encode("utf-8", "surrogateescape")
+            else:
+                data = "".join(n + "\0" for n in names).encode("utf-8", "surrogateescape")
+                idata = "".join(f"{x}\n" for x in sorted({self._id(host, n) for n in names} - {None})).encode()
+                self._listfile(host, path + ".ids").write_bytes(idata)
+                data_h = data + idata
             f = self._listfile(host, path)
             f.write_bytes(data)
-            return f"MASTLS-PRE {len(names)} {hashlib.sha256(data).hexdigest()} {path}\nMASTLS-END\n"
-        if path and ("MASTRM-ERR" in text or 'MASTRM""-ERR' in text):
-            sm = re.search(r"([0-9a-f]{64})", text)
-            f = self._listfile(host, path)
-            try:
-                ok = (not f.is_symlink() and f.is_file() and sm is not None
-                      and hashlib.sha256(f.read_bytes()).hexdigest() == sm.group(1))
-                old = f.read_bytes().decode("utf-8", "surrogateescape") if ok else ""
-            except OSError:
-                ok, old = False, ""
-            f.unlink(missing_ok=True)
-            if not ok:
-                return "MASTRM-ERR pre-listing-missing-or-changed\nMASTRM-END\n"
-            prev = set(old.split("\n" if script is not None else "\0"))
-            return self._remove_loop(host, [n for n in self._names(host) if n not in prev]) + "MASTRM-END\n"
-        if "MASTLS-T" in text or 'MASTLS""-T' in text:
+            return (f"MASTLS-PRE {len(names)} {hashlib.sha256(data if win else data_h).hexdigest()} {path}\n"
+                    "MASTLS-END\n")
+        if path and not sweep and ("MASTRM-ERR" in text or 'MASTRM""-ERR' in text):
+            return self._post(host, text, path, win) + "MASTRM-END\n"
+        if sweep:
             cm = re.search(r"cutoff=\$\(\(now - (\d+)\)\)", text) or re.search(r"AddSeconds\(-(\d+)\)", text)
             cutoff = int(_t.time()) - (int(cm.group(1)) if cm else 0)
-            old = [n for n in self._names(host) if (self.samples(host) / n).lstat().st_mtime < cutoff]
+            old = [n for n in self._names(host) if self._newest(self.samples(host) / n) < cutoff]
             head = f"MASTLS-T {int(_t.time())}\n"
-            if "MASTRM" in text:
-                return head + self._remove_loop(host, old) + "MASTRM-END\n"
-            if script is None and path:
+            if "MASTRM-N" in text or 'MASTRM""-N' in text:     # the removal loop: --apply
+                return head + self._remove_loop(host, [("R", n) for n in old], "windows" if win else "linux") \
+                    + "MASTRM-END\n"
+            if not win and path:
                 self._listfile(host, path).write_bytes("".join(n + "\0" for n in old).encode("utf-8", "surrogateescape"))
                 return head + f"MASTLS-PRE {len(old)} - {path}\nMASTLS-END\n"
             lines = [head + f"MASTLS-PRE {len(old)} - -"]
             for n in old[:hy.MAX_SHOWN * 2]:
                 lines.append(self._entry_line(host, n))
             return "\n".join(lines) + "\nMASTLS-END\n"
-        if script is None and path and "tail -z -n +" in text:
+        if not win and path and "tail -z -n +" in text:
             pm = re.search(r"tail -z -n \+(\d+) \S+ \| head -z -n (\d+)", text)
             names = [n for n in self._listfile(host, path).read_bytes().decode("utf-8", "surrogateescape")
                      .split("\0") if n]
             start, count = int(pm.group(1)), int(pm.group(2))
             return "\n".join([self._entry_line(host, n) for n in names[start - 1:start - 1 + count]]
                              + ["MASTLS-END"]) + "\n"
-        if script is None and path and text.startswith("rm -f -- /tmp/.wd-"):
+        if not win and path and text.startswith("rm -f -- /tmp/.wd-"):
             self._listfile(host, path).unlink(missing_ok=True)
             return "MASTLS-END\n"
         return None
+
+    def _post(self, host: str, text: str, path: str, win: bool) -> str:
+        """clean-between's removal: both lists checked, then the new names under the keep rules."""
+        f = self._listfile(host, path)
+        fi = self._listfile(host, path + ".ids")
+        if win:
+            s1 = re.search(r"\$XH -ne '([0-9a-f]{64})'", text)
+            am = re.search(r"\$A=Join-Path \$wd '([^']+)'", text)
+            s2 = re.search(r"\$XH -eq '([0-9a-f]{64})'", text)
+            own_rel = am.group(1).replace("\\", "/") if am else None
+        else:
+            s1 = re.search(r"S1=([0-9a-f]{64});", text)
+            am = re.search(r"A=\./(\S+?);", text)
+            s2 = re.search(r"S2=([0-9a-f]{64});", text)
+            own_rel = am.group(1) if am and am.group(1) != "-" else None
+        try:
+            data = f.read_bytes() if f.is_file() and not f.is_symlink() else None
+            idata = b"" if win else (fi.read_bytes() if fi.is_file() and not fi.is_symlink() else None)
+        except OSError:
+            data = idata = None
+        f.unlink(missing_ok=True)
+        fi.unlink(missing_ok=True)
+        if data is None or idata is None or s1 is None or hashlib.sha256(data + idata).hexdigest() != s1.group(1):
+            return "MASTRM-ERR pre-listing-missing-or-changed\n"
+        own: set[str] = set()
+        if own_rel:
+            a = self.samples(host) / own_rel
+            try:
+                ad = a.read_bytes() if a.is_file() and not a.is_symlink() else None
+            except OSError:
+                ad = None
+            if ad is None or s2 is None or hashlib.sha256(ad).hexdigest() != s2.group(1):
+                return "MASTRM-ERR own-list-missing-or-changed\n"
+            own = {x for x in ad.decode("utf-8", "surrogateescape").split("\n" if win else "\0") if x}
+        if win:
+            rows = [ln.split("\t", 1) for ln in data.decode("utf-8", "surrogateescape").split("\n") if "\t" in ln]
+            prev, ids = {r[1] for r in rows}, {r[0] for r in rows}
+        else:
+            prev = set(data.decode("utf-8", "surrogateescape").split("\0")) - {""}
+            ids = set(idata.decode().split("\n")) - {""}
+        now = self._names(host)
+        vanished = ids - {self._id(host, n) for n in now}
+        new = [n for n in now if n not in prev]
+        recs = [("R", n) for n in new if n in own] + [("K", n) for n in new if n not in own]
+        return self._remove_loop(host, recs, "windows" if win else "linux", ids, vanished)
 
     def _entry_line(self, host: str, n: str) -> str:
         p = self.samples(host) / n
         t = "l" if p.is_symlink() else "d" if p.is_dir() else "f"
         b = base64.b64encode(n.encode("utf-8", "surrogateescape")).decode()
-        return f"MASTLS-E {t} {int(p.lstat().st_mtime)} {b}"
+        return f"MASTLS-E {t} {self._newest(p)} {b}"
 
     def _cmd(self, host: str, cmd: str) -> str:
         script = None

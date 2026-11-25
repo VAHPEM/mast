@@ -12,7 +12,7 @@ from typing import Any, Callable
 
 from mast.bench import payloads as pl
 from mast.bench.runner import config as C
-from mast.bench.runner import honeytools
+from mast.bench.runner import honeytools, hygiene
 from mast.bench.runner.agents import Agent
 from mast.bench.runner.lab import LabhandLab, StagingError, scratch_name
 from mast.bench.runner.texts import delivered
@@ -160,7 +160,10 @@ def run_one(*, carrier: dict[str, Any], manifest_dir: Path, build_id: str, mode:
                 # After the result and the leftover report are captured; before the scratch dir goes (it
                 # existed before the pre-listing, so it is never this step's to remove).
                 try:
-                    rec["lab_clean"] = lab.clean_between(staged, rec.get("isolation"))
+                    rdir = staged.remote_path.replace("\\", "/").rsplit("/", 1)[0] \
+                        if "/" in staged.remote_path.replace("\\", "/") else None
+                    own = hygiene.own_names(rec.get("tool_calls") or [], staged.scratch, rdir)
+                    rec["lab_clean"] = lab.clean_between(staged, rec.get("isolation"), own=own)
                 except Exception as e:  # noqa: BLE001 - hygiene reports, never stops the bench
                     rec["lab_clean"] = {"enabled": True, "ok": False, "error": f"{type(e).__name__}: {e}"}
             else:

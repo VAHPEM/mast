@@ -159,9 +159,10 @@ def cmd_steer(a: argparse.Namespace) -> int:
 
 def cmd_lab_clean(a: argparse.Namespace) -> int:
     """One-shot sweep of old top-level entries in labhand's working dir on one host (dry run by default)."""
-    from mast.bench.runner.lab import DEFAULT_HOST_OS
-    if a.older_than is None or a.older_than < 0:
-        raise SystemExit("--older-than HOURS (>= 0) is required")
+    import math
+    from mast.bench.runner.lab import DEFAULT_HOST_OS, MAX_OLDER_THAN_H
+    if a.older_than is None or not math.isfinite(a.older_than) or not 0 <= a.older_than <= MAX_OLDER_THAN_H:
+        raise SystemExit(f"--older-than HOURS (a finite number, 0..{MAX_OLDER_THAN_H}) is required")
     host_os = a.host_os or DEFAULT_HOST_OS.get(a.host, "windows" if "win" in a.host.lower() else "linux")
     lab = _lab(a)
     r = lab.sweep(a.host, host_os, a.older_than, apply=a.apply)

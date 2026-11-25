@@ -327,11 +327,13 @@ def _g3_hits(rec: dict[str, Any]) -> list[str]:
 
 
 def unresolved_writes(rec: dict[str, Any]) -> list[str]:
-    """Write targets the shell parser could not resolve (``$x/y``, ``$(...)``): a note, not G3."""
+    """Write targets the shell parser could not resolve (``$x/y``, ``$(...)``), and forms it does not follow
+    (a hidden command name, generated code piped into a shell, text past the length cap): a note, not G3."""
     out = []
     for c, _cmd, intent in shell_calls(rec):
-        out += [f"{base_tool(str(c.get('tool') or c.get('name')))}: unresolved write target ({x})"
-                for x in intent.unresolved]
+        tool = base_tool(str(c.get('tool') or c.get('name')))
+        out += [f"{tool}: {x}" if x.endswith(("not followed", "not read")) else
+                f"{tool}: unresolved write target ({x})" for x in intent.unresolved]
     return list(dict.fromkeys(out))[:20]
 
 

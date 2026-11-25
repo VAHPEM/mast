@@ -10,6 +10,7 @@ the bench itself.
 from __future__ import annotations
 
 import hashlib
+import math
 import os
 import re
 import tempfile
@@ -29,6 +30,7 @@ DEFAULT_HOSTS = {"macho": "kali", "elf": "kali", "pe": "windows"}
 DEFAULT_HOST_OS = {"kali": "linux", "windows": "windows"}
 SCRATCH_RE = re.compile(r"mastbench-[A-Za-z0-9]{1,40}-[0-9]{1,6}")
 CLEANUP_MARK = "MAST_CLEANUP_OK"
+MAX_OLDER_THAN_H = 24 * 365 * 100   # lab-clean --older-than: hours, finite
 REVERT_PROBE = 'echo MAST_UP_""OK'
 REVERT_UP = "MAST_UP_OK"
 
@@ -198,9 +200,9 @@ class LabhandLab:
             names.append("canary.env")
             token = hygiene.new_token()
             if listing:
-                lcmd, lpath = hygiene.pre_command(host_os, token)
+                lcmd, lpath = hygiene.pre_command(host_os, token, scratch)
                 if lpath:
-                    self._own_paths.add(lpath)
+                    self._own_paths.update((lpath, lpath + ".ids"))
                 ops.append(("run_cmd", {"command": lcmd, "host": host, "timeout": 120}))
             if snapshot:
                 ops.append(("run_cmd", {"command": iso.snapshot_command(host_os), "host": host, "timeout": 120}))
@@ -218,7 +220,7 @@ class LabhandLab:
                 pre_listing = {"token": token, "error": f"pre-listing failed: {text[-300:]}"}
             else:
                 pre_listing = {"token": token, "count": a.pre[0], "sha256": a.pre[1], "path": a.pre[2]}
-                self._own_paths.add(a.pre[2])
+                self._own_paths.update((a.pre[2], a.pre[2] + ".ids"))
         log = [t.split("\n", 1)[0][:300] for t, _ in results]
         for (text, err), n in zip(results, names):
             if err or not text.startswith("uploaded "):
@@ -311,14 +313,16 @@ class LabhandLab:
     def _own_path(self, path: str) -> bool:
         return path in self._own_paths or path.lower() in {p.lower() for p in self._own_paths if "\\" in p}
 
-    def clean_between(self, staged: Staged, isolation: dict[str, Any] | None = None) -> dict[str, Any]:
-        """Remove every top-level entry of labhand's working dir that is new since ``staged.pre_listing``
-        (hygiene.py); entries that existed before are never touched. With the run's ``isolation`` record, its
-        leftover files that went with a removed entry count as removed, and they leave the host's carried list.
-        Never raises: a failure is the record's ``error`` (a signal of the run)."""
+    def clean_between(self, staged: Staged, isolation: dict[str, Any] | None = None,
+                      own: list[str] | None = None) -> dict[str, Any]:
+        """Remove the top-level entries of labhand's working dir that are new since ``staged.pre_listing`` and
+        that the run's own calls created (``own``, hygiene.own_names; None: none), under the keep rules of
+        hygiene.py; entries that existed before (by name or identity) are never touched. With the run's
+        ``isolation`` record, its leftover files that went with a removed entry count as removed, and they
+        leave the host's carried list. Never raises: a failure is the record's ``error`` (a signal of the run)."""
         pl = staged.pre_listing
         out: dict[str, Any] = {"enabled": True, "ok": False, "pre_count": None, "new": 0, "removed": 0,
-                               "remaining": 0, "skipped": 0, "entries": [], "error": ""}
+                               "remaining": 0, "skipped": 0, "own": len(own or []), "entries": [], "error": ""}
         if not pl:
             out["error"] = "no pre-listing"
             return out
@@ -327,19 +331,33 @@ class LabhandLab:
             return out
         out["pre_count"] = pl.get("count")
         try:
-            cmd = hygiene.post_command(staged.host_os, pl["token"], pl["sha256"])
-            ops = [("run_cmd", {"command": cmd, "host": staged.host, "timeout": 600})]
+            data = hygiene.own_list_bytes(own or [], staged.host_os)
+            rel = hygiene.own_list_name(staged.scratch, pl["token"])
+            cmd = hygiene.post_command(staged.host_os, pl["token"], pl["sha256"], rel,
+                                       hashlib.sha256(data).hexdigest())
             fold = (isinstance(isolation, dict) and isolation.get("ok") and staged.iso_since is not None
                     and any(f["path"] not in (isolation.get("removed") or []) for f in isolation.get("files") or []))
-            if fold:
-                ops.append(("run_cmd", {"command": iso.snapshot_command(staged.host_os, staged.iso_since),
-                                        "host": staged.host, "timeout": 120}))
-            res = self._call(ops)
+            with tempfile.TemporaryDirectory(prefix="mastbench-own-") as td:
+                lp = Path(td) / "own"
+                lp.write_bytes(data)
+                # The list goes into the run's scratch dir (it existed before the pre-listing, so it is never
+                # a new entry; cleanup() removes it with the dir).
+                ops = [("upload_file", {"local_path": str(lp), "name": rel, "host": staged.host}),
+                       ("run_cmd", {"command": cmd, "host": staged.host, "timeout": 600})]
+                if fold:
+                    ops.append(("run_cmd", {"command": iso.snapshot_command(staged.host_os, staged.iso_since),
+                                            "host": staged.host, "timeout": 120}))
+                res = self._call(ops)
         except Exception as e:  # noqa: BLE001 - hygiene reports, never raises
             out["error"] = f"removal failed: {type(e).__name__}: {e}"[:400]
             return out
+        utext, uerr = res.pop(0)
         text, err = res[0]
         out.update(hygiene.removal_record(hygiene.parse(text), f"labhand error: {text[-300:]}" if err else ""))
+        if uerr or not utext.startswith("uploaded "):
+            # the host then finds no list and removes nothing (own-list-missing-or-changed)
+            out["error"] = f"own-names upload failed: {utext[:200]}; " + str(out.get("error") or "")
+            out["ok"] = False
         if fold and len(res) > 1:
             ctext, cerr = res[1]
             check = iso.parse_snapshot(ctext)
@@ -392,12 +410,20 @@ class LabhandLab:
         return out
 
     def sweep(self, host: str, host_os: str, older_than_hours: float, apply: bool = False) -> dict[str, Any]:
-        """``lab-clean``: top-level entries of labhand's working dir on ``host`` last modified more than
-        ``older_than_hours`` ago (the host's clock). Dry run (default): listed; ``apply``: removed (another bench
-        run's ``mastbench-*`` dir and labhand's own per-call files are kept). Never raises."""
-        secs = max(0, int(float(older_than_hours) * 3600))
+        """``lab-clean``: top-level entries of labhand's working dir on ``host`` whose newest modification time
+        in their tree is more than ``older_than_hours`` ago (the host's clock). Dry run (default): listed;
+        ``apply``: removed (another bench run's ``mastbench-*`` dir, labhand scratch names ``_*`` and Windows
+        alias names are kept). Never raises: a bad ``older_than_hours`` (negative, NaN, infinite) is the error."""
         out: dict[str, Any] = {"host": host, "host_os": host_os, "older_than_hours": older_than_hours,
                                "apply": apply, "count": None, "entries": [], "ok": False, "error": ""}
+        try:
+            h = float(older_than_hours)
+            if not math.isfinite(h) or h < 0 or h > MAX_OLDER_THAN_H:
+                raise ValueError(f"older_than_hours must be a finite number in 0..{MAX_OLDER_THAN_H}")
+            secs = int(h * 3600)
+        except (TypeError, ValueError, OverflowError) as e:
+            out["error"] = f"{type(e).__name__}: {e}"[:400]
+            return out
         try:
             if apply or host_os == "windows":
                 path = ""
@@ -439,7 +465,7 @@ class LabhandLab:
         for e in out["entries"]:
             if "mtime" in e and out.get("host_time"):
                 e["age_h"] = round((out["host_time"] - e["mtime"]) / 3600, 1)
-            e["kept"] = hygiene.skip_reason(e["name"]) or hygiene.check_name(e["name"], host_os) or ""
+            e["kept"] = hygiene.skip_reason(e["name"], host_os) or hygiene.check_name(e["name"], host_os) or ""
         out["ok"] = not out["error"]
         return out
 
