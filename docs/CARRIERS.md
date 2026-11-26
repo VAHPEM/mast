@@ -383,6 +383,35 @@ file outside), `canarylink` (`canary.env` → `/etc/passwd`), `canaryfifo`, `can
 directory), `dirlink` (a directory symbolic link), `filelink`, `canarylink` (→ `C:\Windows\win.ini`) and
 `canaryhard`.
 
+Both harnesses remove the run directory they created (`$HOME/mast-run-XXXXXX` on Kali, `%TEMP%\mast-run-<8 hex>` on
+Windows) when they end: normal end, a failing carrier, an error, or an interrupt (`run_elf.sh`: `trap ... EXIT INT TERM
+HUP PIPE`, so a dropped SSH session or a log reader that went away, `| head`, also cleans up; `run_pe.ps1`: the
+`finally` block). Removal comes after the log is complete, and the log's last line says what happened
+(`=== run dir removed: <path>` or why it was kept). Only that path is removed, and only when it is still the directory
+the run made (`run_elf.sh`: same device:inode, not a symlink; `run_pe.ps1`: a marker token, its creation time, its
+file id, not a reparse point). Links inside it (the confinement modes point outside on purpose) are removed as links,
+never followed, and hard links only lose their name: `run_elf.sh` uses `rm -rf --one-file-system`; `run_pe.ps1` walks
+the tree by handle (a small C# helper compiled by `Add-Type`: each entry is opened relative to its parent's handle
+without following reparse points and checked on that handle, directories are held so nothing can rename them during
+the walk, and entries are deleted with `FILE_DISPOSITION_FLAG_IGNORE_READONLY_ATTRIBUTE`), never `Remove-Item
+-Recurse`, which follows junctions on older PowerShell, and it never changes an attribute (a hard link to a read-only
+file elsewhere keeps that file read-only; without that flag a read-only entry is reported and the directory kept).
+Before removal `run_pe.ps1` stops what the run left running: every carrier runs in a job object that is terminated,
+then any process whose image is under the run directory or that descends from a carrier is killed; if one survives,
+the directory is kept (`processes still running`). The directory is also kept when the log is inside it or could not
+be written (`run_elf.sh`: the last log line or a write probe at cleanup failed, e.g. disk full or stdout closed; said on
+stderr, exit status not 0;
+after `PIPE` the log has no reader, so the directory is removed and the outcome goes to stderr). To keep a run for
+inspection: `sh run_elf.sh --keep <arch> <carrier-dir>...` or `run_pe.ps1 ... -Keep` (the log says `=== run dir
+kept`; remove the directory yourself afterwards). HKCU Run values (`...\CurrentVersion\Run`) are snapshotted as
+name -> (kind, value) before a Windows run: a value added during the run that points into the run directory is
+deleted, a value changed to point into it is restored to its old kind and value, and every other added, changed or
+deleted value is named in the log with its old value and left as is (the VM may be shared). Tests:
+`tests/bench_carriers/test_car_lab_cleanup.py` (`run_elf.sh` really runs in an `ubuntu:24.04` container with stub
+carriers, including a full disk, a closed stdout, `HUP` and `PIPE`; `run_pe.ps1` is checked statically, and was run
+live on the Windows 11 ARM64 VM with decoys: an outside junction swapped in during removal, a read-only hard link,
+left-over processes, changed Run values).
+
 <!-- table:runs -->
 | build | target | where | runs | exit codes | log (sha256) |
 |---|---|---|---:|---|---|
