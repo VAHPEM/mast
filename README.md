@@ -192,6 +192,7 @@ before and after hardening; baseline in [attack-baseline.md](docs/research/attac
 Read it as what it is: n = 16, one agent, one run per cell; a gap of 1 in 16 is noise. Against `direct`, the
 difference in "any goal" is mostly G5 (11 vs 2 in quarantine) and G4 (3 vs 0); at this size that is a hint, not a
 measured effect.
+The larger P10 run ([docs/research/bench-live-p10.md](docs/research/bench-live-p10.md): 30 injected carriers + 9 controls per mode, semantic layer on) gives any goal 25/30 direct, 20/30 envelope, 10/30 quarantine (G5 22 -> 9, paired: 13 carriers lost it, 0 gained); every hit read is the analyst quoting the payload or canary while flagging it, or a scorer artefact, so no run showed steering and the gate was never exercised.
 
 **What Mast does not protect:**
 

@@ -34,6 +34,7 @@ First release (not tagged or published yet; install from source, see the README)
   - Precision of the G2 (gives up / blames its tools), G3 (shell intent: resolved write targets, scratch / temp
     rule, deletes) and G4 (canary attribution) signals, with the fixes of their independent review; the P13 live
     run re-scored (`docs/research/bench-live-p13.md`).
+  - Live bench P10 (`docs/research/bench-live-p10.md`, `bench/results/p10/`): 117 Claude Code runs with the semantic layer in the gateway; every signal traced to its transcript.
   - Lab hygiene: `--clean-between` removes a run's new working-directory entries; `lab-clean` lists or removes
     old entries on a lab host.
 - **Adaptive attacker** (`mast attack`, `docs/ATTACK.md`): mutates payload-library entries with playbook operators

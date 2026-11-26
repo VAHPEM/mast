@@ -39,7 +39,7 @@ Python >= 3.11, one dependency `mcp>=1.7,<3` (both SDK lines; the seam is `mast/
 - `tests/gateway/` (`test_gw_*`, stubs + `harness.py`), `tests/indicators/` (`test_ind_*`, `fixtures/`),
   `tests/taint/` (`test_taint_*`), `tests/bench_carriers/` (`test_car_*`), `tests/bench_runner/` (`test_run_*`).
 - `docs/`: one doc per area (below), `docs/ATTACKER-PLAYBOOK.md` (tactics A1-A16, goals), `docs/research/`
-  (prior art, live smoke). `examples/policy-labhand.toml`: complete policy.
+  (prior art, live runs). `examples/policy-labhand.toml`: complete policy.
 - Product: `README.md`, `docs/THREAT-MODEL.md`, `docs/INTEGRATIONS.md` (commands run by `tests/test_docs_commands.py`),
   CI in .github/workflows/ci.yml (`tests/test_ci_workflow.py`), package data in `pyproject.toml` + `MANIFEST.in`
   (`tests/test_packaging.py`), `tests/test_release_*.py`.
