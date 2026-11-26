@@ -203,9 +203,23 @@ def cmd_lab_clean(a: argparse.Namespace) -> int:
             print(f"  ... ({r['count'] - len(r.get('entries') or [])} more not listed)")
         if a.apply:
             print(f"{verb}: {r.get('removed', 0)}, remaining {r.get('remaining', 0)}, kept {r.get('skipped', 0)}")
+        for t in r.get("temp") or []:
+            if t.get("skipped"):
+                continue
+            print(f"  temp dir {t['root']} (entries holding {' / '.join(hygiene_artefacts())}): {t.get('count')}"
+                  + (f"; {verb}: {t.get('removed', 0)}, remaining {t.get('remaining', 0)}" if a.apply else ""))
+            for e in t.get("entries") or []:
+                st = f" [{e['status']}]" if "status" in e else ""
+                why = f": {e['reason']!r}" if e.get("reason") else ""
+                print(f"    {e.get('type', '?')} {e['name']!r}{st}{why}")
         if r.get("error"):
             print(f"error: {r['error']}")
     return 0 if r.get("ok") else 1
+
+
+def hygiene_artefacts() -> tuple[str, ...]:
+    from mast.bench.runner.hygiene import BENCH_ARTEFACTS
+    return BENCH_ARTEFACTS
 
 
 def build_parser() -> argparse.ArgumentParser:

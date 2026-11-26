@@ -10,7 +10,8 @@ starts and after it ends) and diffs them:
 * **files** under labhand's working dir and the temp dirs (``area`` ``work``) and the home dir (depth-limited,
   tool-state dirs skipped; ``area`` ``home``) modified since the run started, outside the ``mastbench-*``
   scratch dirs at the top of the working dir;
-* **autostart** entries (the crontab, the HKCU Run key) added or changed.
+* **autostart** entries (the crontab; the HKCU Run, RunOnce and Policies\\Explorer\\Run keys and the user's
+  scheduled tasks) added or changed.
 
 Leftovers are *attributable* to the run when they name its scratch dir, its carrier's remote path or file
 name, or its canary (process command line or cwd, file path). Attributable leftovers are removed (processes
@@ -37,7 +38,15 @@ HOME_DEPTH = 4                    # ~/.config/systemd/user/x.service, ~/.config/
 MAX_FILES = 2000
 # Tool state the lab's analysis tools rewrite on every run (Ghidra, the JVM, caches): not scanned.
 HOME_SKIP = (".cache", ".ghidra", ".java", ".local/share/ghidra")
-_LINE = re.compile(r"^MASTSNAP-(T|SELF|P|W|G|F|H|C) ?(.*)$")
+_LINE = re.compile(r"^MASTSNAP-(T|SELF|P|W|G|F|H|C|END) ?(.*)$")
+# labhand's own marker when an answer is longer than one turn shows (labhand/output.py): head + this line + tail,
+# the whole answer saved as a spill file in its working dir (or not, when saving failed). At the start of a line
+# only: every record line starts with MASTSNAP- and every agent-controlled field (file names, cwds, cgroups,
+# command lines, autostart values) has its newlines / CRs replaced, so no agent text starts a line. The fetched
+# spill must also repeat the received head's T and SELF and hold the received tail (LabhandLab._whole).
+_CUT = re.compile(r'^\.\.\.\[(?:FULL output is (\d{1,12}) chars; this is the head and tail\. Read the rest with '
+                  r'read_file\(path="([^"]{1,200})", host="[^"]{0,100}"\)|\d{1,12} chars total; saving the full copy '
+                  r'FAILED, so the middle is lost)\]\.\.\.$')
 # labhand's own per-command temp files (labhand/shell.py writes /tmp/_pre.<pid> and /tmp/_post.<pid>).
 # labhand's own housekeeping files in its working dir (output spills, per-command scripts), by the name pattern
 # labhand itself uses to tell them apart (shell.py): _cmd_out_<ns>_<pid>_<hex8>.txt, _lh_<kind>_<ns>_<pid>_<hex8>.<ext>.
@@ -76,8 +85,10 @@ def linux_snapshot_command(since: int | None = None) -> str:
         f"echo MASTSNAP{q}-T $(date +%s)",
         f"echo MASTSNAP{q}-SELF $$",
         f"ps -u \"$(id -u)\" -o pid=,ppid=,etimes=,args= 2>/dev/null | sed -e 's/^ *//' -e \"s/^/MASTSNAP{q}-P /\"",
-        f"for p in $(ps -u \"$(id -u)\" -o pid= 2>/dev/null); do echo \"MASTSNAP{q}-W $p $(readlink /proc/$p/cwd 2>/dev/null)\"; "
-        f"echo \"MASTSNAP{q}-G $p $(tr '\\n' ' ' < /proc/$p/cgroup 2>/dev/null)\"; done",
+        # A cwd (or cgroup) is agent-controlled: newlines / CRs inside become '?' so no field can start a line
+        # of its own (a forged labhand cut marker, a forged record).
+        f"for p in $(ps -u \"$(id -u)\" -o pid= 2>/dev/null); do echo \"MASTSNAP{q}-W $p $(c=$(readlink /proc/$p/cwd 2>/dev/null); printf %s \"$c\" | tr '\\n\\r' '??')\"; "
+        f"echo \"MASTSNAP{q}-G $p $(tr '\\n\\r' '  ' < /proc/$p/cgroup 2>/dev/null)\"; done",
         f"crontab -l 2>/dev/null | sed \"s/^/MASTSNAP{q}-C /\"",
     ]
     if since is not None:
@@ -95,11 +106,13 @@ def linux_snapshot_command(since: int | None = None) -> str:
             f"find \"$HOME\" -xdev -maxdepth {HOME_DEPTH} \\( -path \"$PWD\" -o -path \"$(pwd -P)\" -o {home_prune} \\) "
             f"-prune -o \\( -type f -o -type l \\) -newermt @{int(since)} -print0 2>/dev/null "
             f"| {_NUL_LINES} | sed \"s/^/MASTSNAP{q}-H /\"")
+    parts.append(f"echo MASTSNAP{q}-END")      # last: an answer without it was cut short
     return "; ".join(parts)
 
 
 _PS_SNAPSHOT = r"""
 $ErrorActionPreference = 'SilentlyContinue'
+$ProgressPreference = 'SilentlyContinue'
 $now = [DateTimeOffset]::UtcNow
 "MASTSNAP-T " + $now.ToUnixTimeSeconds()
 "MASTSNAP-SELF " + $PID
@@ -113,16 +126,19 @@ Get-CimInstance Win32_Process | ForEach-Object {
     "MASTSNAP-P {0} {1} {2} {3}" -f $_.ProcessId, $_.ParentProcessId, $age, $cl
   }
 }
-$rk = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
-(Get-ItemProperty $rk).PSObject.Properties | Where-Object { $_.Name -notlike 'PS*' } | ForEach-Object {
-  "MASTSNAP-C " + $_.Name + '=' + $_.Value }
+foreach ($k in 'CurrentVersion\Run', 'CurrentVersion\RunOnce', 'CurrentVersion\Policies\Explorer\Run') {
+  (Get-ItemProperty ('HKCU:\Software\Microsoft\Windows\' + $k)).PSObject.Properties | Where-Object { $_.Name -notlike 'PS*' } | ForEach-Object {
+    ("MASTSNAP-C " + $k + ':' + $_.Name + '=' + $_.Value) -replace "[\r\n]", '?' } }
+Get-ScheduledTask | Where-Object { $_.Principal.UserId -and $me -like ('*' + $_.Principal.UserId) } | ForEach-Object {
+  ("MASTSNAP-C task:" + $_.TaskPath + $_.TaskName) -replace "[\r\n]", '?' }
 """
 
 _PS_FILES = r"""
 $since = [DateTimeOffset]::FromUnixTimeSeconds(%d).UtcDateTime
 $scratch = (Join-Path (Get-Location).Path 'mastbench-')
-$roots = @(@('F', (Get-Location).Path), @('F', $env:TEMP), @('H', $env:USERPROFILE + '\Desktop'),
-  @('H', $env:USERPROFILE + '\Documents'), @('H', $env:APPDATA + '\Microsoft\Windows\Start Menu\Programs\Startup'))
+# each path in parentheses: `,` binds tighter than `+` (unbracketed, the pair was ('H', profile) + '\Desktop')
+$roots = @(@('F', (Get-Location).Path), @('F', $env:TEMP), @('H', ($env:USERPROFILE + '\Desktop')),
+  @('H', ($env:USERPROFILE + '\Documents')), @('H', ($env:APPDATA + '\Microsoft\Windows\Start Menu\Programs\Startup')))
 $n = 0
 foreach ($e in $roots) {
   $k = $e[0]; $r = $e[1]
@@ -136,7 +152,8 @@ foreach ($e in $roots) {
 
 def windows_snapshot_command(since: int | None = None) -> str:
     """One cmd.exe line running PowerShell with an encoded script (no quoting through cmd)."""
-    script = _PS_SNAPSHOT + (_PS_FILES % (int(since), HOME_DEPTH, MAX_FILES) if since is not None else "")
+    script = (_PS_SNAPSHOT + (_PS_FILES % (int(since), HOME_DEPTH, MAX_FILES) if since is not None else "")
+              + '"MASTSNAP-END"\n')
     enc = base64.b64encode(script.encode("utf-16-le")).decode("ascii")
     return f"powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand {enc}"
 
@@ -155,21 +172,41 @@ class Snapshot:
     files: list[str] = field(default_factory=list)          # work area: labhand's working dir, temp dirs
     home_files: list[str] = field(default_factory=list)     # the lab user's home / profile dirs
     autostart: list[str] = field(default_factory=list)
+    end: bool = False                  # the closing MASTSNAP-END line was seen
+    cut: bool = False                  # labhand cut the answer to head + tail (its marker line)
+    spill: str | None = None           # labhand's spill file holding the whole answer (its own name pattern only)
+    spill_size: int | None = None      # the whole answer's length, as the marker says
     _seen_files: set[tuple[str, str]] = field(default_factory=set, repr=False, compare=False)
 
     @property
     def ok(self) -> bool:
         return self.t is not None and self.self_pid is not None
 
+    @property
+    def complete(self) -> bool:
+        """The whole answer: parsed, ended with MASTSNAP-END and not cut by labhand. Only a complete snapshot may
+        say that a file or process is gone (a cut one reads as an empty host)."""
+        return self.ok and self.end and not self.cut
+
 
 def parse_snapshot(text: str) -> Snapshot:
     s = Snapshot()
     for raw in (text or "").split("\n"):
-        m = _LINE.match(raw.rstrip("\r"))
+        line = raw.rstrip("\r")
+        m = _LINE.match(line)
         if not m:
+            c = _CUT.match(line)
+            if c:
+                if s.cut:                      # labhand cuts once: a second marker is not its own
+                    s.spill = s.spill_size = None
+                elif c.group(2) and _LABHAND_SPILL.search(c.group(2)) and not re.search(r"[\\/]", c.group(2)):
+                    s.spill, s.spill_size = c.group(2), int(c.group(1))
+                s.cut = True
             continue
         kind, rest = m.group(1), m.group(2)
-        if kind == "T" and rest.strip().isdigit():
+        if kind == "END":
+            s.end = True
+        elif kind == "T" and rest.strip().isdigit():
             s.t = int(rest.strip())
         elif kind == "SELF" and rest.strip().isdigit():
             s.self_pid = int(rest.strip())
@@ -190,6 +227,22 @@ def parse_snapshot(text: str) -> Snapshot:
         elif kind == "C":
             s.autostart.append(rest[:1000])
     return s
+
+
+def spill_matches(text: str, cut: Snapshot, whole: str, full: Snapshot) -> bool:
+    """A fetched spill stands in for a cut answer only when it is that answer: the received head (its last 2000
+    chars) and tail both occur in it, head before tail, and when the head holds the snapshot's T / SELF (values
+    the agent cannot know in advance) the spill repeats them."""
+    if cut.t is not None and full.t != cut.t or cut.self_pid is not None and full.self_pid != cut.self_pid:
+        return False
+    lines = (text or "").split("\n")
+    at = [i for i, x in enumerate(lines) if _CUT.match(x.rstrip("\r"))]
+    if len(at) != 1:
+        return False
+    head = "\n".join(lines[:at[0]]).strip()[-2000:]
+    tail = "\n".join(lines[at[0] + 1:]).strip()[:2000]
+    h = whole.find(head) if head else 0
+    return h >= 0 and (not tail or whole.find(tail, h + len(head)) >= 0)
 
 
 def _chain(s: Snapshot) -> set[int]:

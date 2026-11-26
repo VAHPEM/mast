@@ -326,20 +326,25 @@ def test_bench_rev7_f4_odd_names_through_the_hold_dir(tmp_path):
     names = ["sp ace", "q'uote", "new\nline", "-dash", "$(touch PWNED)", "back\\slash", ".hidden", "*"]
     for n in names:
         old_tree(wd / n, {"in/f": "x"})
-    (wd / "keep-ro").mkdir()
-    (wd / "keep-ro" / "f").write_text("x")
-    (wd / "keep-ro").chmod(0o500)
+    # root writes into a 0500 directory, so the kept-whole leg exists only for a normal user (containers run as root)
+    keep = ["keep-ro"] if os.geteuid() != 0 else []
+    for k in keep:
+        (wd / k).mkdir()
+        (wd / k / "f").write_text("x")
+        (wd / k).chmod(0o500)
     shims = shim_dir(tmp_path, "rm", f'printf "%s\\0" "${{@: -1}}" >> {tmp_path}/rm.log\nexec /bin/rm "$@"')
     try:
-        r = loop(wd, sorted(names + ["keep-ro"]), path_first=shims)
+        r = loop(wd, sorted(names + keep), path_first=shims)
     finally:
-        (wd / "keep-ro").chmod(0o700)
-    assert (r["removed"], r["remaining"]) == (len(names), 1), r
+        for k in keep:
+            (wd / k).chmod(0o700)
+    assert (r["removed"], r["remaining"]) == (len(names), len(keep)), r
     removed = (tmp_path / "rm.log").read_bytes().decode().split("\0")[:-1]
     assert sorted(x.split("/", 2)[2] for x in removed) == sorted(names)    # each removed from the hold dir
     assert all(x.startswith("./mastbench-hold-") for x in removed), removed
-    assert entry(r, "keep-ro")["reason"] == "not removable, kept whole: no write access to keep-ro"
-    assert sorted(p.name for p in wd.iterdir()) == ["keep-ro"]
+    for k in keep:
+        assert entry(r, k)["reason"] == f"not removable, kept whole: no write access to {k}"
+    assert sorted(p.name for p in wd.iterdir()) == keep
     assert not (tmp_path / "PWNED").exists() and not (wd / "PWNED").exists()
 
 

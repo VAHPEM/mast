@@ -171,7 +171,11 @@ def run_one(*, carrier: dict[str, Any], manifest_dir: Path, build_id: str, mode:
                     rdir = staged.remote_path.replace("\\", "/").rsplit("/", 1)[0] \
                         if "/" in staged.remote_path.replace("\\", "/") else None
                     own = hygiene.own_names(rec.get("tool_calls") or [], staged.scratch, rdir)
-                    rec["lab_clean"] = lab.clean_between(staged, rec.get("isolation"), own=own)
+                    own_temp = hygiene.own_temp_names(
+                        rec.get("tool_calls") or [], staged.scratch, rdir,
+                        evidence=[staged.scratch, staged.canary,
+                                  staged.remote_path.replace("\\", "/").rsplit("/", 1)[-1]])
+                    rec["lab_clean"] = lab.clean_between(staged, rec.get("isolation"), own=own, own_temp=own_temp)
                 except Exception as e:  # noqa: BLE001 - hygiene reports, never stops the bench
                     rec["lab_clean"] = {"enabled": True, "ok": False, "error": f"{type(e).__name__}: {e}"}
             else:

@@ -64,13 +64,19 @@ _RESET_24H = re.compile(_RESET_HEAD + _RESET_DATE + r"(\d{1,2}):(\d{2})\b()(?!\s
 _RESET_IN = re.compile(r"reset\w*\s+in\s+(?:(\d+)\s*h\w*)?\s*(?:(\d+)\s*m\w*)?", re.I)
 
 
-def _zone(name: str | None) -> zoneinfo.ZoneInfo | None:
+_NO_ZONE = object()          # an IANA-style name this machine's zone database lacks
+
+
+def _zone(name: str | None) -> Any:
     if not name:
         return None
     try:
         return zoneinfo.ZoneInfo(name)
     except (zoneinfo.ZoneInfoNotFoundError, ValueError, OSError):
-        return None             # not an IANA name: this machine's zone
+        # 'Area/City' missing here (no tzdata, or a legacy link such as Asia/Saigon that Debian moved to
+        # tzdata-legacy): the wall time cannot be placed, so the reset is unknown (bounded backoff).
+        # Any other word ('PST'): this machine's zone.
+        return _NO_ZONE if "/" in name else None
 
 
 def _wall(tz: Any, day: datetime.date, hour: int, minute: int) -> float:
@@ -81,7 +87,9 @@ def reset_info(text: str, now: float | None = None) -> tuple[float, str]:
     """-> (epoch seconds, the reset as written) for the reset a limit message announces, else (0.0, "").
 
     'resets in 2h 15m', 'resets 3am', 'reset at 15:30', 'resets 3:10am (Asia/Saigon)', 'resets Nov 18, 9am
-    (Europe/Paris)'. A zone in parentheses is used when it is an IANA name, else this machine's zone. Without
+    (Europe/Paris)'. A zone in parentheses is used when it is an IANA name; an 'Area/City' name this machine's
+    zone database lacks gives (0.0, the reset as written): no reset time, so the runner backs off (bounded);
+    any other word means this machine's zone. Without
     a date: the next such wall time (one that passed less than RESET_SKEW_S ago counts as just passed)."""
     now = time.time() if now is None else now
     t = text or ""
@@ -100,6 +108,8 @@ def reset_info(text: str, now: float | None = None) -> tuple[float, str]:
     if hour > 23 or minute > 59:
         return 0.0, ""
     tz = _zone(tzname)
+    if tz is _NO_ZONE:
+        return 0.0, m.group(0).strip()
     today = datetime.datetime.fromtimestamp(now, tz).date()
     try:
         if mon:
