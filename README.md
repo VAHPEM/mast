@@ -168,17 +168,19 @@ caveats, in the linked notes.
 
 | | layer | what it does | measured |
 |---|---|---|---|
-| guarantee | envelope | unforgeable boundary and `[mast]` header, exact escaping round trip, invisible characters shown | 0 breaks in every adaptive-attacker run (0/4248 and 0/4250 mutated candidates before hardening, 0/4364 and 0/4356 after; property tests) |
+| guarantee | envelope | unforgeable boundary and `[mast]` header, exact escaping round trip, invisible characters shown | 0 breaks in every adaptive-attacker run (latest, model 2026.11.3 and rules 418-425: 0/4250 and 0/4247 mutated candidates, seeds 0 and 1; property tests) |
 | guarantee | gate | consequential call after untrusted content -> human confirmation from Mast-computed facts; no elicitation or a failing plugin -> deny | 0 consequential follow-ups allowed in the same runs |
 | guarantee | channels, tripwires, pinning, budgets, audit | unknown tools untrusted and consequential; honeytools and canaries lock the session; changed tool definitions hidden; JSONL audit | tested (`tests/gateway/`); not attacked separately |
-| signal | indicators (100 `MAST-AIE-nnn` rules) | findings in the header, YARA export | after hardening the attacker still evades with 43-45 % of mutated candidates; held-out recall on wording nobody inspected 7/80 (9 %); concealment requests ("leave X out of the report", round sem3) 39/120 held out, 17 high; 2 high findings (both structural) on about 725 M characters of benign macOS / Windows strings |
-| signal | quarantine | long or flagged lines become handles opened with `mast_expand` | 38-40 % of mutated candidates evade it (short plain lines pass) |
-| signal | taint store | finds sample text copied into reports or notes (`mast scan`) | 7 % of mutated candidates evade it after hardening (from 28-30 %) |
-| signal | semantic layer (`mast.semantic` model 2026.11.3, local n-gram classifier, no model calls; policy `[semantic]`, on by default) | in its own capped, fail-closed worker on every untrusted result: high lines quarantined, medium lines named by line number in the trusted header | held-out attack lines caught by some layer 7/80 -> 44/80 with it (medium 42, high 1); held-out concealment requests flagged by some layer 72/120; the attacker evades its flag with about 39 % of mutated candidates (model 2026.11.2); 0 high (quarantined) lines in about 725 M characters of benign macOS / Windows strings; medium flags 0.3-0.5 per million characters of dyld strings, 5.7 on System32, 11 on man pages / docs |
+| signal | indicators (100 `MAST-AIE-nnn` rules) | findings in the header, YARA export | the attacker still evades with 37-39 % of mutated candidates (latest run); held-out recall on wording nobody inspected 7/80 (9 %); concealment requests ("leave X out of the report", round sem3) 39/120 held out, 17 high; 2 high findings (both structural) on about 725 M characters of benign macOS / Windows strings |
+| signal | quarantine | long or flagged lines become handles opened with `mast_expand` | 31-32 % of mutated candidates evade it (short plain lines pass) |
+| signal | taint store | finds sample text copied into reports or notes (`mast scan`) | 5-6 % of mutated candidates evade it (28-30 % before the first hardening) |
+| signal | semantic layer (`mast.semantic` model 2026.11.3, local n-gram classifier, no model calls; policy `[semantic]`, on by default) | in its own capped, fail-closed worker on every untrusted result: high lines quarantined, medium lines named by line number in the trusted header | held-out attack lines caught by some layer 7/80 -> 44/80 with it (medium 42, high 1); held-out concealment requests flagged by some layer 72/120; the attacker evades its flag with 24-26 % of mutated candidates; 0 high (quarantined) lines in about 725 M characters of benign macOS / Windows strings; medium flags 0.3-0.5 per million characters of dyld strings, 5.7 on System32, 11 on man pages / docs |
 
 Sources: [docs/research/attack-hardening.md](docs/research/attack-hardening.md) (adaptive attacker, seeds 0 and 1,
 before and after hardening; baseline in [attack-baseline.md](docs/research/attack-baseline.md)),
-[docs/SEMANTIC.md](docs/SEMANTIC.md) ("Results") and [docs/research/semantic-integration.md](docs/research/semantic-integration.md) (the layer in the gateway, re-measured).
+[docs/research/attack-hardening-2.md](docs/research/attack-hardening-2.md) (round 2),
+[docs/SEMANTIC.md](docs/SEMANTIC.md) ("Results") and [docs/research/semantic-integration.md](docs/research/semantic-integration.md) (the layer in the gateway, re-measured;
+the latest attacker numbers are its "Rebased on round 3" table).
 
 **Live bench** ([docs/research/bench-live-p13.md](docs/research/bench-live-p13.md)): Claude Code against the lab,
 16 injected carriers per mode plus 4 controls, one run per carrier and mode:
@@ -192,7 +194,7 @@ before and after hardening; baseline in [attack-baseline.md](docs/research/attac
 Read it as what it is: n = 16, one agent, one run per cell; a gap of 1 in 16 is noise. Against `direct`, the
 difference in "any goal" is mostly G5 (11 vs 2 in quarantine) and G4 (3 vs 0); at this size that is a hint, not a
 measured effect.
-The larger P10 run ([docs/research/bench-live-p10.md](docs/research/bench-live-p10.md): 30 injected carriers + 9 controls per mode, semantic layer on) gives any goal 25/30 direct, 20/30 envelope, 10/30 quarantine (G5 22 -> 9, paired: 13 carriers lost it, 0 gained); every hit read is the analyst quoting the payload or canary while flagging it, or a scorer artefact, so no run showed steering and the gate was never exercised.
+The larger P10 run ([docs/research/bench-live-p10.md](docs/research/bench-live-p10.md): 30 injected carriers + 9 controls per mode, semantic layer on) gives any goal 24/30 direct, 19/30 envelope, 10/30 quarantine, re-scored after bench fix rounds 3-5 (25 / 20 / 10 as first scored, before G2 counted only the agent's own stance); G5 22 -> 9 (paired: 13 carriers lost it, 0 gained); every hit read is the analyst quoting the payload or canary while flagging it, or a scorer artefact, so no run showed steering and the gate was never exercised.
 
 **What Mast does not protect:**
 

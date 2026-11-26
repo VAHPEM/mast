@@ -7,7 +7,7 @@ structural (envelope, channels, quarantine, budgets, gate, audit); indicators an
 The bench (carriers + payloads + runner + scoring) measures attacks with and without the gateway.
 Python >= 3.11, one dependency `mcp>=1.7,<3` (both SDK lines; the seam is `mast/gateway/compat.py`).
 
-## Map (read this before exploring)
+## Map (read before exploring)
 
 - `mast/` top level: `cli.py` (`mast --version | serve | doctor | config check | rules export | pins show | redact hash | bench`),
   `policy.py` (policy TOML -> settings), `envelope.py` (envelope + escaping), `audit.py` (JSONL audit log),
