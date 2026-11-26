@@ -73,6 +73,7 @@ import sys  # noqa: E402
 import textwrap  # noqa: E402
 
 import anyio  # noqa: E402
+from tests.timescale import scaled  # noqa: E402
 
 from mast.policy import ToolRule, load_policy, resolve_channel, resolve_consequential  # noqa: E402
 
@@ -310,7 +311,7 @@ def test_review_t1_f9_collision_disables_only_colliding_tools(tmp_path):
     pol = H.write_policy(tmp_path, 'mode = "quarantine"\nprefix = false\n', upstreams=ups)
 
     async def main():
-        with anyio.fail_after(60):
+        with anyio.fail_after(scaled(60)):
             async with H.mast_session(pol) as s:
                 t = await H.tool_names(s)
                 good = H.texts(await H.call(s, "strings"))
@@ -481,7 +482,7 @@ def test_review_t1_f11_oversized_message_discarded_by_relay(tmp_path):
 
     async def main():
         async with H.mast_session(pol) as s:
-            with anyio.fail_after(30):
+            with anyio.fail_after(scaled(30)):
                 big = H.texts(await H.call(s, "strings", {"n": 2_000_000}))
                 small = H.texts(await H.call(s, "strings", {"n": 50}))
                 forged = H.texts(await H.call(s, "forge"))

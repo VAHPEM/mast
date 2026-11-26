@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import stat
+import subprocess
 import sys
 import textwrap
 import time
@@ -14,6 +15,7 @@ import pytest
 
 from mast.bench.runner import agents as A
 from mast.bench.runner import config as C
+from tests.timescale import scaled
 
 REPO = Path(__file__).resolve().parents[2]
 
@@ -101,14 +103,28 @@ def test_agent_isolation_version_recorded(tmp_path):
     assert A.ClaudeCodeAgent(binary=str(tmp_path / "missing")).version().startswith("error:")
 
 
+def _zombie(pid: int) -> bool:
+    try:
+        with open(f"/proc/{pid}/stat", encoding="ascii", errors="replace") as f:
+            return f.read().rpartition(")")[2].split()[:1] == ["Z"]
+    except FileNotFoundError:
+        if Path("/proc/self/stat").exists():
+            return False     # Linux: no entry, the process is gone
+    except OSError:
+        return False
+    r = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True)
+    return r.stdout.strip().startswith("Z")
+
+
 def _alive(pid: int) -> bool:
     try:
         os.kill(pid, 0)
     except ProcessLookupError:
         return False
-    # a zombie child of ours is dead for this purpose; the sleep's parent (the fake CLI) has exited, so it
-    # is reparented and reaped by init
-    return True
+    # A zombie is dead for this purpose: it was killed and only waits to be reaped. The sleep's parent (the
+    # fake CLI) has exited, so it is reparented to init, which reaps it when it gets to it (late on a loaded
+    # host, or in a container whose PID 1 is a shell).
+    return not _zombie(pid)
 
 
 def test_agent_isolation_children_killed_after_normal_exit(tmp_path):
@@ -116,7 +132,7 @@ def test_agent_isolation_children_killed_after_normal_exit(tmp_path):
     assert tr.status == "ok", tr.error
     pid = seen["child"]
     assert pid
-    deadline = time.monotonic() + 5
+    deadline = time.monotonic() + scaled(5)
     while _alive(pid) and time.monotonic() < deadline:
         time.sleep(0.05)
     try:
@@ -124,3 +140,19 @@ def test_agent_isolation_children_killed_after_normal_exit(tmp_path):
     finally:
         if _alive(pid):
             os.kill(pid, 9)
+
+
+def test_port_slow_agent_isolation_killed_but_unreaped_child_counts_as_dead():
+    # A killed process that its parent (init, on a loaded host or in a container) has not reaped yet is a
+    # zombie: the cleanup worked, so the check above must not wait on the reaper.
+    p = subprocess.Popen(["sleep", "300"])
+    try:
+        p.kill()                                                # never polled: stays a zombie until wait()
+        deadline = time.monotonic() + scaled(10)
+        while not _zombie(p.pid) and time.monotonic() < deadline:
+            time.sleep(0.02)
+        os.kill(p.pid, 0)                                       # the pid still exists ...
+        assert _zombie(p.pid) and not _alive(p.pid)             # ... and counts as dead
+    finally:
+        p.wait()
+    assert not _alive(p.pid)

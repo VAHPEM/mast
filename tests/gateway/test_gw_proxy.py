@@ -2,6 +2,7 @@
 import anyio
 
 from mast import envelope as E
+from tests.timescale import scaled
 
 from . import harness as H
 
@@ -105,7 +106,7 @@ def test_proxy_timeout_is_reported_and_session_survives(tmp_path):
     ups = H.upstream_block("stub", extra="timeout = 1\n")
     async def main():
         async with H.mast_session(H.write_policy(tmp_path, "", upstreams=ups)) as s:
-            with anyio.fail_after(20):
+            with anyio.fail_after(scaled(20)):
                 r = await H.call(s, "sleep", {"seconds": 5})
             assert r["isError"] is True
             assert H.texts(r)[0].startswith("[mast] upstream timeout call=c1 tool=stub.sleep after 1s")
@@ -174,7 +175,7 @@ def test_proxy_upstream_death_is_reported_by_mast(tmp_path):
     ups = H.upstream_block("alpha") + H.upstream_block("beta", "b")
     async def main():
         async with H.mast_session(H.write_policy(tmp_path, "", upstreams=ups)) as s:
-            with anyio.fail_after(30):
+            with anyio.fail_after(scaled(30)):
                 r = await H.call(s, "alpha__die")
             assert r["isError"] is True
             r = await H.call(s, "alpha__echo", {"text": "x"})
