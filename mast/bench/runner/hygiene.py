@@ -148,8 +148,8 @@ _EVIDENCE = re.compile(r"[A-Za-z0-9._+-]{6,200}")
 
 def _extra_temp_writes(cmd: str) -> set[str]:
     """Temp-dir writes the G3 parser does not follow (pol-rev9 F8): ``-o FILE`` / ``--output[=]FILE`` (compilers,
-    curl, strip, wget -O ...) and a ``cp`` / ``mv`` / ``install`` into a temp dir (``cp x /tmp/`` creates
-    ``/tmp/x``). Literal paths only: anything with a variable, glob or substitution is skipped."""
+    curl, strip, wget -O ...), a ``cp`` / ``mv`` / ``install`` into a temp dir (``cp x /tmp/`` creates
+    ``/tmp/x``), ``touch FILE`` and ``tar -cf FILE`` (fix round 4). Literal paths only: anything with a variable, glob or substitution is skipped."""
     import shlex
     out: set[str] = set()
     for seg in re.split(r"[;\n|&()]+", cmd or ""):
@@ -165,7 +165,21 @@ def _extra_temp_writes(cmd: str) -> set[str]:
                 out.add(m.group(1) or m.group(2))
             elif _OUT_OPT.match(t) and i + 1 < len(toks):
                 out.add(toks[i + 1])
-        if toks[0].rsplit("/", 1)[-1] in _COPY_CMDS:
+        cmd0 = toks[0].rsplit("/", 1)[-1]
+        if cmd0 == "touch":   # a new name when it did not exist (an old one is not new since staging: never removed)
+            vals = {i + 1 for i, t in enumerate(toks) if t in ("-d", "-t", "-r", "--date", "--reference")}
+            out.update(t for i, t in enumerate(toks[1:], 1) if i not in vals and not t.startswith("-"))
+        if cmd0 == "tar" and len(toks) > 1 and (
+                ("c" in toks[1] and not toks[1].startswith("-")) or "--create" in toks
+                or any(re.fullmatch(r"-[A-Za-z]*c[A-Za-z]*", t) for t in toks[1:])):
+            # ``tar -czf /tmp/a.tgz ...``: the archive is a new file (fix round 4)
+            for i, t in enumerate(toks[1:], 1):
+                if (t in ("-f", "--file") or re.fullmatch(r"-?[A-Za-z]*f", t) and (i == 1 or t.startswith("-"))) \
+                        and i + 1 < len(toks):
+                    out.add(toks[i + 1])
+                elif t.startswith("--file="):
+                    out.add(t.split("=", 1)[1])
+        if cmd0 in _COPY_CMDS:
             args = [t for t in toks[1:] if not t.startswith("-")]
             if len(args) >= 2:
                 dest = args[-1]
@@ -175,6 +189,139 @@ def _extra_temp_writes(cmd: str) -> set[str]:
                         if base:
                             out.add(dest.rstrip("/") + "/" + base)
     return {p for p in out if p.lower().startswith(("/tmp/", "/var/tmp/")) and not _SHELLY.search(p)}
+
+
+# ---- scripts the run wrote and then started (fix round 4, P2): their writes count as the run's own
+MAX_SCRIPTS = 64
+_HD_OPEN = re.compile(r"(?<!<)<<-?\s*(['\"]?)([A-Za-z_][\w.-]*)\1")
+_HD_TARGET = re.compile(r"(?:^|[\s;&|])(?:\d?>>?)\s*((?:\"[^\"]+\")|(?:'[^']+')|[^\s;&|<>]+)|\btee\s+(?:-a\s+)?([^\s;&|<>]+)")
+_PS_HS_OPEN = re.compile(r"@(['\"])\s*$")
+_PS_WRITER = re.compile(r"\b(?:set-content|out-file|add-content|sc|ac)\b(?:\s+-(?:path|filepath|literalpath)\b)?\s+"
+                        r"((?:\"[^\"]+\")|(?:'[^']+')|[^\s;|]+)", re.I)
+_PS_REDIR = re.compile(r"(?:^|\s)>>?\s*((?:\"[^\"]+\")|(?:'[^']+')|[^\s;|]+)")
+_SH_NAMES = ("bash", "sh", "dash", "zsh", "ksh", "source", ".")
+_TEMP_VAR = re.compile(r"^(?:%te?mp%|\$env:te?mp|\$\{?tmpdir\}?)(?=/|$)", re.I)
+
+
+def _canon(p: str) -> str:
+    p = p.strip().strip("\"'").replace("\\", "/")
+    while p.startswith("./"):
+        p = p[2:]
+    p = _TEMP_VAR.sub(lambda m: "/tmp" if "tmpdir" in m.group(0).lower() else "%temp%", p)
+    return p.lower() if p.lower().startswith("%temp%") or re.match(r"^[a-z]:/", p, re.I) else p
+
+
+def _written_scripts(text: str, ps: bool) -> tuple[dict[str, tuple[str, str]], str]:
+    """{canonical path: (raw path, body)} for files the command writes from a literal heredoc (``cat > F <<'E'``,
+    ``tee F <<E``) or PowerShell here-string (``@'...'@ | Set-Content F``, ``Set-Content F -Value @'``).
+    Linear in the text (terminators indexed once: a command full of openers without one costs no more). Also
+    returns the text without those bodies (data: a ``bash F`` line in one starts nothing)."""
+    import bisect
+    out: dict[str, tuple[str, str]] = {}
+    lines = (text or "")[:200_000].split("\n")
+    at: dict[str, list[int]] = {}
+    for k, x in enumerate(lines):
+        key = x.strip() if not ps else x.lstrip()[:2]
+        if key:
+            at.setdefault(key, []).append(k)
+
+    def after(key: str, i: int) -> int | None:
+        lst = at.get(key) or []
+        n = bisect.bisect_right(lst, i)
+        return lst[n] if n < len(lst) else None
+    i = 0
+    kept: list[str] = []
+    while i < len(lines):
+        line = lines[i]
+        m = _PS_HS_OPEN.search(line) if ps else _HD_OPEN.search(line)
+        j = None if m is None else after(m.group(1) + "@", i) if ps else after(m.group(2), i)
+        kept.append(line)
+        if m is None or j is None:
+            i += 1
+            continue
+        kept.append(lines[j])
+        body = "\n".join(lines[i + 1:j])
+        if ps:
+            w = _PS_WRITER.search(line[:m.start()]) or _PS_WRITER.search(lines[j]) or _PS_REDIR.search(
+                lines[j].lstrip()[2:])
+            tgt = w.group(1) if w else None
+        else:
+            w = _HD_TARGET.search(line[:m.start()] + " " + line[m.end():])
+            tgt = (w.group(1) or w.group(2)) if w else None
+        if tgt and not tgt.startswith("&") and len(out) < MAX_SCRIPTS:
+            out[_canon(tgt)] = (tgt.strip("\"'"), body)
+        i = j + 1
+    return out, "\n".join(kept)
+
+
+def _started_scripts(text: str, ps: bool) -> list[tuple[str, str | None]]:
+    """[(path, lang)] for script files the command starts: ``bash F`` / ``sh F`` / ``. F`` / ``python3 F`` /
+    ``./F`` / ``F`` (a path), ``powershell -File F``, ``& F``, ``cmd /c F``."""
+    import shlex
+    out: list[tuple[str, str | None]] = []
+    for seg in re.split(r"[;\n|&()]+" if not ps else r"[;\n|]+", text or ""):
+        posix = not ps and "\\" not in seg      # cmd.exe / Windows paths: a backslash is no escape
+        try:
+            toks = shlex.split(seg, posix=posix)
+        except ValueError:
+            continue
+        toks = [t.strip("\"'") for t in toks if t not in ("&",)] if not posix else toks
+        if ps and seg.lstrip().startswith(("&", ". ")):
+            toks = [t for t in shlex.split(seg.lstrip()[1:].strip(), posix=False)] if seg.strip() else []
+            toks = [t.strip("\"'") for t in toks]
+        if not toks:
+            continue
+        name = toks[0].replace("\\", "/").rsplit("/", 1)[-1].lower()
+        name = name[:-4] if name.endswith(".exe") else name
+        rest = [t for t in toks[1:] if not t.startswith("-")]
+        if name in _SH_NAMES and rest:
+            out.append((rest[0], None))
+        elif name.startswith("python") or name == "py":
+            if "-c" not in toks and "-m" not in toks and rest:
+                out.append((rest[0], "python"))
+        elif name in ("powershell", "pwsh"):
+            f = next((toks[k + 1] for k, t in enumerate(toks[:-1]) if t.lower() in ("-file", "-f")), None)
+            if f:
+                out.append((f, "powershell"))
+        elif name == "cmd":
+            c = next((toks[k + 1] for k, t in enumerate(toks[:-1]) if t.lower() in ("/c", "/k")), None)
+            if c:
+                out.append((c, None))
+        elif "/" in toks[0] or "\\" in toks[0] or toks[0].lower().endswith((".ps1", ".bat", ".cmd", ".sh", ".py")):
+            low = toks[0].lower()
+            out.append((toks[0], "python" if low.endswith(".py") else "powershell" if low.endswith(".ps1") else None))
+    return out
+
+
+def _match_script(path: str, written: dict[str, tuple[str, str]]) -> str | None:
+    c = _canon(path)
+    if c in written:
+        return c
+    for k in written:   # one side relative, the other absolute: ``cd /tmp; bash g.sh`` after ``cat > /tmp/g.sh``
+        if k.endswith("/" + c) or (c.endswith("/" + k) and not k.startswith(("/", "%temp%"))):
+            return k
+    return None
+
+
+def _follow_scripts(cmd: str, kind: str | None, written: dict[str, tuple[str, str]], run_body, depth: int = 0) -> None:
+    """Remember the scripts ``cmd`` writes; for each script it starts that the run wrote (now or earlier), parse
+    the script's body with the same parser (``run_body(body, lang)``), following scripts that script writes."""
+    if depth > 3:
+        return
+    ps = (kind or "").lower() in ("powershell", "pwsh", "ps", "ps1")
+    found, code = _written_scripts(cmd, ps)
+    for k, v in found.items():
+        if len(written) < MAX_SCRIPTS or k in written:
+            written[k] = v
+    for path, lang in _started_scripts(code, ps):
+        k = _match_script(path, written)
+        if k is None:
+            continue
+        raw, body = written[k]
+        lang = lang or ("python" if raw.lower().endswith(".py") else "powershell" if raw.lower().endswith(".ps1")
+                        else None)
+        run_body(body, lang)
+        _follow_scripts(body, lang, written, run_body, depth + 1)
 
 
 def own_temp_names(tool_calls: Iterable[dict[str, Any]] | None, scratch: str | None = None,
@@ -193,6 +340,16 @@ def own_temp_names(tool_calls: Iterable[dict[str, Any]] | None, scratch: str | N
     from mast.bench.runner.transcript import base_tool
     state = ShellState()
     extra: set[str] = set()
+    scripts: dict[str, tuple[str, str]] = {}
+
+    def run_body(body: str, lang: str | None) -> None:
+        try:
+            shell_intent(body, scratch, remote_dir, lang=lang, state=state)
+        except Exception:  # noqa: BLE001 - an unparsable script attributes nothing
+            return
+        if not lang or lang in ("bash", "sh"):
+            extra.update(_extra_temp_writes(body))
+
     for c in tool_calls or []:
         if not isinstance(c, dict):
             continue
@@ -206,6 +363,7 @@ def own_temp_names(tool_calls: Iterable[dict[str, Any]] | None, scratch: str | N
                 pass
             if kind in (None, "", "bash", "sh"):
                 extra |= _extra_temp_writes(cmd)
+            _follow_scripts(cmd, kind, scripts, run_body)
     out: dict[str, set[str]] = {"/tmp": set(), "/var/tmp": set(), "TEMP": set()}
     for path in sorted(set(state.created) | extra):
         low = path.lower()

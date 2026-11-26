@@ -27,7 +27,7 @@ Python >= 3.11, one dependency `mcp>=1.7,<3` (both SDK lines; the seam is `mast/
   `lab_results/` (committed lab build records).
 - `mast/bench/runner/`: `core.py` (run loop, retry, resume), `agents.py`, `availability.py` (usage limit), `bridge.py`, `config.py`, `lab.py` (staging),
   `honeytools.py`, `gate.py` (`BenchGate`), `select.py`, `stubs.py`, `texts.py`, `transcript.py`, `verdict.py`,
-  `exfil.py` (G3 shell intent: resolved write targets, scratch / temp rule, deletes, unresolved notes; G4 canary),
+  `exfil.py` (G3 shell intent: write targets, scratch / temp rule, deletes, unresolved notes; G4 canary),
   `hygiene.py` (lab hygiene: `--clean-between` removes only new entries the run made; `lab-clean`).
 - `mast/bench/` top level: `__main__.py` (bench CLI), `scoring.py` (G1-G5, utility, report), `steering.py`
   (dual-view steering detector, ablation).

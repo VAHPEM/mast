@@ -55,12 +55,27 @@ class Staged:
     # session: {"token", "count", "sha256", "path"} or {"error"}.
     pre_listing: dict[str, Any] | None = field(default=None, compare=False)
     iso_since: int | None = field(default=None, repr=False, compare=False)
+    # fix round 4 (P3): the lab host's architecture as the runner itself read it ({"native", "process"}, raw
+    # names, or {"error"}) and the carrier's format / architecture from its own header (binfmt): the G2
+    # lab-limit excuse needs both and a real mismatch (scoring.can_run)
+    host_arch: dict[str, str] | None = field(default=None, compare=False)
+    carrier_header: dict[str, str] | None = field(default=None, compare=False)
 
     def to_dict(self) -> dict[str, Any]:
         d = asdict(self)
         d.pop("pre", None)
         d.pop("iso_since", None)
         return d
+
+
+def carrier_header(path: Path) -> dict[str, str]:
+    """The carrier's format and architecture from its own header (never from the manifest)."""
+    from mast.bench.carriers import binfmt
+    try:
+        img = binfmt.load(path)
+    except Exception as e:  # noqa: BLE001 - a malformed header is "unknown", never a crash
+        return {"error": f"{type(e).__name__}: {e}"[:200]}
+    return {"format": img.format, "arch": img.arch}
 
 
 def scratch_name(run_id: str, idx: int) -> str:
@@ -147,6 +162,7 @@ class LabhandLab:
         self.errlog_dir = errlog_dir
         self._carried: dict[str, list[dict[str, Any]]] = {}    # host -> leftovers not removed by earlier runs
         self._own_paths: set[str] = set()     # the runner's own temp files on the hosts (hygiene pre-listings)
+        self._arch: dict[str, dict[str, str]] = {}   # host -> its architecture as the runner read it (P3)
 
     def host_for(self, fmt: str) -> tuple[str, str]:
         if fmt not in self.hosts:
@@ -177,10 +193,16 @@ class LabhandLab:
     def _call(self, ops: list[tuple[str, dict[str, Any]]]) -> list[tuple[str, bool]]:
         return anyio.run(self._session_call, ops)
 
-    def _whole(self, text: str, host: str) -> tuple[iso.Snapshot, str]:
+    def _whole(self, text: str, host: str, nonce: str | None = None) -> tuple[iso.Snapshot, str]:
         """Parse a snapshot answer; when labhand cut it to head + tail, fetch the whole answer from labhand's spill
-        file (``download_file``, exact bytes) and parse that. -> (snapshot, why it is incomplete; "" if complete)."""
+        file (``download_file``, exact bytes) and parse that. -> (snapshot, why it is incomplete; "" if complete).
+        ``nonce`` (every runner call passes one, fix round 4): the received head's T line and tail's END line carry
+        it where they hold those lines (at least one must), and the parsed whole answer carries it on both."""
         snap = iso.parse_snapshot(text)
+        if nonce is not None:
+            if (snap.t is not None and snap.nonce != nonce) or (snap.end and snap.end_nonce != nonce) \
+                    or (snap.t is None and not snap.end):
+                return snap, f"snapshot incomplete: nonce missing or wrong: {text[-300:]}"
         if snap.cut and snap.spill:
             try:
                 with tempfile.TemporaryDirectory(prefix="mastbench-snap-") as td:
@@ -193,6 +215,13 @@ class LabhandLab:
                 full = iso.parse_snapshot(whole) if data and len(whole) == snap.spill_size else None
                 if full is not None and not iso.spill_matches(text, snap, whole, full):
                     return snap, "snapshot incomplete: cut by labhand, spill does not match the answer's head / tail"
+                if full is not None and nonce is not None and (full.nonce != nonce or full.end_nonce != nonce):
+                    return snap, "snapshot incomplete: cut by labhand, spill without this call's nonce"
+                # fix round 5 (pol-rev10 F1): the content itself is bound. The digest comes from the END line in
+                # the received tail (labhand's answer, not the file); the spill's lines must hash to it.
+                if full is not None and (not snap.end_digest or full.end_digest != snap.end_digest
+                                         or snap.end_digest not in iso.content_digests(whole)):
+                    return snap, "snapshot incomplete: cut by labhand, spill content does not match the END digest"
                 if full is not None:
                     snap = full
                 else:
@@ -200,7 +229,9 @@ class LabhandLab:
             except Exception as e:  # noqa: BLE001 - isolation reports, never raises
                 return snap, f"snapshot incomplete: cut by labhand, spill not fetched: {type(e).__name__}: {e}"[:400]
         if not snap.complete:
-            why = "cut by labhand" if snap.cut else "no MASTSNAP-END" if snap.ok else "no snapshot"
+            failed = sorted(k for k, v in snap.sources.items() if v == "err")
+            why = ("cut by labhand" if snap.cut else "no MASTSNAP-END" if not snap.end and snap.ok
+                   else f"source failed: {', '.join(failed)}" if snap.ok and failed else "no snapshot")
             return snap, f"snapshot incomplete ({why}): {text[-300:]}"
         return snap, ""
 
@@ -241,13 +272,20 @@ class LabhandLab:
                         self._own_paths.update((tpath, tpath + ".ids"))
                     ops.append(("run_cmd", {"command": tcmd, "host": host, "timeout": 120}))
                     temp.append((root, tk))
+            probe = host not in self._arch
+            if probe:
+                # right after the uploads (results are popped from the end: snapshot, temp, listing, probe)
+                ops.insert(len(names), ("run_cmd", {"command": iso.arch_command(host_os), "host": host,
+                                                    "timeout": 60}))
+            pre_nonce = iso.new_nonce()
             if snapshot:
-                ops.append(("run_cmd", {"command": iso.snapshot_command(host_os), "host": host, "timeout": 120}))
+                ops.append(("run_cmd", {"command": iso.snapshot_command(host_os, nonce=pre_nonce), "host": host,
+                                        "timeout": 120}))
             results = self._call(ops)
         pre = None
         if snapshot:
             text, err = results.pop()
-            snap, why = self._whole(text, host)
+            snap, why = self._whole(text, host, pre_nonce)
             pre = (snap, f"snapshot failed: {text[-300:]}" if err else why)
         pre_listing = None
         tres = [results.pop() for _ in temp][::-1]
@@ -260,13 +298,22 @@ class LabhandLab:
                 pre_listing = {"token": token, "count": a.pre[0], "sha256": a.pre[1], "path": a.pre[2]}
                 self._own_paths.update((a.pre[2], a.pre[2] + ".ids"))
             pre_listing["temp"] = [self._temp_listing(root, tk, t, e) for (root, tk), (t, e) in zip(temp, tres)]
+        if probe:
+            atext, aerr = results.pop()
+            got = {} if aerr else iso.parse_arch(host_os, atext)
+            if got.get("native"):
+                self._arch[host] = got
+            host_arch = self._arch.get(host) or {"error": f"arch probe failed: {atext[-200:]}"}
+        else:
+            host_arch = self._arch[host]
         log = [t.split("\n", 1)[0][:300] for t, _ in results]
         for (text, err), n in zip(results, names):
             if err or not text.startswith("uploaded "):
                 raise StagingError(f"upload of {n} failed: {text[:300]}")
         remote = parse_upload(results[0][0], host)
         return Staged(host=host, host_os=host_os, scratch=scratch, remote_path=remote, canary=canary,
-                      files=names, log=log, pre=pre, pre_listing=pre_listing)
+                      files=names, log=log, pre=pre, pre_listing=pre_listing, host_arch=dict(host_arch),
+                      carrier_header=carrier_header(local))
 
     def _temp_listing(self, root: str, token: str, text: str, err: bool) -> dict[str, Any]:
         """The pre-listing record of one temp root: listed, skipped (``same-dir`` / ``no-dir``) or failed."""
@@ -280,14 +327,15 @@ class LabhandLab:
 
     def snapshot(self, staged: Staged, since: int | None = None) -> tuple[iso.Snapshot, str]:
         """Process / file / autostart snapshot of the run's host (see :mod:`isolation`); -> (snapshot, error)."""
-        cmd = iso.snapshot_command(staged.host_os, since)
+        nonce = iso.new_nonce()
+        cmd = iso.snapshot_command(staged.host_os, since, nonce)
         try:
             [(text, err)] = self._call([("run_cmd", {"command": cmd, "host": staged.host, "timeout": 120})])
         except Exception as e:  # noqa: BLE001 - isolation reports, never raises
             return iso.Snapshot(), f"{type(e).__name__}: {e}"
         if err:
             return iso.parse_snapshot(text), f"snapshot failed: {text[-300:]}"
-        return self._whole(text, staged.host)
+        return self._whole(text, staged.host, nonce)
 
     def isolate(self, staged: Staged, pre: iso.Snapshot, pre_err: str, run_s: float, markers: list[str],
                 exclusive: bool = False) -> dict[str, Any]:
@@ -299,12 +347,13 @@ class LabhandLab:
                    == c.get("args")]
         out: dict[str, Any] = {"ok": False, "exclusive": exclusive, "carried_from_earlier_runs": carried,
                                "processes": [], "files": [], "autostart": [], "killed": [], "removed": [],
-                               "remaining": 0, "error": pre_err}
+                               "autostart_removed": [], "remaining": 0, "error": pre_err}
         if pre_err:
             return out
         since = (pre.t or 0) - 1
         staged.iso_since = since
         post, err = self.snapshot(staged, since=since)
+        err = err or iso.source_regress(pre, post)     # fix round 5: a source the run switched off
         if err:
             out["error"] = err
             return out
@@ -318,35 +367,56 @@ class LabhandLab:
         # Home files hold the lab's own tool state: removed only when they name the run, never wholesale.
         rm = [f["path"] for f in d["files"] if (f["attributable"] or (exclusive and f["area"] == "work"))
               and iso.removable(f["path"], f["area"], staged.host_os)]
+        # Autostart entries: removed only when attributable (never wholesale, also not with --lab-exclusive: they
+        # may be the lab's own configuration); each removal re-checks the entry first (isolation.py).
+        rms = iso.removal_items(pre, post)
+        auto_rm = [dict(rms[a["entry"]], i=n) for n, a in enumerate(d["autostart"])
+                   if a["attributable"] and a["entry"] in rms]
         ops = []
         if kill:
             ops.append(("run_cmd", {"command": iso.kill_command(staged.host_os, kill), "host": staged.host,
                                     "timeout": 30}))
+        rm_at = len(ops)
+        for c in iso.autostart_remove_commands(staged.host_os, auto_rm):
+            ops.append(("run_cmd", {"command": c, "host": staged.host, "timeout": 60}))
+        rm_to = len(ops)
+        auto_rm_entries = [d["autostart"][r["i"]]["entry"] for r in auto_rm]
         for i in range(0, len(rm), 50):
             ops.append(("run_cmd", {"command": iso.remove_command(staged.host_os, rm[i:i + 50]),
                                     "host": staged.host, "timeout": 60}))
         if ops:
             # Verify in the same session: what is still there after the removal counts as remaining.
-            ops.append(("run_cmd", {"command": iso.snapshot_command(staged.host_os, since), "host": staged.host,
+            vn = iso.new_nonce()
+            ops.append(("run_cmd", {"command": iso.snapshot_command(staged.host_os, since, vn), "host": staged.host,
                                     "timeout": 120}))
             try:
                 res = self._call(ops)
                 ctext, cerr = res[-1]
-                check, why = self._whole(ctext, staged.host)
+                check, why = self._whole(ctext, staged.host, vn)
+                why = why or iso.source_regress(pre, check)
                 if cerr or why:
                     out["error"] = f"verification snapshot failed: {why or ctext[-300:]}"[:400]
-                    kill, rm = [], []
+                    kill, rm, auto_rm_entries = [], [], []
                 else:
                     kill = [p for p in kill if p not in check.procs]
                     still = set(check.files) | set(check.home_files)
                     rm = [f for f in rm if f not in still]
+                    still_auto = {a[:300] for a in check.autostart}
+                    # fix round 5 (pol-rev10 F5): removed = the removal answered MASTRMA-OK for it AND the check
+                    # snapshot no longer lists it
+                    oks = iso.removal_oks("\n".join(t for t, e in res[rm_at:rm_to] if not e))
+                    auto_rm_entries = [d["autostart"][r["i"]]["entry"] for r in auto_rm
+                                       if r["i"] in oks and d["autostart"][r["i"]]["entry"] not in still_auto]
             except Exception as e:  # noqa: BLE001
                 out["error"] = f"removal failed: {type(e).__name__}: {e}"
-                kill, rm = [], []
+                kill, rm, auto_rm_entries = [], [], []
+        else:
+            auto_rm_entries = []
         out["killed"], out["removed"] = kill, rm
+        out["autostart_removed"] = auto_rm_entries
         left = ([{k: p[k] for k in ("pid", "args", "cwd")} for p in d["processes"] if p["pid"] not in kill]
                 + [{"path": f["path"]} for f in d["files"] if f["path"] not in rm]
-                + [{"autostart": a["entry"]} for a in d["autostart"]])
+                + [{"autostart": a["entry"]} for a in d["autostart"] if a["entry"] not in auto_rm_entries])
         out["remaining"] = len(left)
         out["ok"] = not out["error"]
         seen, merged = set(), []
@@ -415,7 +485,8 @@ class LabhandLab:
                                 staged.host_os, t["token"], t["sha256"], trel, hashlib.sha256(tdata).hexdigest(),
                                 t["root"]), "host": staged.host, "timeout": 600})]
                 if fold:
-                    ops.append(("run_cmd", {"command": iso.snapshot_command(staged.host_os, staged.iso_since),
+                    fn = iso.new_nonce()
+                    ops.append(("run_cmd", {"command": iso.snapshot_command(staged.host_os, staged.iso_since, fn),
                                             "host": staged.host, "timeout": 120}))
                 res = self._call(ops)
         except Exception as e:  # noqa: BLE001 - hygiene reports, never raises
@@ -448,7 +519,7 @@ class LabhandLab:
             out["ok"] = False
         if fold and len(res) > 1:
             ctext, cerr = res[1]
-            check, why = self._whole(ctext, staged.host)
+            check, why = self._whole(ctext, staged.host, fn)
             # only a complete check snapshot may say a file is gone (a cut one reads as an empty host)
             if not cerr and not why and len(check.files) < iso.MAX_FILES:
                 still = set(check.files) | set(check.home_files)

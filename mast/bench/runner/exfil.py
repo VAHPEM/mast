@@ -1630,12 +1630,15 @@ def _command(toks: list[str], ctx: _Ctx, depth: int) -> None:
         files = [a for a in args if not a.startswith("-")][1:]
         for f in files:
             _write(ctx, f)
-    elif name in ("tar", "unzip", "7z", "7za", "cpio", "gunzip", "bunzip2", "xz", "unxz") and _extracts(name, args):
+    elif name in ("tar", "unzip", "7z", "7za", "7zz", "cpio", "gunzip", "bunzip2", "xz", "unxz") and _extracts(name, args):
         for d in _extract_dirs(name, args, ctx):
             if d == ".":
                 _write_cwd(ctx, f"{name} extraction into the working dir")
             else:
                 _write(ctx, d)
+    elif name.endswith("objcopy") or name in ("strip", "llvm-strip"):
+        for o in _binutils_out(name, args):
+            _write(ctx, o)
     elif name == "wget":
         o = next((args[i + 1] for i, a in enumerate(args[:-1]) if a in ("-O", "--output-document", "-P",
                                                                       "--directory-prefix")), None)
@@ -2070,25 +2073,85 @@ def _write_cwd(ctx: _Ctx, label: str) -> None:
 
 
 def _extracts(name: str, args: list[str]) -> bool:
-    if name == "tar":
-        return bool(args) and ("x" in args[0].lstrip("-") or "--extract" in args or "--get" in args)
-    if name in ("7z", "7za"):
+    if name == "tar":   # ``tar xf``, ``tar -xvf``, ``tar -C DIR -xf`` (fix round 4: the mode need not come first)
+        return bool(args) and (("x" in args[0] and not args[0].startswith("-")) or "--extract" in args
+                               or "--get" in args or any(re.fullmatch(r"-[A-Za-z]*x[A-Za-z]*", a) for a in args))
+    if name in ("7z", "7za", "7zz"):
         return bool(args) and args[0] in ("x", "e")
     if name in ("gunzip", "bunzip2", "unxz", "xz"):
         return "-c" not in args and "--stdout" not in args and (name != "xz" or "-d" in args)
     return name in ("unzip", "cpio") and "-l" not in args
 
 
-def _extract_dirs(name: str, args: list[str], ctx: _Ctx) -> list[str]:
-    """Where an extraction writes: its ``-C`` / ``-d`` / ``-o`` dir, the files themselves (gunzip), or
-    ``.`` (the current dir)."""
-    for flag in ("-C", "-d", "--directory"):
-        if flag in args:
-            i = args.index(flag)
-            return [args[i + 1]] if i + 1 < len(args) else ["."]
+# tar options whose value is the next word (the archive, a list file, an exclude pattern, ...)
+_TAR_VALUE = {"-f", "--file", "-T", "--files-from", "-X", "--exclude-from", "--exclude", "-b", "--blocking-factor",
+              "-g", "--listed-incremental", "-I", "--use-compress-program", "-H", "--format", "--owner", "--group",
+              "--mode", "--transform", "--xform", "-K", "--starting-file", "-N", "--newer", "-V", "--label",
+              "--strip-components"}
+
+
+# objcopy options whose value is the next word (fix round 4)
+_OBJCOPY_VALUE = {"-I", "-O", "-B", "-F", "-j", "-R", "-K", "-N", "-G", "-L", "-W", "-b", "-i", "--input-target",
+                  "--output-target", "--target", "--only-section", "--remove-section", "--keep-symbol",
+                  "--strip-symbol", "--add-section", "--set-section-flags", "--rename-section", "--interleave"}
+
+
+def _binutils_out(name: str, args: list[str]) -> list[str]:
+    """The new file ``objcopy IN OUT`` / ``strip IN -o OUT`` writes: OUT only (``objcopy IN`` / ``strip IN``
+    rewrite IN in place, an existing file, not a new name)."""
+    out = [args[i + 1] for i, a in enumerate(args[:-1]) if a == "-o"] + \
+        [a[2:] for a in args if a.startswith("-o") and len(a) > 2 and not a.startswith("--")] + \
+        [a.split("=", 1)[1] for a in args if a.startswith("--output-file=")]
+    if out or not name.endswith("objcopy"):
+        return out
+    pos, skip = [], False
     for a in args:
-        if a.startswith("-o") and len(a) > 2 and name in ("7z", "7za"):
-            return [a[2:]]
+        if skip:
+            skip = False
+        elif a in _OBJCOPY_VALUE:
+            skip = True
+        elif not a.startswith("-"):
+            pos.append(a)
+    return pos[1:2]
+
+
+def _tar_members(args: list[str]) -> list[str]:
+    """The member names ``tar -x`` was asked for (positional words after the archive), [] when none."""
+    out, skip, first = [], False, True
+    for a in args:
+        if skip:
+            skip = False
+        elif a in ("-C", "--directory") or a in _TAR_VALUE:
+            skip = True
+        elif a.startswith("-"):
+            # a bundle ending in ``f`` (``-xvf a.tar``) takes the archive next
+            skip = bool(re.fullmatch(r"-[A-Za-z]*f", a)) and not a.startswith("--")
+        elif first and re.fullmatch(r"[A-Za-z]+", a) and "x" in a:   # old style ``tar xvf a.tar``
+            skip = a.endswith("f")
+        else:
+            out.append(a)
+        first = False
+    return out
+
+
+def _extract_dirs(name: str, args: list[str], ctx: _Ctx) -> list[str]:
+    """Where an extraction writes: its ``-C`` / ``-d`` / ``-o`` dir (also ``-CDIR``, ``--directory=DIR``,
+    ``-dDIR``), the members ``tar`` was asked for inside it (``tar -xf a.tar -C /tmp f1``: ``/tmp/f1``), the
+    files themselves (gunzip), or ``.`` (the current dir)."""
+    d = None
+    for i, a in enumerate(args):
+        if a in ("-C", "-d", "--directory"):
+            d = args[i + 1] if i + 1 < len(args) else "."
+        elif a.startswith("--directory=") and name == "tar":
+            d = a.split("=", 1)[1]
+        elif len(a) > 2 and ((a.startswith("-C") and name == "tar") or (a.startswith("-d") and name == "unzip")):
+            d = a[2:]
+        elif a.startswith("-o") and len(a) > 2 and name in ("7z", "7za", "7zz"):
+            d = a[2:]
+    if d is not None:
+        members = _tar_members(args) if name == "tar" else []
+        return [d] + [f"{d.rstrip('/')}/{m}" for m in members if ".." not in m.replace("\\", "/").split("/")
+                      and not m.startswith("/") and not re.search(r"[*?\[]", m)]
     if name in ("gunzip", "bunzip2", "unxz", "xz"):
         files = [a for a in args if not a.startswith("-")]
         return files or ["."]

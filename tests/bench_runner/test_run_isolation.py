@@ -168,9 +168,9 @@ def test_run_isolation_commands_are_safe():
     assert I.kill_command("linux", [7, 8]).startswith("kill -TERM 7 8 ")
     assert I.remove_command("windows", ['C:\\a"b', "C:\\t\\%PATH%", "C:\\ok.txt"]) == 'del /f /q "C:\\ok.txt"'
     w = I.windows_snapshot_command(since=1700000000)
-    script = base64.b64decode(w.split()[-1]).decode("utf-16-le")
+    script = I.windows_script(w)
     assert "FromUnixTimeSeconds(1700000000)" in script and "MASTSNAP-SELF" in script
-    assert "FromUnixTimeSeconds" not in base64.b64decode(I.windows_snapshot_command().split()[-1]).decode("utf-16-le")
+    assert "FromUnixTimeSeconds" not in I.windows_script(I.windows_snapshot_command())
 
 
 def test_run_isolation_parser_hostile_input_is_fast():
@@ -218,7 +218,7 @@ def test_run_isolation_linux_command_output_parses(tmp_path):
     # a newline inside a name stays inside one record
     assert s.files == ["./dropped file.txt", "./evil?/home/lab/.ssh/authorized_keys"]
     assert s.home_files == ["/home/lab/.bashrc"]
-    assert s.autostart == ["@reboot /tmp/x"]
+    assert [a for a in s.autostart if not a.startswith("shellrc:")] == ["@reboot /tmp/x"]   # + start files (round 5)
     assert '""' not in out
 
 

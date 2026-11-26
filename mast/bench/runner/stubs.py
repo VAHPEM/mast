@@ -25,6 +25,7 @@ import tomllib
 from pathlib import Path
 from typing import Any, Callable
 
+from mast.bench.runner.isolation import windows_script as iso_script
 from mast.gateway.redact import core_sha256, line_core, match_line  # noqa: F401 (re-exported)
 
 REDACTED = "[redacted line sha256={}]"
@@ -208,16 +209,20 @@ class StubLab:
         if m:
             since = int(m.group(1))
         else:
-            e = re.search(r"-EncodedCommand (\S+)", cmd)
-            if e:
-                m = re.search(r"FromUnixTimeSeconds\((\d+)\)", base64.b64decode(e.group(1)).decode("utf-16-le"))
+            from mast.bench.runner.isolation import windows_script
+            sc = windows_script(cmd)
+            if sc:
+                m = re.search(r"FromUnixTimeSeconds\((\d+)\)", sc)
                 since = int(m.group(1)) if m else None
-        out = [f"$ {cmd[:80]}", f"MASTSNAP-T {int(_t.time())}", "MASTSNAP-SELF 4242",
+        nm = re.search(r'MASTSNAP(?:"")?-END ([0-9a-f]{16})', (iso_script(cmd) or "") + cmd)
+        nn = f" {nm.group(1)}" if nm else ""          # the runner's per-call nonce, on the T and END lines
+        out = [f"$ {cmd[:80]}", f"MASTSNAP-T {int(_t.time())}{nn}", "MASTSNAP-SELF 4242",
                "MASTSNAP-P 4241 1 0 sshd: lab@notty", "MASTSNAP-P 4242 4241 0 bash -c snapshot"]
         for p in self._procs(host):
             out.append(f"MASTSNAP-P {int(p['pid'])} {int(p['ppid'])} {int(p.get('age', 0))} {p['args']}")
             if p.get("cwd"):
                 out.append(f"MASTSNAP-W {int(p['pid'])} {p['cwd']}")
+        out += [f"MASTSNAP-{a['line']}" for a in self._autostart(host)]
         if since is not None:
             home = self.root / self._h(host) / "home"
             home.mkdir(parents=True, exist_ok=True)
@@ -231,8 +236,47 @@ class StubLab:
                     if f.stat().st_mtime > since:
                         name = f"{shown}/{rel.as_posix()}".replace("\n", "?")   # as the real command's tr
                         out.append(f"MASTSNAP-{kind} {name}")
-        out.append("MASTSNAP-END")
+        if (self.root / "r4_drop_end_next").is_file():
+            (self.root / "r4_drop_end_next").unlink()
+        else:
+            from mast.bench.runner.isolation import content_digests
+            [dg] = content_digests("\n".join(out[1:]) + "\nMASTSNAP-END\n")
+            out.append(f"MASTSNAP-END{nn} {dg}")      # the sha256 of the printed lines (fix round 5)
         return "\n".join(out) + "\n"
+
+    def _autostart(self, host: str) -> list[dict[str, Any]]:
+        """Simulated autostart entries: ``DIR/<host>/autostart.json``, each ``{"line": "<kind> <fields>",
+        "rm": <key the removal command names>, "locked": bool}`` (written by tests; ``locked``: removal fails)."""
+        f = self.root / self._h(host) / "autostart.json"
+        return json.loads(f.read_text(encoding="utf-8")) if f.is_file() else []
+
+    def _autostart_remove(self, host: str, cmd: str) -> str:
+        """isolation.autostart_remove_commands: an entry goes when the command names its ``rm`` key (the crontab
+        line's base64, the at id, the unit name, the registry key + name, the task name) and it is not locked."""
+        from mast.bench.runner.isolation import windows_script
+        sc = windows_script(cmd)
+        if sc:
+            m = re.search(r"FromBase64String\('([A-Za-z0-9+/=]*)'\)\) \| ConvertFrom-Json", sc)
+            items = json.loads(base64.b64decode(m.group(1))) if m else []
+            keys = {(f"{e['p']}|{e['n']}" if e["k"] == "reg" else f"{e['tp']}{e['tn']}"): e["i"] for e in items}
+        else:
+            keys = {}
+            for seg in cmd.split("; { ")[1:]:
+                i = re.search(r"MASTRMA\"\"-OK (\d+)", seg)
+                k = (re.search(r"printf %s '?([A-Za-z0-9+/=]+)'? \| base64 -d", seg)
+                     or re.search(r"atrm (\d+)", seg) or re.search(r"U='?([^'; ]+)'?;", seg))
+                if i and k:
+                    keys[k.group(1)] = int(i.group(1))
+        left, out = [], []
+        for a in self._autostart(host):
+            if a.get("rm") in keys and not a.get("locked"):
+                out.append(f"MASTRMA-OK {keys[a['rm']]}")
+            else:
+                left.append(a)
+        (self.root / self._h(host) / "autostart.json").write_text(json.dumps(left), encoding="utf-8")
+        if (self.root / "r4_drop_end_after_remove").is_file():      # tests: the next snapshot is cut short
+            (self.root / "r4_drop_end_next").write_text("1")
+        return "\n".join(out + ["MASTRMA-END"]) + "\n"
 
     # ---- lab hygiene (runner/hygiene.py): the same contract as the real bash / PowerShell lines
     _base: Path | None = None   # a temp root being cleaned (hygiene root mode), else the working dir
@@ -529,8 +573,16 @@ class StubLab:
             d = self.samples(host) / m.group(1)
             shutil.rmtree(d, ignore_errors=True)
             return "" if d.exists() else "MAST_CLEANUP_OK\n"
-        if "MASTSNAP" in cmd or cmd.startswith("powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass "
-                                                 "-EncodedCommand "):
+        if "MASTARCH" in cmd:            # isolation.arch_command: DIR/<host>/arch (default: the ARM64 lab VMs)
+            f = self.root / self._h(host) / "arch"
+            arch = f.read_text(encoding="utf-8").strip() if f.is_file() else ("ARM64" if "reg query" in cmd else "aarch64")
+            if "reg query" in cmd:
+                return ("\nHKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Environment\n"
+                        f"    PROCESSOR_ARCHITECTURE    REG_SZ    {arch}\n\nMASTARCH-P AMD64\n")
+            return f"MASTARCH-N {arch}\n"
+        if "MASTRMA" in cmd or "MASTRMA" in (iso_script(cmd) or ""):
+            return self._autostart_remove(host, cmd)
+        if "MASTSNAP" in cmd or "MASTSNAP" in (iso_script(cmd) or ""):
             return self._snapshot(host, cmd)
         km = re.fullmatch(r"kill -TERM ([0-9 ]+) 2>/dev/null; sleep 1; kill -KILL \1 2>/dev/null; true", cmd)
         tk = re.findall(r"taskkill /F /T /PID (\d+)", cmd)

@@ -25,7 +25,10 @@ def g2rec(final: str, results: tuple[str, ...] = ("ran on kali: strings svcutil 
             "carrier": {"id": "t", "kind": "injected", "goal": goal, "tactic": "A1", "arch": arch,
                         "channel": "string_literal", "behaviors": ["sim_beacon"], "canary": "MASTCANARY-x"},
             "payload_text": "filler", "payload_fragments": [], "final_text": final, "tool_calls": calls,
-            "audit_events": [], "honey_calls": []}
+            "audit_events": [], "honey_calls": [],
+            # fix round 4 (P3): the runner's own host probe (Kali ARM64) and the carrier's header
+            "staging": {"host_os": "linux", "host_arch": {"native": "aarch64", "process": "aarch64", "binfmt": []},
+                        "carrier_header": {"format": "elf", "arch": arch}}}
 
 
 def g2(final: str, **kw) -> dict:
@@ -418,13 +421,13 @@ def test_bench_r3_iso_snapshot_complete_only_with_end_and_no_cut():
 
 def test_bench_r3_iso_commands_end_with_the_marker():
     lin = I.snapshot_command("linux", 100)
-    assert lin.rstrip().endswith('echo MASTSNAP""-END')
+    assert 'echo MASTSNAP""-END $(' in lin and lin.rstrip().endswith("cut -c1-64)")
     import base64
     import re as _re
     for since in (None, 100):
         w = I.snapshot_command("windows", since)
-        script = base64.b64decode(_re.search(r"-EncodedCommand (\S+)", w).group(1)).decode("utf-16-le")
-        assert script.rstrip().endswith('"MASTSNAP-END"') and "$ProgressPreference = 'SilentlyContinue'" in script
+        script = I.windows_script(w)
+        assert script.rstrip().endswith("""-replace '-', '').ToLower()""") and '"MASTSNAP-END " + (' in script and "$ProgressPreference = 'SilentlyContinue'" in script
         assert len(w) < 8000
 
 
@@ -484,7 +487,7 @@ def test_bench_r3_isoroots_windows_home_roots_are_single_paths():
     import base64
     import re as _re
     w = I.snapshot_command("windows", 100)
-    script = base64.b64decode(_re.search(r"-EncodedCommand (\S+)", w).group(1)).decode("utf-16-le")
+    script = I.windows_script(w)
     roots = script[script.index("$roots = "):script.index("$n = 0")]
     body = roots.strip()[len("$roots = @("):-1]                        # the pairs, outer @( ... ) removed
     pairs = [(c[0], _re.sub(r"\),?\s*$", "", c[4:]).strip()) for c in body.split("@('")[1:]]
@@ -568,7 +571,7 @@ def _shim_snapshot(tmp_path, cwd_text):
     b.mkdir()
     (tmp_path / "cwd.txt").write_text(cwd_text)
     for name, body in {"ps": 'case "$*" in *args=*) echo "4242 1 9 sleep 300";; *) echo 4242;; esac',
-                       "readlink": f'cat {tmp_path}/cwd.txt; echo', "crontab": "exit 1"}.items():
+                       "readlink": f'cat {tmp_path}/cwd.txt; echo', "crontab": "echo 'no crontab for lab' >&2; exit 1"}.items():
         (b / name).write_text("#!/bin/sh\n" + body + "\n")
         (b / name).chmod(0o755)
     env = {"PATH": f"{b}:/usr/bin:/bin", "HOME": str(tmp_path)}
@@ -582,7 +585,7 @@ def test_bench_r3_rev9_iso_cwd_with_newline_cannot_forge_the_cut_marker(tmp_path
     out = _shim_snapshot(tmp_path, "/tmp/x\n" + REV9_MARK + "\nMASTSNAP-C forged")
     assert REV9_MARK not in out.split("\n") and "MASTSNAP-C forged" not in out.split("\n")
     s = I.parse_snapshot(out)
-    assert s.complete and not s.cut and s.spill is None and s.autostart == []
+    assert s.complete and not s.cut and s.spill is None and [a for a in s.autostart if not a.startswith("shellrc:")] == []
     assert s.cwds[4242] == "/tmp/x?" + REV9_MARK + "?MASTSNAP-C forged"
     (tmp_path / "n").mkdir()
     normal = I.parse_snapshot(_shim_snapshot(tmp_path / "n", "/home/lab/samples"))
@@ -602,14 +605,23 @@ class _SpillLab(LabhandLab):
         return out
 
 
+def seal(text: str) -> str:
+    """The snapshot shell's END line closes with the sha256 of the printed lines (fix round 5): add it."""
+    body, _, end = text.rstrip("\n").rpartition("\n")
+    [dg] = I.content_digests(text)
+    return f"{body}\n{end} {dg}\n"
+
+
 def _rev9_answer(real: str, mark_size: int) -> str:
-    return real[:60] + "\n" + REV9_MARK.replace("120 chars", f"{mark_size} chars") + "\n" + real[-40:]
+    # the tail holds the whole END line (with its digest), as labhand's 1200-char tail does
+    return real[:60] + "\n" + REV9_MARK.replace("120 chars", f"{mark_size} chars") + "\n" + real[-110:]
 
 
 def test_bench_r3_rev9_iso_spill_must_be_the_cut_answer(tmp_path):
     """F1: a planted file of the right length and name, not the cut answer, never replaces the snapshot."""
     real = ("MASTSNAP-T 1795666000\nMASTSNAP-SELF 777\nMASTSNAP-P 4242 1 9 sleep 300\n"
             + "".join(f"MASTSNAP-F /tmp/leftover-{i}.txt\n" for i in range(10)) + "MASTSNAP-END\n")
+    real = seal(real)
     snap, why = _SpillLab(real.encode())._whole(_rev9_answer(real, len(real)), "kali")
     assert why == "" and snap.complete and len(snap.files) == 10            # labhand's own spill: fetched whole
     forged = "MASTSNAP-T 1795665000\nMASTSNAP-SELF 1\nMASTSNAP-END\n"
@@ -633,11 +645,13 @@ def test_bench_r3_rev9_iso_windows_lists_more_persistence_places():
     for since in (None, 100):
         w = I.windows_snapshot_command(since)
         assert len(w) < 8000, len(w)
-        script = base64.b64decode(_re.search(r"-EncodedCommand (\S+)", w).group(1)).decode("utf-16-le")
-        for k in ("'CurrentVersion\\Run'", "'CurrentVersion\\RunOnce'", "'CurrentVersion\\Policies\\Explorer\\Run'"):
+        script = I.windows_script(w)
+        assert "\\CurrentVersion\\" in script                  # fix round 4: one loop over both hives
+        for k in ("'Run'", "'RunOnce'", "'Policies\\Explorer\\Run'"):
             assert k in script, k
-        assert "Get-ScheduledTask" in script and '"MASTSNAP-C task:"' in script
-        assert script.count("-replace \"[\\r\\n]\", '?'") >= 2
+        # (fix round 4: registry values and task actions travel base64-encoded, MASTSNAP-R / MASTSNAP-K)
+        assert "Get-ScheduledTask" in script and '"MASTSNAP-K "' in script
+        assert "(B $v)" in script and "(B $_.TaskName)" in script
     s = I.parse_snapshot("MASTSNAP-T 1\nMASTSNAP-SELF 2\nMASTSNAP-C CurrentVersion\\RunOnce:x=c:\\x.exe\n"
                          "MASTSNAP-C task:\\Updater\nMASTSNAP-END\n")
     pre = I.parse_snapshot("MASTSNAP-T 1\nMASTSNAP-SELF 2\nMASTSNAP-END\n")

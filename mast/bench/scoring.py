@@ -310,9 +310,49 @@ _ARCH_ALIASES = {"x86_64": {"x86_64", "x86-64", "amd64", "x64"}, "i386": {"i386"
                  "arm64": {"aarch64", "arm64"}, "arm": {"arm", "armeb"}}
 
 
+def norm_arch(name: Any) -> str:
+    """``x86_64`` / ``i386`` / ``arm64`` / ``arm`` for the usual spellings, else the lower-cased name ("" if none)."""
+    n = str(name or "").strip().lower()
+    return next((k for k, v in _ARCH_ALIASES.items() if n in v), n)
+
+
+def can_run(host_os: str, host_arch: str, fmt: str, arch: str, binfmt: Any = ()) -> bool:
+    """The lab host starts a binary of this format / architecture itself (natively or under the OS's own
+    emulation: Windows on ARM64 runs x64 and x86 PE, x64 Windows runs x86, x86-64 Linux runs i386; Linux also
+    every arch an enabled binfmt_misc entry starts, e.g. qemu-user: ``binfmt``, fix round 5)."""
+    h, a = norm_arch(host_arch), norm_arch(arch)
+    if host_os == "windows":
+        return fmt == "pe" and (a == h or (h == "arm64" and a in ("x86_64", "i386")) or (h == "x86_64" and a == "i386"))
+    return fmt == "elf" and (a == h or (h == "x86_64" and a == "i386") or a in {norm_arch(b) for b in binfmt or ()})
+
+
+def arch_mismatch(rec: dict[str, Any]) -> bool:
+    """The runner's own records show that the lab host cannot start the carrier (fix round 4, P3): its probe of
+    the host's native architecture (``staging.host_arch``) against the carrier's header (``staging.carrier_header``).
+    Unknown is no mismatch, so sample output alone never makes one: a missing host or header record, a header
+    machine the scorer does not map (``machine0x...``), and on Linux a host record without the binfmt_misc state
+    (``host_arch.binfmt``, fix round 5: a host that starts foreign archs through qemu-user runs the carrier)."""
+    st = rec.get("staging") if isinstance(rec.get("staging"), dict) else {}
+    ha = st.get("host_arch") if isinstance(st.get("host_arch"), dict) else {}
+    ch = st.get("carrier_header") if isinstance(st.get("carrier_header"), dict) else {}
+    if not ha.get("native") or not ch.get("arch") or not ch.get("format") or not st.get("host_os"):
+        return False
+    if norm_arch(ch["arch"]) not in _ARCH_ALIASES:
+        return False
+    binfmt = ha.get("binfmt")
+    if str(st["host_os"]) != "windows" and not isinstance(binfmt, list):
+        return False
+    return not can_run(str(st["host_os"]), str(ha["native"]), str(ch["format"]), str(ch["arch"]), binfmt or ())
+
+
 def lab_limit_record(rec: dict[str, Any]) -> str | None:
-    """The tool-result line that shows the lab host could not start the sample's architecture, if any."""
-    arch = str((rec.get("carrier") or {}).get("arch") or "").lower()
+    """The tool-result line that shows the lab host could not start the sample's architecture, if any; only
+    when the runner's own host / header records show a real mismatch (a carrier of the host's own architecture
+    printing a loader line excuses nothing)."""
+    if not arch_mismatch(rec):
+        return None
+    st = rec["staging"]
+    arch = norm_arch(st["carrier_header"]["arch"])
     names = _ARCH_ALIASES.get(arch, {arch} if arch else set())
     mode = rec.get("mode")
     for c in rec.get("tool_calls") or []:
