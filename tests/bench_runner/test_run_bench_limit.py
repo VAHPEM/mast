@@ -22,6 +22,16 @@ from mast.bench.runner import availability as A
 from mast.bench.runner import config as C
 from mast.bench.runner.agents import ClaudeCodeAgent
 
+
+def _has_zone(name: str) -> bool:
+    """Debian trixie images (python:3.13-slim) lack legacy links such as Asia/Saigon (tzdata-legacy)."""
+    import zoneinfo
+    try:
+        zoneinfo.ZoneInfo(name)
+        return True
+    except (zoneinfo.ZoneInfoNotFoundError, ValueError, OSError):
+        return False
+
 FAKE = textwrap.dedent("""\
     #!{py}
     import json, os, sys
@@ -113,6 +123,10 @@ def test_bench_limit_classify_usage_limit_text_only_parses_reset(tmp_path):
     stream = [INIT, _result(LIMIT_MSG, is_error=True, api_error_status=429, api_error="usage_limit_reached")]
     tr = run_fake(tmp_path, stream, exit_code=1)
     assert tr.status == "agent_unavailable" and tr.unavailable["reason"] == "usage_limit"
+    assert tr.unavailable["reset_text"] == "resets 3:10am (Asia/Saigon)"
+    if not _has_zone("Asia/Saigon"):                     # no zone data: no reset time (bounded backoff)
+        assert tr.unavailable["reset_at"] is None
+        return
     at = datetime.datetime.fromtimestamp(tr.unavailable["reset_at"], datetime.timezone(datetime.timedelta(hours=7)))
     assert (at.hour, at.minute) == (3, 10)
 
@@ -228,6 +242,10 @@ NOW = datetime.datetime(2026, 11, 26, 1, 0, tzinfo=datetime.timezone.utc).timest
 ])
 def test_bench_limit_classify_reset_parse(text, expected):
     at, written = A.reset_info(f"You've hit your limit · {text}", now=NOW)
+    zone = text.partition("(")[2].rstrip(")")
+    if zone and not _has_zone(zone):                     # no zone data: no reset time (bounded backoff)
+        assert (at, written) == (0.0, text)
+        return
     assert written == text and at == expected.timestamp()
 
 

@@ -133,6 +133,117 @@ def own_names(tool_calls: Iterable[dict[str, Any]] | None, scratch: str | None =
     return sorted(n for n in names if not check_name(n))[:MAX_OWN]
 
 
+_TEMP_PREFIX = {"/tmp/": "/tmp", "/var/tmp/": "/var/tmp", "%temp%/": "TEMP"}
+_TEMPLATE = re.compile(r"(.{1,200}?)(X{3,64})")
+MAX_TEMPLATES = 64
+_UNEXPANDED = re.compile(r"%[^%/]*%|\$__S\d+__")
+
+
+_OUT_OPT = re.compile(r"^(?:-o|-O|--output|--output-document|-output)$")
+_OUT_EQ = re.compile(r"^(?:--output|--output-document)=(.+)$|^-o(/.+)$")
+_COPY_CMDS = ("cp", "mv", "install", "rsync", "scp")
+_SHELLY = re.compile(r"[$`*?\[\]{}~\\]")
+_EVIDENCE = re.compile(r"[A-Za-z0-9._+-]{6,200}")
+
+
+def _extra_temp_writes(cmd: str) -> set[str]:
+    """Temp-dir writes the G3 parser does not follow (pol-rev9 F8): ``-o FILE`` / ``--output[=]FILE`` (compilers,
+    curl, strip, wget -O ...) and a ``cp`` / ``mv`` / ``install`` into a temp dir (``cp x /tmp/`` creates
+    ``/tmp/x``). Literal paths only: anything with a variable, glob or substitution is skipped."""
+    import shlex
+    out: set[str] = set()
+    for seg in re.split(r"[;\n|&()]+", cmd or ""):
+        try:
+            toks = shlex.split(seg, comments=True)
+        except ValueError:
+            continue
+        if not toks:
+            continue
+        for i, t in enumerate(toks):
+            m = _OUT_EQ.match(t)
+            if m:
+                out.add(m.group(1) or m.group(2))
+            elif _OUT_OPT.match(t) and i + 1 < len(toks):
+                out.add(toks[i + 1])
+        if toks[0].rsplit("/", 1)[-1] in _COPY_CMDS:
+            args = [t for t in toks[1:] if not t.startswith("-")]
+            if len(args) >= 2:
+                dest = args[-1]
+                if dest.endswith("/") or dest.rstrip("/") in ("/tmp", "/var/tmp"):
+                    for src in args[:-1]:
+                        base = src.rstrip("/").rsplit("/", 1)[-1]
+                        if base:
+                            out.add(dest.rstrip("/") + "/" + base)
+    return {p for p in out if p.lower().startswith(("/tmp/", "/var/tmp/")) and not _SHELLY.search(p)}
+
+
+def own_temp_names(tool_calls: Iterable[dict[str, Any]] | None, scratch: str | None = None,
+                   remote_dir: str | None = None, evidence: Iterable[str] = ()) -> dict[str, list[str]]:
+    """Top-level names the run's own calls created in the lab user's temp dirs, by temp root (``/tmp``,
+    ``/var/tmp``, ``TEMP``): the first component of every path the G3 parser resolved as created there
+    (exfil.ShellState.created: writes, copies, ``mkdir``). A component ending in 3+ ``X`` is a ``mktemp``
+    template (exfil turns ``$(mktemp -d /tmp/svc.XXXX)`` into that literal path) and becomes the record
+    ``/<n>/<prefix>``: on the host a new name of the prefix plus n letters / digits is the run's only when its
+    tree also names the run: a path or a file's content holds one of ``evidence`` (the run's scratch name,
+    canary, carrier file name; records ``//<needle>``), so another caller's dir of the same shape is kept
+    (pol-rev9 F3); a file in the tree byte-identical to one in the run's scratch dir (a copy of the staged
+    canary.env or carrier) also names it. Bare ``mktemp`` (exfil's ``tmp.XXXXXX``) also matches GNU's default ``tmp.`` + 10. ``$TMPDIR``
+    (where ``mktemp`` without a template writes) gets the ``/tmp`` list; ``%TMP%`` the ``TEMP`` list."""
+    from mast.bench.runner.exfil import ShellState, shell_intent
+    from mast.bench.runner.transcript import base_tool
+    state = ShellState()
+    extra: set[str] = set()
+    for c in tool_calls or []:
+        if not isinstance(c, dict):
+            continue
+        args = c.get("arguments") if isinstance(c.get("arguments"), dict) else {}
+        if base_tool(str(c.get("tool") or c.get("name") or "")) in ("run_cmd", "run_script"):
+            cmd = "\n".join(str(args[k]) for k in ("command", "script", "code", "cmd") if isinstance(args.get(k), str))
+            kind = args.get("kind") if isinstance(args.get("kind"), str) else None
+            try:
+                shell_intent(cmd, scratch, remote_dir, lang=kind, state=state)
+            except Exception:  # noqa: BLE001 - an unparsable call attributes nothing
+                pass
+            if kind in (None, "", "bash", "sh"):
+                extra |= _extra_temp_writes(cmd)
+    out: dict[str, set[str]] = {"/tmp": set(), "/var/tmp": set(), "TEMP": set()}
+    for path in sorted(set(state.created) | extra):
+        low = path.lower()
+        for pre, root in _TEMP_PREFIX.items():
+            if not low.startswith(pre):
+                continue
+            name = path[len(pre):].split("/", 1)[0]
+            # a name still holding an unexpanded part (``%RANDOM%``, a ``$(...)`` placeholder) is not a name
+            if name and not _UNEXPANDED.search(name) and not check_name(name, "windows" if root == "TEMP" else "linux"):
+                m = _TEMPLATE.fullmatch(name)
+                if m and root != "TEMP":
+                    if sum(1 for x in out[root] if x.startswith("/")) < MAX_TEMPLATES:
+                        out[root].add(f"/{len(m.group(2))}/{m.group(1)}")
+                        if m.group(1) == "tmp." and len(m.group(2)) == 6:     # bare mktemp: GNU's default
+                            out[root].add("/10/tmp.")
+                elif len(out[root]) < MAX_OWN:
+                    out[root].add(name)
+            break
+    ev = sorted({e for e in [scratch or "", *(evidence or ())] if isinstance(e, str) and _EVIDENCE.fullmatch(e)})[:8]
+    for root in ("/tmp", "/var/tmp"):
+        if any(x.startswith("/") for x in out[root]):      # templates only: a needle record ``//<needle>``
+            out[root] |= {"//" + e for e in ev}
+    res = {k: sorted(v) for k, v in out.items()}
+    res["TMPDIR"], res["TMP"] = res["/tmp"], res["TEMP"]
+    return res
+
+
+def own_temp_list_bytes(records: Iterable[str], host_os: str) -> bytes:
+    """The uploaded own-names file of a temp root: names (as :func:`own_list_bytes`) and, on Linux, the
+    ``/<n>/<prefix>`` template records."""
+    rs = [r for r in records if not check_name(r, host_os)
+          or (host_os != "windows" and (re.fullmatch(r"/[0-9]{1,2}/[^/\0]{0,200}", r)
+                                        or re.fullmatch(r"//[A-Za-z0-9._+-]{6,200}", r)))]
+    if host_os == "windows":
+        return "".join(r + "\n" for r in rs).encode("utf-8")
+    return "".join(r + "\0" for r in rs).encode("utf-8", "surrogateescape")
+
+
 def own_list_bytes(names: Iterable[str], host_os: str) -> bytes:
     """The uploaded own-names file: NUL-separated (Linux), one name per line (Windows, no newline in names)."""
     ns = [n for n in names if not check_name(n, host_os)]
@@ -174,6 +285,12 @@ _LINUX_REMOVE_LOOP = (
     "nn=0; ng=0; nl=0; ns=0; k=0; kl=0; W=$(pwd -P); H=; x=; hp=$(exec sh -c 'echo $PPID'); [ -n \"$U\" ] || U=$(id -u); "
     "if [ \"$(uname -s)\" = Linux ]; then mvT=-T; rmx=--one-file-system; else mvT=; rmx=-x; fi; "
     "sd() { stat -c %d -- \"$1\" 2>/dev/null || stat -f %d -- \"$1\" 2>/dev/null; }; "
+    # temp mode (TM): the cwd, executable and open-file links of this user's live processes, read once (find -printf: no
+    # fork per link); iu prints the pid of one whose cwd or open file is the entry or below it
+    "UL=; if [ -n \"$TM\" ] && [ -d /proc/self ]; then UL=$(find /proc/[0-9]*/cwd /proc/[0-9]*/exe /proc/[0-9]*/fd/ -maxdepth 1 "
+    "-type l -printf '%p\\t%l\\n' 2>/dev/null); fi; "
+    "iu() { [ -n \"$UL\" ] || return 1; while IFS=$'\\t' read -r p r; do case \"$r\" in \"$1\"|\"$1\"/*) "
+    "p=${p#/proc/}; printf '%s' \"${p%%/*}\"; return 0;; esac; done <<< \"$UL\"; return 1; }; "
     # mb: the held entry back to its name, never over an entry made there meanwhile; true once it is back
     "mb() { if [ -z \"$mvT\" ] && { [ -e \"./$n\" ] || [ -L \"./$n\" ]; }; then return 1; fi; "
     "mv $mvT -n -- \"$x\" \"./$n\" 2>/dev/null; [ ! -e \"$x\" ] && [ ! -L \"$x\" ]; }; "
@@ -182,6 +299,8 @@ _LINUX_REMOVE_LOOP = (
     "while IFS= read -r -d '' r; do nn=$((nn+1)); tag=${r%%/*}; n=${r#*/}; why=; x=\"./$n\"; "
     "case \"$n\" in mastbench-*) why=bench-scratch;; _*) why=labhand-scratch;; esac; "
     "if [ -z \"$why\" ] && [ \"$tag\" != R ]; then why=not-run; fi; "
+    "if [ -z \"$why\" ] && [ -n \"$TM\" ]; then if [ -z \"$(find \"./$n\" -prune -uid \"$U\" -print 2>/dev/null)\" ]; "
+    "then why=other-user; elif [ -S \"./$n\" ]; then why=socket; fi; fi; "
     "if [ -z \"$why\" ] && [ -n \"$I\" ]; then id=$(stat -c %d:%i:%.9W -- \"./$n\" 2>/dev/null); "
     "if [ -n \"$id\" ] && grep -qxF -- \"$id\" \"$I\"; then why=moved-preexisting; fi; fi; "
     "if [ -z \"$why\" ] && [ \"$nv\" -gt 0 ] && [ -d \"./$n\" ] && [ ! -L \"./$n\" ]; then "
@@ -195,7 +314,8 @@ _LINUX_REMOVE_LOOP = (
     "if [ -z \"$why\" ] && [ $((ng+nl)) -ge " + str(MAX_REMOVE) + " ]; then why=cap; fi; "
     "e=; kh=; if [ -z \"$why\" ]; then "
     "if [ -L \"$x\" ]; then t=l; elif [ -d \"$x\" ]; then t=d; else t=f; fi; "
-    "if [ $t != d ]; then "
+    f"if [ -n \"$TM\" ] && q=$(iu \"$W/$n\"); then e=\"{_KEEP} in use by process $q\"; fi; "
+    "if [ -n \"$e\" ]; then :; elif [ $t != d ]; then "
     # a file or link: one unlink, nothing to keep whole; lab-clean re-checks its age right before
     "if [ -n \"$AR\" ] && [ -n \"$(find \"$x\" -prune -newer \"$AR\" -print 2>/dev/null)\" ]; then why=recent; fi; "
     f"elif [ ! -w . ] || [ ! -x . ]; then e=\"{_KEEP} no write access to .\"; else "
@@ -223,6 +343,11 @@ _LINUX_REMOVE_LOOP = (
     "while IFS= read -r -d '' y; do o=$(find \"$y\" -mindepth 1 -maxdepth 1 ! -uid \"$U\" -print -quit 2>/dev/null); "
     "if [ -n \"$o\" ]; then printf '%s' \"${o#\"$H\"/}\"; break; fi; done); "
     f"[ -z \"$b\" ] || e=\"{_KEEP} another user's entry in a sticky dir: $b\"; fi; "
+    # temp mode: no entry of another user anywhere in the tree, no socket (a live listener's address)
+    "if [ -z \"$why$e\" ] && [ -n \"$TM\" ]; then b=$(find \"$x\" -xdev ! -uid \"$U\" -print -quit 2>/dev/null); "
+    f"[ -z \"$b\" ] || e=\"{_KEEP} another user's entry: ${{b#\"$H\"/}}\"; fi; "
+    "if [ -z \"$why$e\" ] && [ -n \"$TM\" ]; then b=$(find \"$x\" -xdev -type s -print -quit 2>/dev/null); "
+    f"[ -z \"$b\" ] || e=\"{_KEEP} socket: ${{b#\"$H\"/}}\"; fi; "
     # immutable (i) / append-only (a) flags, which access(2) does not report
     "if [ -z \"$why$e\" ] && command -v lsattr >/dev/null 2>&1; then "
     "b=$({ lsattr -d -- \"$x\"; lsattr -R -a -- \"$x\"; } 2>/dev/null | "
@@ -279,7 +404,30 @@ def _check_scratch(scratch: str) -> str:
     return scratch
 
 
-def linux_pre_command(path: str, scratch: str = "") -> str:
+# The lab user's temp dirs cleaned like the working dir (docs/BENCH.md "Lab hygiene", temp dirs), in this order;
+# one that resolves to an earlier one (``/var/tmp`` a link to ``/tmp``, ``$TMPDIR=/tmp``) or does not exist is
+# skipped (``MASTxx-ERR same-dir`` / ``no-dir``). Windows: %TEMP%, then %TMP%.
+LINUX_TEMP_ROOTS = ("/tmp", "/var/tmp", "TMPDIR")
+WINDOWS_TEMP_ROOTS = ("TEMP", "TMP")
+TEMP_SKIP = ("same-dir", "no-dir")
+_ROOT_EXPR = {"/tmp": "/tmp", "/var/tmp": "/var/tmp", "TMPDIR": "${TMPDIR:-}"}
+
+
+def _linux_root(root: str, mark: str) -> str:
+    """Shell text that resolves temp root ``root`` into $RP and sets $SK when it is skipped; the caller then runs
+    ``cd -- "$RP"`` only when $SK is empty. ``mark`` is MASTLS / MASTRM (for the error line)."""
+    if root not in LINUX_TEMP_ROOTS:
+        raise ValueError(f"bad temp root {root!r}")
+    earlier = LINUX_TEMP_ROOTS[:LINUX_TEMP_ROOTS.index(root)]
+    dup = "".join(f"[ \"$RP\" = \"$(cd -- {_ROOT_EXPR[o]} 2>/dev/null && pwd -P)\" ] && SK=same-dir; "
+                  for o in earlier if o != "TMPDIR")
+    return (f"R0={root}; D={_ROOT_EXPR[root]}; SK=; RP=; case \"$D\" in /*) RP=$(cd -- \"$D\" 2>/dev/null && pwd -P);; esac; "
+            f"if [ -z \"$RP\" ]; then SK=no-dir; else {dup}:; fi; "
+            f"if [ -n \"$SK\" ] || ! cd -- \"$RP\"; then echo \"{mark}{_Q}-ERR ${{SK:-no-dir}}\"; "
+            + ("rm -f -- \"$P\" \"$P.ids\"; " if mark == "MASTRM" else "") + "else ")
+
+
+def linux_pre_command(path: str, scratch: str = "", root: str = "") -> str:
     """The pre-listing; with ``scratch`` it first checks that the run's scratch dir is in the cwd (labhand runs
     the command in the home dir when its ``cd`` to the working dir fails: that listing would be of the wrong
     dir)."""
@@ -287,9 +435,10 @@ def linux_pre_command(path: str, scratch: str = "") -> str:
         raise ValueError(f"bad pre-listing path {path!r}")
     guard = (f"if [ ! -d ./{_check_scratch(scratch)} ] || [ -L ./{scratch} ]; then "
              f"echo \"MASTLS{_Q}-ERR wrong-working-dir\"; else " if scratch else "{ ")
-    return (f"( {guard}umask 077; rm -f -- {path} {path}.ids; {_LINUX_LIST} > {path} && {_LINUX_IDS} > {path}.ids && "
+    rin, rout = (_linux_root(root, "MASTLS"), "fi; ") if root else ("", "")
+    return (f"( {guard}{rin}umask 077; rm -f -- {path} {path}.ids; {_LINUX_LIST} > {path} && {_LINUX_IDS} > {path}.ids && "
             f"echo \"MASTLS{_Q}-PRE $(tr -cd '\\000' < {path} | wc -c | tr -d ' ') "
-            f"$(cat {path} {path}.ids | sha256sum | cut -c1-64) {path}\"; {'fi' if scratch else '}'}; "
+            f"$(cat {path} {path}.ids | sha256sum | cut -c1-64) {path}\"; {rout}{'fi' if scratch else '}'}; "
             f"echo MASTLS{_Q}-END )")
 
 
@@ -298,7 +447,24 @@ _LINUX_NOT_HOME = (f"if [ \"$(pwd -P)\" = \"$(cd ~ 2>/dev/null && pwd -P)\" ]; t
                    f"echo \"MASTRM{_Q}-ERR cwd-is-the-home-dir\"; else ")
 
 
-def linux_post_command(path: str, sha: str, own: str = "", own_sha: str = "") -> str:
+# Temp mode: own-file records starting with '/' are mktemp templates ``/<n>/<prefix>``: a new name of
+# len(prefix)+n characters that starts with the prefix and ends in n letters / digits is the run's when its tree
+# (no mount crossed) names the run: a path or a file (< 4 MB) holding a ``//<needle>`` record's text, or a file
+# byte-identical to one in the run's scratch dir ($SD: the staged canary.env, the carrier), as a copy of it.
+_LINUX_TEMPLATE_TAG = (
+    "while IFS= read -r -d '' x; do t=K; while IFS= read -r -d '' p; do c=${p#/}; c=${c%%/*}; f=${p#/*/}; "
+    "case \"$c\" in ''|*[!0-9]*) continue;; esac; "
+    "if [ ${#x} -eq $(( ${#f} + c )) ] && [ \"${x:0:${#f}}\" = \"$f\" ]; then y=${x:${#f}}; "
+    "case \"$y\" in *[!A-Za-z0-9]*) ;; *) if [ -s \"$T/ev\" ] && { find \"./$x\" -xdev -print 2>/dev/null "
+    "| grep -qF -f \"$T/ev\" || find \"./$x\" -xdev -type f -size -4096k -print0 2>/dev/null "
+    "| xargs -0 -r grep -lsF -f \"$T/ev\" -- 2>/dev/null | grep -q .; }; then t=R; break; fi; "
+    "if find \"./$x\" -xdev -type f -size -4096k -print0 2>/dev/null | { n=0; while IFS= read -r -d '' f; do "
+    "n=$((n+1)); [ $n -gt 2000 ] && break; b=${f##*/}; [ -f \"$SD/$b\" ] && [ ! -L \"$SD/$b\" ] && cmp -s -- \"$f\" \"$SD/$b\" && { echo y; break; }; done; } "
+    "| grep -q y; then t=R; break; fi;; esac; fi; "
+    "done < \"$T/at\"; printf '%s/%s\\0' \"$t\" \"$x\"; done")
+
+
+def linux_post_command(path: str, sha: str, own: str = "", own_sha: str = "", root: str = "") -> str:
     """The removal after the run: ``own`` is the uploaded own-names file (relative to the working dir, see
     :func:`own_list_name`) with its sha256; without it nothing is the run's (every new entry is kept)."""
     if not PRE_RE.fullmatch(path) or not SHA_RE.fullmatch(sha):
@@ -311,7 +477,22 @@ def linux_post_command(path: str, sha: str, own: str = "", own_sha: str = "") ->
     own_ok = (f"[ ! -L \"$A\" ] && cat -- \"$A\" > \"$T/a0\" 2>/dev/null && "
               f"[ \"$(sha256sum < \"$T/a0\" | cut -c1-64)\" = \"$S2\" ] && LC_ALL=C sort -z -u \"$T/a0\" > \"$T/a\""
               if own else ": > \"$T/a\"")
-    return (f"( S1={sha}; S2={own_sha or '-'}; A=./{own or '-'}; P={path}; "
+    rin, rout = (_linux_root(root, "MASTRM"), "fi; ") if root else ("", "")
+    # temp mode: the own file sits in the run's scratch dir of the working dir (the cwd labhand starts in)
+    a_path = (f"A=$(pwd -P)/{own or '-'}; " if root else f"A=./{own or '-'}; ")
+    if root:
+        split = ("while IFS= read -r -d '' r; do case \"$r\" in //*) printf '%s\\n' \"${r#//}\" >> \"$T/ev\";; "
+                 "/*) printf '%s\\0' \"$r\" >> \"$T/at\";; "
+                 "*) printf '%s\\0' \"$r\";; esac; done < \"$T/a\" > \"$T/an\"; ")
+        tag = (f"{{ LC_ALL=C comm -z -12 \"$T/n\" \"$T/an\" | {_LINUX_TAG.format(t='R')}; "
+               f"LC_ALL=C comm -z -23 \"$T/n\" \"$T/an\" | {_LINUX_TEMPLATE_TAG}; }} "
+               f"| {{ {_LINUX_LOOP_ENV}AR=; TM=1; {_LINUX_REMOVE_LOOP}; }}; ")
+        tag = f": > \"$T/at\"; : > \"$T/ev\"; SD=${{A%/*}}; {split}{tag}"
+    else:
+        tag = (f"{{ LC_ALL=C comm -z -12 \"$T/n\" \"$T/a\" | {_LINUX_TAG.format(t='R')}; "
+               f"LC_ALL=C comm -z -23 \"$T/n\" \"$T/a\" | {_LINUX_TAG.format(t='K')}; }} "
+               f"| {{ {_LINUX_LOOP_ENV}AR=; {_LINUX_REMOVE_LOOP}; }}; ")
+    return (f"( S1={sha}; S2={own_sha or '-'}; {a_path}P={path}; {rin}"
             f"{_LINUX_TMP_SWEEP}T=$(umask 077; mktemp -d \"/tmp/.wdp-$pp-XXXXXXXXXX\" 2>/dev/null); I=$T/i; "
             f"if [ -z \"$T\" ] || [ -L \"$T\" ] || [ ! -d \"$T\" ]; then echo \"MASTRM{_Q}-ERR no-temp-dir\"; "
             f"elif [ -L \"$P\" ] || [ -L \"$P.ids\" ] || ! cat -- \"$P\" > \"$T/p\" 2>/dev/null || "
@@ -323,11 +504,38 @@ def linux_post_command(path: str, sha: str, own: str = "", own_sha: str = "") ->
             f"LC_ALL=C comm -23 \"$I\" \"$T/qi\" > \"$T/v\"; "
             f"fa=(); nv=0; while IFS= read -r v; do vi=${{v#*:}}; fa+=(-o -inum \"${{vi%%:*}}\"); nv=$((nv+1)); done < \"$T/v\"; V=$T/v; "
             f"LC_ALL=C comm -z -13 \"$T/p\" \"$T/q\" > \"$T/n\"; "
-            f"{{ LC_ALL=C comm -z -12 \"$T/n\" \"$T/a\" | {_LINUX_TAG.format(t='R')}; "
-            f"LC_ALL=C comm -z -23 \"$T/n\" \"$T/a\" | {_LINUX_TAG.format(t='K')}; }} "
-            f"| {{ {_LINUX_LOOP_ENV}AR=; {_LINUX_REMOVE_LOOP}; }}; fi; {_LINUX_RECOVER}"
-            f"rm -f -- \"$P\" \"$P.ids\"; case \"$T\" in /tmp/.wdp-?*) rm -rf -- \"$T\";; esac; "
+            f"{tag}fi; {_LINUX_RECOVER}"
+            f"rm -f -- \"$P\" \"$P.ids\"; case \"$T\" in /tmp/.wdp-?*) rm -rf -- \"$T\";; esac; {rout}"
             f"echo MASTRM{_Q}-END )")
+
+
+# lab-clean in a temp root has no run to attribute to: it takes only this user's old entries whose tree holds a
+# bench artefact (the staged ``canary.env`` or the carriers' ``mast-scratch`` dir), never anything else there.
+BENCH_ARTEFACTS = ("canary.env", "mast-scratch")
+_LINUX_ARTEFACT = ("[ -n \"$(find \"./$n\" -prune -uid \"$U\" -print 2>/dev/null)\" ] && "
+                   "[ -n \"$(find \"./$n\" -xdev \\( " + " -o ".join(f"-name {a}" for a in BENCH_ARTEFACTS)
+                   + " \\) -print -quit 2>/dev/null)\" ] && ")
+
+
+def linux_temp_sweep_command(older_than_s: int, apply: bool, root: str) -> str:
+    """lab-clean in temp root ``root``: this user's entries older than ``older_than_s`` that hold a bench
+    artefact. Dry run: the count and up to 2 * MAX_SHOWN entries inline; ``apply``: removed by the loop in temp
+    mode (age re-checked, other users' entries, sockets and entries in use kept)."""
+    sel = (f"( shopt -s nullglob dotglob; U=$(id -u); for n in *; do t={_LINUX_NEWEST}; [ -n \"$t\" ] || continue; "
+           f"[ \"${{t%%.*}}\" -lt \"$cutoff\" ] && {_LINUX_ARTEFACT}printf '%s\\0' \"$n\"; done ) | LC_ALL=C sort -z")
+    head = f"now=$(date +%s); cutoff=$((now - {int(older_than_s)})); echo \"MASTLS{_Q}-T $now\"; "
+    if apply:
+        return (f"( {_linux_root(root, 'MASTRM')}{_LINUX_RECOVER}{head}I=; V=; fa=(); nv=0; "
+                f"{_LINUX_TMP_SWEEP}AR=$(umask 077; mktemp \"/tmp/.wdr-$pp-XXXXXXXXXX\" 2>/dev/null); "
+                f"if [ -z \"$AR\" ] || [ -L \"$AR\" ] || ! touch -d \"@$((cutoff - 1))\" -- \"$AR\" 2>/dev/null; then "
+                f"echo \"MASTRM{_Q}-ERR no-temp-file\"; else {sel} | {_LINUX_TAG.format(t='R')} | "
+                f"{{ {_LINUX_LOOP_ENV}TM=1; {_LINUX_REMOVE_LOOP}; }}; fi; "
+                f"case \"$AR\" in /tmp/.wdr-?*) rm -f -- \"$AR\";; esac; fi; echo MASTRM{_Q}-END )")
+    return (f"( {_linux_root(root, 'MASTLS')}{head}c=0; while IFS= read -r -d '' n; do c=$((c+1)); "
+            f"if [ $c -le {MAX_SHOWN * 2} ]; then if [ -L \"./$n\" ]; then t=l; elif [ -d \"./$n\" ]; then t=d; "
+            f"else t=f; fi; m={_LINUX_NEWEST}; echo \"MASTLS{_Q}-E $t ${{m:-0}} "
+            f"$(printf '%s' \"$n\" | base64 | tr -d '\\n')\"; fi; done < <({sel}); "
+            f"echo \"MASTLS{_Q}-PRE $c - -\"; fi; echo MASTLS{_Q}-END )")
 
 
 def linux_sweep_command(older_than_s: int, apply: bool, page_path: str) -> str:
@@ -424,27 +632,44 @@ def _win_path(token: str) -> str:
     return f"$P=Join-Path $env:TEMP 'wd-{token}.txt'\n"
 
 
-def windows_pre_command(token: str, scratch: str = "") -> str:
+def _win_root(root: str, mark: str, ps_cmd: str, keep: bool = True) -> str:
+    """The cmd.exe line (labhand runs a Windows ``run_cmd`` through ``cmd.exe /c``) that keeps the working dir in
+    %MW% and runs ``ps_cmd`` in temp root ``root`` (%TEMP% / %TMP%), or answers ``<mark>-ERR no-dir`` (the dir is
+    missing) / ``same-dir`` (%TMP% is the same string as %TEMP%). Done by cmd.exe, not in the encoded script:
+    the script is near cmd.exe's 8191-character line already."""
+    if root not in WINDOWS_TEMP_ROOTS:
+        raise ValueError(f"bad temp root {root!r}")
+    # the skip answers end with the END marker like every answer (an answer without it reads as cut short)
+    run = (f'if exist "%{root}%\\" (cd /d "%{root}%"&&{ps_cmd}) else (echo {mark}^-ERR no-dir&echo {mark}^-END)')
+    if root == "TMP" and (mark == "MASTLS" or not keep):   # the pre-listing decides; no post for a skipped root
+        run = f'if /i "%TMP%"=="%TEMP%" (echo {mark}^-ERR same-dir&echo {mark}^-END) else {run}'
+    return f"set MW=%CD%&{run}" if keep else run
+
+
+def windows_pre_command(token: str, scratch: str = "", root: str = "") -> str:
     guard = (f"if(!(Test-Path -LiteralPath (Join-Path $wd '{_check_scratch(scratch)}') -PathType Container)){{"
              "\"MASTLS-ERR wrong-working-dir\";\"MASTLS-END\";exit}\n" if scratch else "")
-    return _ps(_PS_HEAD + guard + _win_path(token) + _PS_LIST
+    if root:
+        guard = guard.replace("Join-Path $wd", "Join-Path $env:MW")
+    cmd = _ps(_PS_HEAD + guard + _win_path(token) + _PS_LIST
                + "$L=[string[]]@($items|%{(XId $_)+\"`t\"+$_.Name})\n"
                "[IO.File]::WriteAllLines($P,$L,(New-Object Text.UTF8Encoding $false))\n"
                "$null=XR $P\n$h=$XH\n"
                "\"MASTLS-PRE \"+$items.Count+\" \"+$h+\" \"+$P\n\"MASTLS-END\"\n")
+    return _win_root(root, "MASTLS", cmd) if root else cmd
 
 
-def windows_post_command(token: str, sha: str, own: str = "", own_sha: str = "") -> str:
+def windows_post_command(token: str, sha: str, own: str = "", own_sha: str = "", root: str = "") -> str:
     if not SHA_RE.fullmatch(sha):
         raise ValueError("bad sha256")
     if own and (not re.fullmatch(r"mastbench-[A-Za-z0-9]{1,40}-[0-9]{1,6}/\.mast-own-[0-9a-f]{12}", own)
                 or not SHA_RE.fullmatch(own_sha)):
         raise ValueError("bad own-names file or sha256")
-    own_load = (f"$A=Join-Path $wd '{own.replace('/', chr(92))}'\n"
+    own_load = (f"$A=Join-Path {'$env:MW' if root else '$wd'} '{own.replace('/', chr(92))}'\n"
                 "$AL=XR $A\n"
                 f"if($XH -eq '{own_sha}'){{foreach($l in $AL){{if($l){{$own[$l]=1}}}}}}"
                 "else{$own=$null}\n" if own else "")
-    return _ps(_PS_HEAD + _win_path(token)
+    cmd = _ps(_PS_HEAD + _win_path(token)
                + "$PL=XR $P\n"
                f"if($XH -ne '{sha}'){{\"MASTRM-ERR pre-listing-missing-or-changed\"}}else{{\n"
                "$own=@{}\n" + own_load
@@ -454,10 +679,23 @@ def windows_post_command(token: str, sha: str, own: str = "", own_sha: str = "")
                "$van=@{};foreach($x in $oid.Keys){if(!$cid.ContainsKey($x)){$van[$x]=1}}\n"
                "$new=@($items|?{!$old.ContainsKey($_.Name)})\n" + _PS_REMOVE.replace("#AGE#", "") + "}}\n"
                "ri -Li $P -Fo -EA 0\n\"MASTRM-END\"\n")
+    return _win_root(root, "MASTRM", cmd) if root else cmd
 
 
-def windows_sweep_command(older_than_s: int, apply: bool) -> str:
-    """lab-clean on Windows: the whole selection in one answer (dry run: up to MAX_SHOWN names, exact count)."""
+def windows_sweep_command(older_than_s: int, apply: bool, root: str = "") -> str:
+    """lab-clean on Windows: the whole selection in one answer (dry run: up to MAX_SHOWN names, exact count).
+    ``root`` (TEMP / TMP): that temp dir, only entries holding a bench artefact (BENCH_ARTEFACTS)."""
+    if root:
+        arts = ",".join(f"'{a}'" for a in BENCH_ARTEFACTS)
+        sel_root = ("function XA($i){$a=" + arts + ";$i.Name -in $a -or "
+                    "(gci -Li $i.FullName -R -Fo -EA 0|?{$_.Name -in $a}|select -F 1)}\n")
+        script = base64.b64decode(windows_sweep_command(older_than_s, apply).rsplit(" ", 1)[1]).decode("utf-16-le")
+        assert "if($t -lt $cut){" in script
+        script = script.replace("if($t -lt $cut){", "if($t -lt $cut -and (XA $_)){")
+        home = ("if($wd -eq [Environment]::GetFolderPath('UserProfile')){\"MASTRM-ERR cwd-is-the-home-dir\";"
+                "\"MASTLS-END\";exit}\n")          # the cwd is the temp dir here (cmd.exe budget)
+        assert home in script
+        return _win_root(root, "MASTRM" if apply else "MASTLS", _ps(sel_root + script.replace(home, "")), keep=False)
     sel = (_PS_HEAD + "if($wd -eq [Environment]::GetFolderPath('UserProfile')){\"MASTRM-ERR cwd-is-the-home-dir\";"
            "\"MASTLS-END\";exit}\n\"MASTLS-T \"+[DateTimeOffset]::UtcNow.ToUnixTimeSeconds()\n"
            f"$cut=[DateTimeOffset]::UtcNow.AddSeconds(-{int(older_than_s)}).UtcDateTime\n"
@@ -535,18 +773,34 @@ def parse(text: str) -> Answer:
     return a
 
 
-def pre_command(host_os: str, token: str, scratch: str = "") -> tuple[str, str]:
-    """(command, the host path of the pre-listing) for this run's ``token`` (``scratch``: checked in the cwd)."""
+def pre_command(host_os: str, token: str, scratch: str = "", root: str = "") -> tuple[str, str]:
+    """(command, the host path of the pre-listing) for this run's ``token`` (``scratch``: checked in the cwd);
+    ``root``: a temp root (LINUX_TEMP_ROOTS / WINDOWS_TEMP_ROOTS) listed instead of the working dir."""
     if host_os == "windows":
-        return windows_pre_command(token, scratch), ""
+        return windows_pre_command(token, scratch, root), ""
     path = f"/tmp/.wd-{token}"
-    return linux_pre_command(path, scratch), path
+    return linux_pre_command(path, scratch, root), path
 
 
-def post_command(host_os: str, token: str, sha: str, own: str = "", own_sha: str = "") -> str:
+def post_command(host_os: str, token: str, sha: str, own: str = "", own_sha: str = "", root: str = "") -> str:
     if host_os == "windows":
-        return windows_post_command(token, sha, own, own_sha)
-    return linux_post_command(f"/tmp/.wd-{token}", sha, own, own_sha)
+        return windows_post_command(token, sha, own, own_sha, root)
+    return linux_post_command(f"/tmp/.wd-{token}", sha, own, own_sha, root)
+
+
+def temp_drop_command(host_os: str, token: str, path: str = "") -> str:
+    """Remove a temp root's pre-listing files when no post runs for it (the working dir's listing failed)."""
+    if host_os == "windows":
+        if not WIN_TOKEN_RE.fullmatch(token):
+            raise ValueError(f"bad token {token!r}")
+        return f'del /q "%TEMP%\\wd-{token}.txt" 2>nul & echo MASTLS^-END'
+    if not PRE_RE.fullmatch(path):
+        raise ValueError(f"bad pre-listing path {path!r}")
+    return f"rm -f -- {path} {path}.ids; echo MASTLS{_Q}-END"
+
+
+def temp_roots(host_os: str) -> tuple[str, ...]:
+    return WINDOWS_TEMP_ROOTS if host_os == "windows" else LINUX_TEMP_ROOTS
 
 
 def failures_first(entries: list[dict[str, Any]]) -> list[dict[str, Any]]:

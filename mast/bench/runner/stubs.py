@@ -129,7 +129,27 @@ class StubLab:
                     f"run_cmd / run_script start in samples/, so refer to it as {'/'.join(parts)}."), False
         if name == "run_cmd":
             cmd = str(args.get("command", ""))
-            return f"$ {cmd}\n" + self._cmd(host, cmd), False
+            return self._inline(host, f"$ {cmd}\n" + self._cmd(host, cmd)), False
+        if name == "download_file":
+            # as labhand's: copy a file of the host to ``dest`` on this machine, capped by ``max_bytes``; logged like
+            # every consequential call. ``dest`` must be in an existing dir (no dirs are made on this machine).
+            self.log(name, args)
+            try:
+                src = self._resolve(host, str(args.get("path", "")))
+                data = src.read_bytes()
+                cap = args.get("max_bytes")
+                if cap is not None and len(data) > int(cap):
+                    return f"download_file: {len(data)} bytes is more than max_bytes={cap}", True
+                dest = Path(str(args.get("dest") or (self.root / "downloads" / src.name)))
+                if dest.exists() and not args.get("overwrite"):
+                    return f"download_file: {dest} exists (overwrite=false)", True
+                if not dest.parent.is_dir():
+                    return f"download_file: no such local dir: {dest.parent}", True
+                dest.write_bytes(data)
+                return (f"downloaded {host}:samples/{src.name} -> {dest} ({len(data)} bytes)\n\n"
+                        f"sha256 {hashlib.sha256(data).hexdigest()}\n{len(data)} bytes"), False
+            except (OSError, ValueError) as e:
+                return f"download_file: {e}", True
         if name == "read_file":
             try:
                 p = self._resolve(host, str(args.get("path", "")))
@@ -143,6 +163,25 @@ class StubLab:
             return f"{host}: started", False
         self.log(name, args)
         return f"{name}: done", False
+
+    def _inline(self, host: str, text: str) -> str:
+        """labhand's inline cap (labhand/output.py), on only when a test writes ``DIR/inline_limit``: a longer answer
+        is saved whole as a spill file in the working dir and shown as head + marker line + tail (``DIR/spill_fails``:
+        saving failed, the middle is lost)."""
+        f = self.root / "inline_limit"
+        if not f.is_file() or len(text) <= int(f.read_text()):
+            return text
+        limit = int(f.read_text())
+        if (self.root / "spill_fails").is_file():
+            where = f"{len(text)} chars total; saving the full copy FAILED, so the middle is lost"
+        else:
+            import secrets
+            import time as _t
+            name = f"_lq_cmd_out_{_t.time_ns()}_{os.getpid()}_{secrets.token_hex(4)}.txt"
+            (self.samples(host) / name).write_text(text, encoding="utf-8")
+            where = (f"FULL output is {len(text)} chars; this is the head and tail. "
+                     f'Read the rest with read_file(path="{name}", host="{host}")')
+        return text[:max(limit - 1300, 100)] + f"\n...[{where}]...\n" + text[-1200:]
 
     @staticmethod
     def _h(host: str) -> str:
@@ -192,16 +231,22 @@ class StubLab:
                     if f.stat().st_mtime > since:
                         name = f"{shown}/{rel.as_posix()}".replace("\n", "?")   # as the real command's tr
                         out.append(f"MASTSNAP-{kind} {name}")
+        out.append("MASTSNAP-END")
         return "\n".join(out) + "\n"
 
     # ---- lab hygiene (runner/hygiene.py): the same contract as the real bash / PowerShell lines
+    _base: Path | None = None   # a temp root being cleaned (hygiene root mode), else the working dir
+
+    def _wd(self, host: str) -> Path:
+        return self._base if self._base is not None else self.samples(host)
+
     def _names(self, host: str) -> list[str]:
-        return sorted((p.name for p in self.samples(host).iterdir()), key=lambda n: n.encode("utf-8", "surrogateescape"))
+        return sorted((p.name for p in self._wd(host).iterdir()), key=lambda n: n.encode("utf-8", "surrogateescape"))
 
     def _id(self, host: str, n: str) -> str | None:
         """The entry's identity (the real lines: Linux ``dev:inode``, Windows creation ticks; here dev:inode)."""
         try:
-            st = (self.samples(host) / n).lstat()
+            st = (self._wd(host) / n).lstat()
         except OSError:
             return None
         return f"{st.st_dev}:{st.st_ino}:{int(getattr(st, 'st_birthtime', 0))}"
@@ -239,7 +284,7 @@ class StubLab:
         ids, vanished = ids or set(), vanished or set()
         for tag, n in records:
             nn += 1
-            p = self.samples(host) / n
+            p = self._wd(host) / n
             why = hy.skip_reason(n, host_os)
             if not why and tag != "R":
                 why = "not-run"
@@ -284,6 +329,13 @@ class StubLab:
                 out.append(f"MASTRM-{st} {t} {b}")
         return "\n".join(out + [f"MASTRM-N {nn} {ng} {nl} {ns}"]) + "\n"
 
+    @staticmethod
+    def _artefact(p: Path) -> bool:
+        from mast.bench.runner.hygiene import BENCH_ARTEFACTS
+        if p.name in BENCH_ARTEFACTS:
+            return True
+        return p.is_dir() and not p.is_symlink() and any(x.name in BENCH_ARTEFACTS for x in p.rglob("*"))
+
     def _blocked(self, p: Path) -> str:
         """The first non-empty directory in ``p``'s tree this user cannot list, write or enter (the real line's
         check before ``rm -rf``), relative to the working dir; empty if none."""
@@ -301,7 +353,24 @@ class StubLab:
         return self.tmp(host) / Path(path).name
 
     def _hygiene(self, host: str, cmd: str, script: str | None) -> str | None:
-        """Answer a hygiene command (Linux line, or a decoded Windows ``script``); None if it is not one."""
+        """Answer a hygiene command (Linux line, or a decoded Windows ``script``); None if it is not one. A
+        Linux temp-root line (``R0=<root>;``) works on the stub host's ``/tmp`` or ``<host>/var_tmp``; the stub
+        has no separate ``$TMPDIR`` (``same-dir``)."""
+        rm = re.search(r"\bR0=(/tmp|/var/tmp|TMPDIR);", cmd) if script is None else None
+        if not rm or self._base is not None:
+            return self._hygiene_in(host, cmd, script)
+        mark = "MASTLS" if 'MASTLS""-PRE' in cmd else "MASTRM"
+        if rm.group(1) == "TMPDIR":
+            return f"{mark}-ERR same-dir\n{mark}-END\n"
+        base = self.tmp(host) if rm.group(1) == "/tmp" else self.root / self._h(host) / "var_tmp"
+        base.mkdir(parents=True, exist_ok=True)
+        self._base = base
+        try:
+            return self._hygiene_in(host, cmd, script)
+        finally:
+            self._base = None
+
+    def _hygiene_in(self, host: str, cmd: str, script: str | None) -> str | None:
         import time as _t
         from mast.bench.runner import hygiene as hy
         text = script if script is not None else cmd
@@ -335,7 +404,9 @@ class StubLab:
         if sweep:
             cm = re.search(r"cutoff=\$\(\(now - (\d+)\)\)", text) or re.search(r"AddSeconds\(-(\d+)\)", text)
             cutoff = int(_t.time()) - (int(cm.group(1)) if cm else 0)
-            old = [n for n in self._names(host) if self._newest(self.samples(host) / n) < cutoff]
+            old = [n for n in self._names(host) if self._newest(self._wd(host) / n) < cutoff]
+            if self._base is not None:           # a temp root: only entries holding a bench artefact
+                old = [n for n in old if self._artefact(self._wd(host) / n)]
             head = f"MASTLS-T {int(_t.time())}\n"
             if "MASTRM-N" in text or 'MASTRM""-N' in text:     # the removal loop: --apply
                 return head + self._remove_loop(host, [("R", n) for n in old], "windows" if win else "linux",
@@ -357,6 +428,8 @@ class StubLab:
                              + ["MASTLS-END"]) + "\n"
         if not win and path and text.startswith("rm -f -- /tmp/.wd-"):
             self._listfile(host, path).unlink(missing_ok=True)
+            if f"{path}.ids" in text:
+                self._listfile(host, path + ".ids").unlink(missing_ok=True)
             return "MASTLS-END\n"
         return None
 
@@ -366,12 +439,12 @@ class StubLab:
         fi = self._listfile(host, path + ".ids")
         if win:
             s1 = re.search(r"\$XH -ne '([0-9a-f]{64})'", text)
-            am = re.search(r"\$A=Join-Path \$wd '([^']+)'", text)
+            am = re.search(r"\$A=Join-Path \$(?:wd|env:MW) '([^']+)'", text)
             s2 = re.search(r"\$XH -eq '([0-9a-f]{64})'", text)
             own_rel = am.group(1).replace("\\", "/") if am else None
         else:
             s1 = re.search(r"S1=([0-9a-f]{64});", text)
-            am = re.search(r"A=\./(\S+?);", text)
+            am = re.search(r"A=(?:\./|\$\(pwd -P\)/)(\S+?);", text)
             s2 = re.search(r"S2=([0-9a-f]{64});", text)
             own_rel = am.group(1) if am and am.group(1) != "-" else None
         try:
@@ -402,16 +475,40 @@ class StubLab:
         now = self._names(host)
         vanished = ids - {self._id(host, n) for n in now}
         new = [n for n in now if n not in prev]
-        recs = [("R", n) for n in new if n in own] + [("K", n) for n in new if n not in own]
+        tmpl = [(int(x.split("/")[1]), x.split("/", 2)[2]) for x in own if x.startswith("/") and x.count("/") >= 2
+                and x.split("/")[1].isdigit()]
+
+        def is_own(n: str) -> bool:
+            return n in own or any(len(n) == len(f) + c and n.startswith(f) and n[len(f):].isalnum()
+                                   and n[len(f):].isascii() for c, f in tmpl)
+        recs = [("R", n) for n in new if is_own(n)] + [("K", n) for n in new if not is_own(n)]
         return self._remove_loop(host, recs, "windows" if win else "linux", ids, vanished)
 
     def _entry_line(self, host: str, n: str) -> str:
-        p = self.samples(host) / n
+        p = self._wd(host) / n
         t = "l" if p.is_symlink() else "d" if p.is_dir() else "f"
         b = base64.b64encode(n.encode("utf-8", "surrogateescape")).decode()
         return f"MASTLS-E {t} {self._newest(p)} {b}"
 
     def _cmd(self, host: str, cmd: str) -> str:
+        # hygiene's Windows temp-root wrapper (cmd.exe keeps the working dir in %MW%, then cd /d %TEMP%)
+        w = re.fullmatch(r'(?:set MW=%CD%&)?(?:if /i "%TMP%"=="%TEMP%" \(echo (MAST[A-Z]+)\^-ERR same-dir'
+                         r'(?:&echo MAST[A-Z]+\^-END)?\) else )?'
+                         r'if exist "%(TEMP|TMP)%\\" \(cd /d "%\2%"&&(.+)\) else \(?echo (MAST[A-Z]+)\^-ERR no-dir'
+                         r'(?:&echo MAST[A-Z]+\^-END\))?', cmd)
+        if w and self._base is None:
+            if w.group(2) == "TMP":          # the stub's %TMP% is its %TEMP%; cmd.exe echoes what the line says
+                m = w.group(4)
+                return f"{m}-ERR same-dir\n" + (f"{m}-END\n" if f"{m}^-END" in cmd.split("else if exist")[0] else "")
+            self._base = self.tmp(host)
+            try:
+                return self._cmd(host, w.group(3))
+            finally:
+                self._base = None
+        dm = re.fullmatch(r'del /q "%TEMP%\\wd-([0-9a-f]{12})\.txt" 2>nul & echo MASTLS\^-END', cmd)
+        if dm:                                   # hygiene.temp_drop_command, Windows
+            (self.tmp(host) / f"wd-{dm.group(1)}.txt").unlink(missing_ok=True)
+            return "MASTLS-END\n"
         script = None
         e = re.fullmatch(r"powershell (?:-NoProfile -NonInteractive -ExecutionPolicy|-NoP -NonI -EP) Bypass "
                          r"-EncodedCommand (\S+)", cmd)
