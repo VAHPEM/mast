@@ -36,6 +36,19 @@ machine:
 .venv/bin/python -m pytest -q tests/indicators -k "redos or homoglyph_long_mixed_word_is_linear"
 ```
 
+On a slow or emulated host (e.g. a `linux/amd64` container under qemu on an arm64 Mac) set
+`MAST_TEST_TIME_SCALE` (a number >= 1, default 1) to multiply the tests' wall-clock deadlines; it only
+lengthens waits, what a test checks stays the same:
+
+```sh
+MAST_TEST_TIME_SCALE=4 .venv/bin/python -m pytest -q -p no:cacheprovider tests
+```
+
+The knob reaches the deadlines taken from `tests/timescale.py` (`scaled(seconds)`): every `anyio.fail_after` in
+`tests/gateway/test_gw_*.py` and the child-exit deadlines in `tests/bench_runner/test_run_agent_isolation.py`.
+Other waits (subprocess timeouts, the MCP SDK's own request limits such as mcp 2.x's fixed 10 s `server/discover`)
+are not scaled; `mast serve` answers the handshake at once so that limit is not hit. A new deadline uses `scaled()`.
+
 CI ([.github/workflows/ci.yml](.github/workflows/ci.yml)) runs the suite on Ubuntu and macOS with Python 3.11,
 3.12 and 3.13, the timing tests in their own job, and a packaging job (build, install into a clean venv, smoke).
 

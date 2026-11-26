@@ -94,9 +94,10 @@ H=$(mktemp -d) && env HOME=$H RUSTUP_HOME=$HOME/.rustup CARGO_HOME=$HOME/.cargo 
   ~/venvs/mast/bin/python -m pytest -q -p no:cacheprovider tests
 ```
 
-Use an empty HOME so tests never touch `~/.mast`; keep `RUSTUP_HOME`/`CARGO_HOME` on the real ones, else the
-rust carrier builds in `tests/bench_carriers/test_car_rust_carrier.py` fail (no toolchain). The whole suite takes ~12 minutes (parallel workers can fail the ReDoS timing tests): run it once at
-the end, targeted files / `-k` while iterating. No lab, no network.
+Empty HOME: tests never touch `~/.mast`; keep `RUSTUP_HOME`/`CARGO_HOME` real, else the rust carrier builds
+(`tests/bench_carriers/test_car_rust_carrier.py`) fail. Suite ~12 min (parallel workers can fail the ReDoS timing
+tests): once at the end, targeted files / `-k` while iterating. No lab, no network.
+Slow host: `MAST_TEST_TIME_SCALE` (`tests/timescale.py`).
 
 ## Write sets (who owns what when workers run in parallel)
 

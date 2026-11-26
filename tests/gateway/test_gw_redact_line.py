@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import subprocess
 import sys
 
@@ -35,8 +36,14 @@ def _gw(hashes=(), mode="envelope", **budgets):
 def _run(gw, text):
     async def up(u, t, a):
         return {"content": [{"type": "text", "text": text}], "isError": False}
+
+    async def main():
+        try:
+            return await gw.call("t", {})
+        finally:   # stop the scan workers (as `mast serve` does); else one python process leaks per call
+            await gw.indicators.aclose()
     gw._call_upstream = up
-    return anyio.run(gw.call, "t", {})
+    return anyio.run(main)
 
 
 def test_redact_line_normalisation_and_marker():
@@ -114,6 +121,29 @@ def test_redact_line_property_envelope_invariants_hold(lines, data):
     for x in rendered.split("\n"):
         if x.startswith(E.BAR) and E.HANDLE_OPEN in x:
             assert x[len(E.BAR):].startswith("⟦redacted sha256=")
+
+
+def test_port_mem_redact_line_runs_leave_no_scan_worker_alive(monkeypatch):
+    # The property test builds 200+ gateways; a scan worker left alive per gateway took ~4 GB on
+    # linux/amd64 under emulation and got the file killed.
+    from mast.gateway.indicators_hook import IndicatorsHook
+    pids, spawn = [], IndicatorsHook._spawn
+
+    async def recording_spawn(self):
+        await spawn(self)
+        pids.append(self._proc.pid)
+    monkeypatch.setattr(IndicatorsHook, "_spawn", recording_spawn)
+    for _ in range(5):
+        _run(_gw(), "one\ntwo")
+    assert len(pids) >= 5                     # a worker per gateway was started ...
+    alive = []
+    for pid in pids:                          # ... and none is left running (or unreaped)
+        try:
+            os.kill(pid, 0)
+            alive.append(pid)
+        except ProcessLookupError:
+            pass
+    assert alive == []
 
 
 def test_redact_line_policy_validation():

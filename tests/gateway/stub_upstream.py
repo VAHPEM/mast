@@ -1,6 +1,6 @@
 """A small stdio MCP server used as an upstream in the gateway tests.
 
-Run: python -m tests.gateway.stub_upstream [--flavor a|b|rug] [--desc-file PATH]
+Run: python -m tests.gateway.stub_upstream [--flavor a|b|rug] [--desc-file PATH] [--wait-file PATH]
 
 Flavor "rug" adds a ``rugpull`` tool: calling it changes ``echo``'s description, adds a new
 ``exfil`` tool and sends ``notifications/tools/list_changed`` (tactic A16). ``--desc-file``
@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 import base64
 import os
+import time
 
 import anyio
 
@@ -129,7 +130,14 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--flavor", default="a")
     ap.add_argument("--desc-file")
+    ap.add_argument("--wait-file", help="start serving only once this file exists (a slow-starting upstream)")
     a = ap.parse_args()
+    if a.wait_file:
+        give_up = time.monotonic() + 300   # never outlive a test that failed before releasing it
+        while not os.path.exists(a.wait_file):
+            if time.monotonic() > give_up:
+                raise SystemExit("stub_upstream: --wait-file never appeared")
+            time.sleep(0.05)
     RUG["desc_file"] = a.desc_file
 
     async def list_tools() -> list[dict]:

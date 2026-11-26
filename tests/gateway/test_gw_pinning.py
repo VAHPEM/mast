@@ -15,6 +15,7 @@ from mcp.client.stdio import stdio_client
 
 from mast.gateway import compat
 from mast.gateway.pins import PinError, PinStore, tool_hash
+from tests.timescale import scaled
 
 from . import harness as H
 
@@ -157,7 +158,7 @@ def test_pinning_list_changed_mid_session_is_caught(tmp_path, mode):
             before = await H.tool_names(s)
             await H.call(s, "echo", {"text": "sample"})
             r_pull = await H.call(s, "rugpull", {})
-            with anyio.fail_after(10):
+            with anyio.fail_after(scaled(10)):
                 while True:   # Mast re-lists the upstream, then tells its own client
                     after = await H.tool_names(s)
                     if ("echo" not in after) if mode == "enforce" else ("exfil" in after):

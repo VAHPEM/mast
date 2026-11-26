@@ -238,6 +238,11 @@ running them needs a lab. See [docs/BENCH.md](docs/BENCH.md) and [docs/CARRIERS.
 - Set `MAST_DEBUG=1` to get the full Python traceback instead of the one-line message, for example
   `MAST_DEBUG=1 mast config check policy.toml`; include it when you report a bug.
 - Argument mistakes (an unknown option, a missing required option) print argparse's usage and one error line.
+- `mast serve` answers the client's handshake at once; `tools/list` and `tools/call` wait until the scan
+  workers are warm (the rule compile takes a few seconds, longer on a slow or emulated host) and the upstreams
+  are up (each gets 60 s to connect). The stderr line `mast <version>: session ..., N tools from k/n upstreams`
+  marks the gateway ready. If the start fails, waiting calls get the error `mast: gateway failed to start: ...`,
+  the same line goes to stderr and `mast serve` exits with status 1.
 
 ## Docs
 
