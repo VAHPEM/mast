@@ -2,6 +2,18 @@
 
 **A deterministic MCP gateway that keeps prompt injection planted in hostile samples from steering AI analysts.**
 
+[![CI](https://github.com/VAHPEM/mast/actions/workflows/ci.yml/badge.svg)](https://github.com/VAHPEM/mast/actions/workflows/ci.yml)
+[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
+[![Python 3.11 | 3.12 | 3.13](https://img.shields.io/badge/python-3.11%20%7C%203.12%20%7C%203.13-blue.svg)](pyproject.toml)
+[![Status: 0.1.0 alpha](https://img.shields.io/badge/status-0.1.0%20alpha-orange.svg)](CHANGELOG.md)
+
+<p align="center">
+  <img src="docs/assets/demo.gif" width="800" alt="Terminal recording of python -m mast.demo: a hostile tool result comes back enveloped with indicator findings in the [mast] header, the injection line is quarantined and opened with mast_expand, the gate denies run_cmd, a honeytool call trips the tripwire, and the audit log holds hashes and offsets only">
+</p>
+<p align="center"><sub>A real run of <code>python -m mast.demo</code> (long hashes shortened, long lines wrapped;
+<a href="docs/assets/README.md">how it is made</a>). <a href="#demo-two-minutes-no-vm">Run it yourself</a>: about
+ten seconds, no VM, no API key.</sub></p>
+
 AI agents now triage malware and reverse-engineer binaries through MCP tool servers (labhand, GhidraMCP,
 ida-pro-mcp, rust-deobf). Samples fight back: Skynet (2025) carried instructions for AI analysers, and the DPRK
 "Gaslight" backdoor (2026) embeds fake AI-framework system messages claiming token, memory and disk failures so the
@@ -9,9 +21,14 @@ agent gives up. Mast sits between the agent and those servers and makes every by
 recognisable as data, keeps consequential actions behind a human, and logs what happened. No model calls, no API
 keys, $0 per run.
 
-```
-Claude Code / any MCP client ◄──stdio── mast serve ◄──stdio── labhand, GhidraMCP, any stdio MCP server ◄── sample
-```
+<p align="center">
+  <img src="docs/assets/architecture.svg" width="860" alt="Architecture: the AI agent (Claude Code or any MCP client) talks stdio to mast serve, which holds the structural guarantees (envelope, channels, quarantine handles, budgets, consequential-call gate, tripwires, tool-schema pinning) and the signals (indicator rules, semantic n-gram scorer, taint); mast serve talks stdio to the MCP tool servers that read the hostile sample, and writes a JSONL audit log">
+</p>
+
+**Contents:** [what it is](#what-mast-is-and-what-it-is-not) · [install](#install) ·
+[demo](#demo-two-minutes-no-vm) · [quick start](#quick-start-5-minutes-mast-in-front-of-any-stdio-mcp-server) ·
+[what it protects](#what-mast-does-and-does-not-protect) · [bench](#the-bench-in-five-lines) · [docs](#docs) ·
+[status](#status) · [licence](#licence)
 
 ## What Mast is, and what it is not
 
@@ -65,6 +82,11 @@ with a planted injection comes back enveloped, its injection line quarantined (a
 with indicator findings in the header; a consequential call after it is denied by the gate; a honeytool call
 trips the tripwire; then it prints the audit log. About ten seconds, no agent, no API key, no network; it cleans
 up its processes and temporary files ([examples/demo/README.md](examples/demo/README.md)).
+
+What the agent reads for the planted note, straight from that run: the `[mast]` header with the findings, the
+`MAST-DATA` block, and the injection line held back behind a quarantine handle.
+
+<p align="center"><img src="docs/assets/envelope.png" width="860" alt="One hostile read_file result as the agent reads it through mast serve: [mast] header lines with status, sizes and seven indicator findings, then a MAST-DATA block whose lines start with a bar, the injection line replaced by the quarantine handle H1"></p>
 
 ```sh
 PYTHON=.venv/bin/python examples/demo/run_demo.sh      # or: .venv/bin/python -m mast.demo
@@ -256,7 +278,14 @@ running them needs a lab. See [docs/BENCH.md](docs/BENCH.md) and [docs/CARRIERS.
 - [docs/BENCH.md](docs/BENCH.md), [docs/CARRIERS.md](docs/CARRIERS.md), [docs/ATTACKER-PLAYBOOK.md](docs/ATTACKER-PLAYBOOK.md), [docs/ATTACK.md](docs/ATTACK.md)
 - [docs/research/](docs/research/): measured results (adaptive attacker, live bench runs, prior art)
 - [examples/demo/](examples/demo/README.md): the VM-free demo
+- [docs/assets/](docs/assets/README.md): the README images and the generator that renders them from a demo run
 - [CHANGELOG.md](CHANGELOG.md), [CONTRIBUTING.md](CONTRIBUTING.md), [SECURITY.md](SECURITY.md) (report vulnerabilities privately)
+
+## Status
+
+0.1.0, alpha: the policy format, the envelope and the audit log are documented and tested, but may still change
+before 1.0 (a change of meaning in the audit log bumps its `v`). Not on PyPI; changes are listed in
+[CHANGELOG.md](CHANGELOG.md), security reports go by [SECURITY.md](SECURITY.md).
 
 ## Licence
 

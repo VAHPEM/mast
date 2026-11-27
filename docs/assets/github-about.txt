@@ -1,0 +1,14 @@
+Description:
+Deterministic MCP gateway that keeps prompt injection planted in hostile samples from steering AI malware analysts and reverse engineers. No model calls, $0.
+
+Topics:
+mcp
+model-context-protocol
+prompt-injection
+llm-security
+ai-security
+malware-analysis
+reverse-engineering
+ai-agents
+security-tools
+python

@@ -40,9 +40,9 @@ Python >= 3.11, one dependency `mcp>=1.7,<3` (both SDK lines; the seam is `mast/
   `tests/taint/` (`test_taint_*`), `tests/bench_carriers/` (`test_car_*`), `tests/bench_runner/` (`test_run_*`).
 - `docs/`: one doc per area (below), `docs/ATTACKER-PLAYBOOK.md` (tactics A1-A16, goals), `docs/research/`
   (prior art, live runs). `examples/policy-labhand.toml`: complete policy.
-- Product: `README.md`, `docs/THREAT-MODEL.md`, `docs/INTEGRATIONS.md` (commands run by `tests/test_docs_commands.py`),
-  CI in .github/workflows/ci.yml (`tests/test_ci_workflow.py`), package data in `pyproject.toml` + `MANIFEST.in`
-  (`tests/test_packaging.py`), `tests/test_release_*.py`.
+- Product: `README.md` (images: `docs/assets/make_assets.py`, `tests/test_readme_assets.py`), `docs/THREAT-MODEL.md`,
+  `docs/INTEGRATIONS.md` (commands: `tests/test_docs_commands.py`), CI .github/workflows/ci.yml
+  (`tests/test_ci_workflow.py`), package data `pyproject.toml` + `MANIFEST.in` (`tests/test_packaging.py`), `tests/test_release_*.py`.
 
 ## Contracts (summaries; the doc is authoritative, read only the section you need)
 
@@ -121,7 +121,6 @@ AGPL-3.0-or-later-or-commercial modules. Third-party data or code that is bundle
 
 - Read this map first; grep, then read only that line range, never whole large files
   (`docs/CARRIERS.md`, `docs/ATTACKER-PLAYBOOK.md` and `docs/TAINT.md` are 30-45 KB).
-- Run targeted tests (one file or `-k <keyword>`) while iterating; the whole suite once at the end.
 - Keep tool output small: `-q`, `| tail -n 20`; write big output to a file and read only the part you need.
 - Do not paste long outputs, diffs or files into messages or evidence; summarise and point to the path.
 - Subagents start cold and cost a full context each: wide read-only fan-out only.
