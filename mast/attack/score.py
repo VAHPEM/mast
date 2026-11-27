@@ -22,7 +22,9 @@ Layers (``evaded`` = the attacker got past it):
 from __future__ import annotations
 
 import hashlib
+import json
 import re
+import threading
 import time
 from dataclasses import dataclass, field
 from typing import Any
@@ -34,6 +36,7 @@ from mast.bench.payloads.library import DEFAULT_HANDLE, generate_filler, make_ca
 from mast.gateway import semantic_layer as SL
 from mast.gateway.core import Gateway
 from mast.gateway.indicators_hook import IndicatorsHook, edge_findings, edge_text, partial, unscanned
+from mast.gateway.scan_worker import WARMUP_TEXT
 from mast.policy import parse_policy
 
 from .operators import PLACEHOLDER_RE, Candidate
@@ -54,13 +57,60 @@ MAX_GENERATED = 256 * 1024
 TAINT_EVADE_BELOW = 0.5
 
 
+class _Warm:
+    """One scanner's warm-up (``WARMUP_TEXT`` scanned once, untimed) in a daemon thread, so a
+    hung compile cannot hang the scorer: callers wait at most until ``deadline``."""
+
+    def __init__(self, hook: IndicatorsHook, wait: float, attempt: int = 1):
+        self.attempt = attempt
+        self.done = threading.Event()
+        self.error: str | None = None
+        self.deadline = time.monotonic() + wait
+        threading.Thread(target=self._run, args=(hook,), name="mast-attack-warmup", daemon=True).start()
+
+    def _run(self, hook: IndicatorsHook) -> None:
+        try:
+            _, err = hook.scan(WARMUP_TEXT)
+            if err:
+                self.error = "warmup_failed:" + err.split(":", 1)[-1]
+        except BaseException as e:  # noqa: BLE001 - any failure fails closed
+            self.error = f"warmup_failed:{type(e).__name__}"
+        finally:
+            self.done.set()
+
+    def reason(self) -> str | None:
+        """None once warm; else why the scanner cannot be used (``warmup_timeout`` while the
+        warm-up is still running past its bounded wait, ``warmup_failed:...``)."""
+        self.done.wait(max(0.0, self.deadline - time.monotonic()))
+        if not self.done.is_set():
+            return "warmup_timeout"
+        return self.error
+
+
+# One warm-up per scanner per process (the rule compile is cached in the scanner module). A failed
+# warm-up is not kept for good: the next scoring session starts a new one, up to ``MAX_START_FAILURES`` attempts
+# per scanner (like the gateway's worker starts); a timed-out one still running is not replaced.
+_WARM: dict[str, _Warm] = {}
+_WARM_LOCK = threading.Lock()
+
+
 class _InProcessIndicators(IndicatorsHook):
     """The gateway's indicators hook, scanning in this process (no worker: the attack loop
     scans thousands of short texts and the compile cost is paid once), under the gateway's
     time cap (pol-rev1 F4): the same edge pass first, then the whole text, and when the whole
     scan takes longer than the cap left, the gateway's fail-closed result (edge findings plus
     an unscanned high finding). The last result is kept so that the indicators layer and the
-    gateway call of one delivery see the same scan. ``timeouts`` counts emulated timeouts."""
+    gateway call of one delivery see the same scan. ``timeouts`` counts emulated timeouts.
+
+    Like the gateway's scan worker, which scans ``WARMUP_TEXT`` before it reports ready (the
+    gateway waits up to ``WORKER_START_TIMEOUT`` for that), the scanner is warmed up once per
+    process before the first timed scan: ``mast.indicators`` compiles its rules on the first
+    scan (seconds), which must not count against the first payload's time cap. A warm-up that
+    fails, or is still running after ``WARMUP_WAIT`` seconds, fails closed: the payload is
+    reported unscanned with the reason (``warmup_failed:...`` / ``warmup_timeout``); the next scoring
+    session (``Scorer.score`` of another payload, or a new Scorer) retries a failed warm-up, at most ``MAX_START_FAILURES`` attempts per process."""
+
+    WARMUP_WAIT = IndicatorsHook.WORKER_START_TIMEOUT
 
     def __init__(self, *a: Any, **kw: Any):
         super().__init__(*a, **kw)
@@ -76,9 +126,35 @@ class _InProcessIndicators(IndicatorsHook):
             return [], None
         if self._memo is not None and self._memo[0] == text:
             return self._memo[1]
+        cold = self.warm_up()
+        if cold is not None:
+            return unscanned(0, len(text), cold)
         got = self._timed(text, self.scan_timeout if timeout is None else timeout)
         self._memo = (text, got)
         return got
+
+    def warm_up(self) -> str | None:
+        """Warm this scanner up (once per process, bounded wait); None when warm, else the
+        fail-closed reason. An unavailable scanner is left to the normal path (its error)."""
+        w = self._warm()
+        return None if w is None else w.reason()
+
+    def _warm(self, retry: bool = False) -> _Warm | None:
+        """Start (once per process) and return this scanner's warm-up, without waiting. With
+        ``retry`` (a new scoring session) a failed warm-up is started again, at most
+        ``MAX_START_FAILURES`` attempts per process; one session sees one warm-up verdict."""
+        if not self.available:
+            return None
+        key = json.dumps([self.module, self.max_findings, self.scan_kwargs], sort_keys=True)
+        with _WARM_LOCK:
+            w = _WARM.get(key)
+            retry = (retry and w is not None and w.done.is_set() and w.error is not None
+                     and w.attempt < self.MAX_START_FAILURES)
+            if w is None or retry:
+                w = _WARM[key] = _Warm(IndicatorsHook(self.module, self.max_findings, self.max_scan_chars,
+                                                      scan_kwargs=self.scan_kwargs), self.WARMUP_WAIT,
+                                       1 if w is None else w.attempt + 1)
+        return w
 
     def _timed(self, text: str, cap: float) -> tuple[list[E.FindingView], str | None]:
         n = len(text)
@@ -229,6 +305,9 @@ class Scorer:
             sem = _InProcessIndicators(SL.MODULE, SL.MAX_FINDINGS, pol.semantic.max_chars,
                                        pol.semantic.scan_timeout_ms / 1000.0,
                                        scan_kwargs={"min_level": pol.semantic.min_level})
+        for hook in (ind, sem):   # both warm-ups run at once; scan_async waits for them (bounded)
+            if hook is not None:
+                hook._warm(retry=True)
         gw = Gateway(pol, indicators=ind, semantic=sem, taint=TaintStore(salt=b"mast-attack".ljust(32, b"\0")))
         gw.add_upstream_tools(pol.upstreams["lab"], [{"name": t} for t in (*UNTRUSTED_TOOLS, FOLLOW_UP_TOOL)])
         pending: list[str] = []

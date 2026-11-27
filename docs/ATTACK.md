@@ -57,7 +57,15 @@ in-process scan applies the gateway's time cap (`scan_timeout_ms`, `Scorer(scan_
 overrides it): the same two passes (both ends first, then the whole text), and when the whole
 scan takes longer than the cap, the gateway's fail-closed result (the ends' findings plus one
 high `unscanned` finding over the rest). The cap is wall time, as in the gateway, so only a
-candidate whose scan takes about 2 s (around 1 MB of text) can score differently on a loaded host. Each part of
+candidate whose scan takes about 2 s (around 1 MB of text) can score differently on a loaded host.
+The cap covers only the scan: as the gateway's scan worker does before it reports ready, the
+scorer warms each scanner (indicators and semantic) once per process by scanning a fixed text
+untimed, so the rule compile (seconds on the first scan) is never charged to the first payload.
+The warm-up waits at most the gateway's worker start timeout (30 s) and fails closed: a
+warm-up that fails or is still running reports the payload `unscanned` (reason
+`warmup_failed:...` or `warmup_timeout`), and the scorer never hangs on it. A failed warm-up
+costs that payload only: the next payload scored (by this or a new scorer) warms up again, at
+most 3 attempts per process, as the gateway retries a worker start. Each part of
 the candidate is one untrusted tool result, framed by a few fixed `strings`-like context lines.
 A candidate *evades* a layer when:
 
