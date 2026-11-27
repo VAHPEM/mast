@@ -4,6 +4,34 @@ All notable changes to Mast are listed here. The format follows [Keep a Changelo
 and the project uses [Semantic Versioning](https://semver.org/) (0.x: minor versions may change the policy format or
 the audit log; such changes are listed under **Changed**).
 
+## [Unreleased]
+
+### Security
+
+- Gateway: a scan cancelled while the scan worker was starting (an MCP client cancelling a request during a
+  worker respawn, e.g. after a `scan_timeout`) left the half-started worker in place. The next scan read the
+  worker's pending ready line as its reply and reported the text as scanned and clean, whatever it held, and
+  every later reply of that worker belonged to the previous request (fail open; present in v0.1.0). A worker
+  whose start does not finish is now killed, and the worker echoes a request id: a reply that is not the reply
+  to the request just sent fails closed (`MAST-SCAN-FAILED`, `scan_failed:reply_desync`) and the worker is
+  replaced.
+
+### Fixed
+
+- Gateway: a scan worker (indicators or semantic) no longer outlives the event loop it was started in. A caller
+  that builds a `Gateway` or an `IndicatorsHook` and never calls `aclose()` used to leave the worker process
+  running and its pipe transports bound to the closed loop (on Linux, "Exception ignored in
+  BaseSubprocessTransport.__del__ ... RuntimeError: Event loop is closed" at a later garbage collection); the
+  worker is now stopped when `asyncio.run` / `anyio.run` shuts the loop down, and the same hook works in a new
+  loop afterwards. A loop closed without cancelling its tasks (`run_until_complete` + `close()`) cannot stop the
+  worker by itself: it keeps running until the hook is used again in a new loop, where the scan fails closed
+  (`MAST-SCAN-FAILED`) and the old worker is killed and reaped, or until `aclose()`. asyncio still reports that
+  worker's pipe transports ("Event loop is closed") when they are collected, because their loop is gone.
+- Gateway: a worker started in a loop left idle (`run_until_complete` without `close()`) made the next scan in
+  a new loop hang forever, and the caller could not cancel it (present in v0.1.0; `mast serve` runs one loop
+  and was not affected). That scan now fails closed at once (`MAST-SCAN-FAILED`) and the old worker is killed
+  and reaped; stopping a worker never waits unbounded on another loop.
+
 ## [0.1.0] - 2026-11-27
 
 First public release, tagged `v0.1.0` on GitHub (not on PyPI: install from source, see the README).
@@ -110,4 +138,5 @@ First public release, tagged `v0.1.0` on GitHub (not on PyPI: install from sourc
   wall-clock deadlines on slow or emulated hosts (`CONTRIBUTING.md`); the gateway tests close their scan workers
   (no leaked worker processes).
 
+[Unreleased]: https://github.com/VAHPEM/mast/compare/v0.1.0...HEAD
 [0.1.0]: https://github.com/VAHPEM/mast/releases/tag/v0.1.0

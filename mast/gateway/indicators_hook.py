@@ -5,6 +5,7 @@ deterministic guarantee and reports the gap once as a trusted note.
 """
 from __future__ import annotations
 
+import asyncio
 import importlib
 import json
 import os
@@ -22,6 +23,58 @@ from mast.envelope import FindingView
 SEVERITIES = ("low", "medium", "high")
 EDGE_CHARS = 32_768   # chars at each end of a long text scanned first (attack-hardening-2, F4)
 UNSCANNED_FAMILY = "unscanned"
+# Guard tasks of running scan workers (see IndicatorsHook._guard_worker): asyncio keeps only weak
+# references to tasks, so a pending guard is held here until it finishes.
+_GUARDS: set[asyncio.Task[None]] = set()
+
+
+async def _kill_orphan(proc: Any) -> None:
+    """SIGKILL a worker whose event loop is closed and reap it (bounded, never raises)."""
+    with anyio.CancelScope(shield=True):
+        try:
+            proc.kill()
+        except Exception:  # noqa: BLE001 - already gone
+            pass
+        with anyio.move_on_after(2):
+            while True:
+                try:
+                    if os.waitpid(proc.pid, os.WNOHANG)[0]:
+                        return
+                except (ChildProcessError, OSError):   # reaped elsewhere (a child watcher)
+                    return
+                await anyio.sleep(0.01)
+
+
+def _drop_guard(guard: asyncio.Task[None]) -> None:
+    """Retire a worker guard without ever raising (a scan must fail closed, not crash).
+
+    The guard's loop may be closed (``run_until_complete`` + ``close()`` without cancelling the
+    pending tasks): ``cancel()`` would raise "Event loop is closed", so only forget the task.
+    It may belong to an idle loop (not closed, not running): cancel it and forget it. It may
+    belong to another loop still running (another thread): ``Task.cancel`` is not thread safe, so
+    ask that loop to do it."""
+    gloop = guard.get_loop()
+    try:
+        running = asyncio.get_running_loop()
+    except RuntimeError:
+        running = None
+    try:
+        if gloop.is_closed():
+            pass
+        elif gloop is running:
+            guard.cancel()
+            return
+        elif not gloop.is_running():
+            # An idle loop (``run_until_complete`` without ``close()``) may never run again: a
+            # queued cancel would keep the guard, its hook and its loop alive. Cancel it here
+            # (nobody else runs that loop) and forget it.
+            guard.cancel()
+        else:
+            gloop.call_soon_threadsafe(guard.cancel)
+            return
+    except RuntimeError:   # closed between the check and the call
+        pass
+    _GUARDS.discard(guard)
 
 
 def unscanned(a: int, z: int, err: str) -> tuple[list[FindingView], str]:
@@ -108,10 +161,12 @@ class IndicatorsHook:
         # know the indicators hook still stop every scan worker of the session)
         self.companions: list[Any] = []
         self._proc: Any = None
+        self._guard: asyncio.Task[None] | None = None
         self._reader: BufferedByteReceiveStream | None = None
         self._lock: anyio.Lock | None = None
         self.worker_cmd = [sys.executable, "-m", "mast.gateway.scan_worker"]
         self._start_failures = 0
+        self._seq = 0   # request id the worker echoes: a reply for another request is refused
         self._scan: Any = None
         self.error: str | None = None
         try:
@@ -203,9 +258,12 @@ class IndicatorsHook:
             except Exception as e:  # noqa: BLE001
                 await self._kill()
                 return [], f"scan_failed:worker_{type(e).__name__}"
+            self._seq += 1
+            rid = self._seq
             try:
                 with anyio.fail_after(cap):
-                    await self._proc.stdin.send(json.dumps({"text": part}, ensure_ascii=True).encode() + b"\n")
+                    await self._proc.stdin.send(
+                        json.dumps({"id": rid, "text": part}, ensure_ascii=True).encode() + b"\n")
                     line = await self._reader.receive_until(b"\n", self.MAX_REPLY_BYTES)
             except TimeoutError:
                 await self._kill()
@@ -218,9 +276,22 @@ class IndicatorsHook:
                 # read as its own. Replace the worker.
                 await self._kill()
                 raise
+            try:
+                reply = json.loads(line)
+                if not isinstance(reply, dict):
+                    raise TypeError("reply is not an object")
+            except Exception as e:  # noqa: BLE001
+                await self._kill()
+                return [], f"scan_failed:reply_{type(e).__name__}"
+            # Only this request's reply counts: anything else (a late ready line, the reply to
+            # an earlier request) means the stream is out of step. Fail closed, replace the worker.
+            rid_got = reply.get("id")
+            if (type(rid_got) is not int or rid_got != rid
+                    or not isinstance(reply.get("findings"), list)):
+                await self._kill()
+                return [], "scan_failed:reply_desync"
         try:
-            reply = json.loads(line)
-            out = [self._finding(x) for x in list(reply.get("findings") or [])[: self.max_findings]]
+            out = [self._finding(x) for x in reply["findings"][: self.max_findings]]
             err = reply.get("error")
         except Exception as e:  # noqa: BLE001
             return [], f"scan_failed:reply_{type(e).__name__}"
@@ -258,7 +329,11 @@ class IndicatorsHook:
         try:
             await self._spawn()
         except BaseException:
+            # A start cut short (cancelled, timed out, failed) leaves a worker that may still
+            # send its ready line, which the next scan would read as its reply (fail open).
+            # Never keep it. _kill shields its own wait.
             self._start_failures += 1
+            await self._kill()
             raise
         self._start_failures = 0
 
@@ -269,6 +344,7 @@ class IndicatorsHook:
         proc = await anyio.open_process(list(self.worker_cmd),
                                         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=None, env=env)
         self._proc, self._reader = proc, BufferedByteReceiveStream(proc.stdout)
+        self._guard = self._guard_worker(proc)
         init = {"module": self.module, "max_findings": self.max_findings,
                 "max_scan_chars": self.max_scan_chars, "scan_kwargs": self.scan_kwargs,
                 "sys_path": [p for p in sys.path if isinstance(p, str)]}
@@ -278,9 +354,54 @@ class IndicatorsHook:
         if not ready.get("ready"):
             raise RuntimeError("indicators unavailable in the worker")
 
+    def _guard_worker(self, proc: Any) -> asyncio.Task[None] | None:
+        """A worker must not outlive the event loop it was started in. A caller that never calls
+        :meth:`aclose` (a library user, a test) would leave the process running and its pipe
+        transports bound to a closed loop; their ``__del__`` then fails at garbage collection
+        ("Event loop is closed"). ``asyncio.run`` / ``anyio.run`` cancel the tasks still pending
+        before they close the loop: this guard waits for that cancellation and then stops the
+        worker the way :meth:`_kill` does. :meth:`_kill` detaches the worker first, so a guard
+        cancelled by it has nothing to do. Not on asyncio (trio): no guard."""
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return None
+
+        async def guard() -> None:
+            try:
+                await loop.create_future()   # never set: only cancellation ends the wait
+            except asyncio.CancelledError:
+                if self._proc is proc:       # still ours: the loop is shutting down without aclose
+                    self._proc, self._reader, self._guard = None, None, None
+                    try:
+                        if proc.returncode is None:
+                            proc.kill()
+                        await asyncio.wait_for(proc.wait(), 5)
+                        await proc.aclose()
+                    except BaseException:  # noqa: BLE001 - best effort while the loop closes
+                        pass
+                raise
+
+        task = loop.create_task(guard(), name="mast-scan-worker-guard")
+        _GUARDS.add(task)
+        task.add_done_callback(_GUARDS.discard)
+        return task
+
     async def _kill(self) -> None:
         proc, self._proc, self._reader = self._proc, None, None
+        guard, self._guard = self._guard, None
+        # A guard loop that is closed or idle (not running) will never finish this worker's
+        # transport futures: awaiting them from here would hang (shielded, so uncancellable).
+        dead_loop = guard is not None and (
+            guard.get_loop().is_closed() or not guard.get_loop().is_running())
+        if guard is not None:
+            _drop_guard(guard)   # the worker is detached above: the guard leaves it to us
         if proc is None:
+            return
+        if dead_loop:
+            # Started in a loop that was closed or left idle without stopping it: its transports
+            # cannot be awaited from here (proc.wait() would never finish). Kill it, reap it by pid.
+            await _kill_orphan(proc)
             return
         with anyio.CancelScope(shield=True):
             try:
@@ -288,7 +409,8 @@ class IndicatorsHook:
                     proc.kill()
                 with anyio.move_on_after(5):
                     await proc.wait()
-                await proc.aclose()
+                with anyio.move_on_after(2):   # bounded: a foreign loop must not hang the scan
+                    await proc.aclose()
             except Exception:  # noqa: BLE001
                 pass
 

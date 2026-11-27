@@ -7,7 +7,9 @@ Protocol (one JSON object per line, ASCII-only, so lone surrogates survive):
   in : {"module": str, "max_findings": int, "max_scan_chars": int, "scan_kwargs": {...},
         "sys_path": [str]}  (first line; scan_kwargs: extra keyword arguments of scan)
   out: {"ready": bool, "error": str|null}
-  in : {"text": str}            out: {"findings": [[rule_id, family, offset, length, severity]], "error": str|null}
+  in : {"id": int, "text": str}
+  out: {"id": int, "findings": [[rule_id, family, offset, length, severity]], "error": str|null}
+       (id echoed: the gateway refuses a reply whose id is not the one it sent)
 """
 from __future__ import annotations
 
@@ -44,9 +46,9 @@ def main() -> None:
         hook.scan(WARMUP_TEXT)
     send({"ready": hook.available, "error": hook.error})
     for line in sys.stdin:
-        text = json.loads(line)["text"]
-        found, err = hook.scan(text)
-        send({"findings": [[f.rule_id, f.family, f.offset, f.length, f.severity] for f in found],
+        req = json.loads(line)
+        found, err = hook.scan(req["text"])
+        send({"id": req.get("id"), "findings": [[f.rule_id, f.family, f.offset, f.length, f.severity] for f in found],
               "error": err})
 
 
