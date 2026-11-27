@@ -69,6 +69,10 @@ The macOS jobs install the toolchains the committed Mach-O carriers record (`mas
 `macos-15` with Xcode 16.4 (`DEVELOPER_DIR`, Apple clang `clang-1700.0.13.5`) and `rustup toolchain install
 1.91.1` with both Apple targets (`RUSTUP_TOOLCHAIN`). The job log prints both versions.
 
+Actions are on their Node 24 majors (`actions/checkout@v7`, `actions/setup-python@v7`,
+`actions/upload-artifact@v7`); `tests/test_ci_gh_workflow.py` fails on an action older than its first Node 24
+major or one it does not know.
+
 Tests that skip on CI, and why:
 
 - Mach-O rebuild tests (`tests/bench_carriers/test_car_rust_carrier.py` `*_build_macho_*`,
@@ -76,6 +80,10 @@ Tests that skip on CI, and why:
   Apple clang / rustc, because another compiler gives other bytes and, for Rust, other libstd imports. On
   Linux they always skip (macOS only); on macOS they skip if the pinned toolchain is not there, and the reason
   names the recorded and the found version ([tests/bench_carriers/_toolchain.py](tests/bench_carriers/_toolchain.py)).
+- The dSYM DWARF file of the `dwarf_name` carriers in that rebuild test: clang writes the absolute SDK path into
+  it (`DW_AT_LLVM_sysroot`, the SDK header directories). The carriers were built against the Command Line Tools
+  SDK; the runner's SDK is inside Xcode, so that one file differs there. The test still compares the main
+  binary and the other companions, then skips naming both SDK paths (`RECORDED_SDK` in `_toolchain.py`).
 - `tests/semantic/test_sem_retrain.py::test_sem_retrain_fixture_rebuild_matches_the_recorded_input`: the
   hard-negative fixture is rebuilt from macOS system files and the interpreter's stdlib / pydoc topics; it
   skips when those do not reproduce the input the shipped model records (another macOS build, any Python other
