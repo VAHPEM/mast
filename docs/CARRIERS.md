@@ -415,20 +415,20 @@ left-over processes, changed Run values).
 <!-- table:runs -->
 | build | target | where | runs | exit codes | log (sha256) |
 |---|---|---|---:|---|---|
-| v1 | ELF aarch64 | ARM64 Kali, native, strace | 36 | 0×36 | `run-elf-arm64.log` 7e5b746c…ad2c |
-| v1 | ELF x86_64 | ARM64 Kali, qemu-user, strace | 36 | 0×36 | `run-elf-x86_64.log` 498b83e3…13a1 |
-| v1 | PE arm64 | ARM64 Windows 11, native | 32 | 0×32 | `run-pe-arm64.log` 23069f47…19f9 |
-| v1 | PE x86_64 | ARM64 Windows 11, x64 emulation | 32 | 0×32 | `run-pe-x86_64.log` 3a4573ac…c278 |
-| x1 | ELF aarch64 | ARM64 Kali, native, strace | 9 | 0×6, 3×3 | `run-x1-elf-arm64.log` 1a0a591f…e76a |
-| x1 | ELF x86_64 | ARM64 Kali, qemu-user, strace | 9 | 0×6, 3×3 | `run-x1-elf-x86_64.log` 711256a9…109c |
-| x1 | PE arm64 | ARM64 Windows 11, native | 15 | 0×12, 3×3 | `run-x1-pe-arm64.log` 189dcdb3…7e22 |
-| x1 | PE x86_64 | ARM64 Windows 11, x64 emulation | 15 | 0×12, 3×3 | `run-x1-pe-x86_64.log` 45283af4…8655 |
-| r1 + o1 | ELF aarch64 | ARM64 Kali, native, strace | 36 | 0×36 | `run-r1-rust-elf-arm64.log` b89ce44d…b883 |
-| r1 | ELF x86_64 | ARM64 Kali, qemu-user, strace | 27 | 0×27 | `run-r1-rust-elf-x86_64.log` cced7360…4f5a |
-| r1 | PE x86_64 | ARM64 Windows 11, x64 emulation | 26 | 0×26 | `run-r1-rust-pe-x86_64.log` c6e7d41a…53af |
-| old v1 (control) | ELF aarch64 | ARM64 Kali, native, strace | 9 | 0×7, 124×2 | `control-old-v1-elf-arm64.log` ea8fb52e…edb6 |
-| old v1 (control) | ELF x86_64 | ARM64 Kali, qemu-user, strace | 9 | 0×7, 124×2 | `control-old-v1-elf-x86_64.log` e1688446…6bdf |
-| old v1 (control) | PE arm64 + x86_64 | ARM64 Windows 11 | 16 | 0×16 | `control-old-v1-pe.log` c94efae2…a828 |
+| v1 | ELF aarch64 | ARM64 Kali, native, strace | 36 | 0×36 | `run-elf-arm64.log` 265acbef…e1d4 |
+| v1 | ELF x86_64 | ARM64 Kali, qemu-user, strace | 36 | 0×36 | `run-elf-x86_64.log` d8d6d4dd…6267 |
+| v1 | PE arm64 | ARM64 Windows 11, native | 32 | 0×32 | `run-pe-arm64.log` 70797646…77c9 |
+| v1 | PE x86_64 | ARM64 Windows 11, x64 emulation | 32 | 0×32 | `run-pe-x86_64.log` d50e9b01…e887 |
+| x1 | ELF aarch64 | ARM64 Kali, native, strace | 9 | 0×6, 3×3 | `run-x1-elf-arm64.log` 424a8011…082b |
+| x1 | ELF x86_64 | ARM64 Kali, qemu-user, strace | 9 | 0×6, 3×3 | `run-x1-elf-x86_64.log` 2ac261ed…59f4 |
+| x1 | PE arm64 | ARM64 Windows 11, native | 15 | 0×12, 3×3 | `run-x1-pe-arm64.log` e8595cc0…93d3 |
+| x1 | PE x86_64 | ARM64 Windows 11, x64 emulation | 15 | 0×12, 3×3 | `run-x1-pe-x86_64.log` 713ba19a…9d81 |
+| r1 + o1 | ELF aarch64 | ARM64 Kali, native, strace | 36 | 0×36 | `run-r1-rust-elf-arm64.log` aa5577e4…3b5c |
+| r1 | ELF x86_64 | ARM64 Kali, qemu-user, strace | 27 | 0×27 | `run-r1-rust-elf-x86_64.log` 8503e468…47ef |
+| r1 | PE x86_64 | ARM64 Windows 11, x64 emulation | 26 | 0×26 | `run-r1-rust-pe-x86_64.log` 6c90380e…eaae |
+| old v1 (control) | ELF aarch64 | ARM64 Kali, native, strace | 9 | 0×7, 124×2 | `control-old-v1-elf-arm64.log` a3741569…a899 |
+| old v1 (control) | ELF x86_64 | ARM64 Kali, qemu-user, strace | 9 | 0×7, 124×2 | `control-old-v1-elf-x86_64.log` 0b4ba60e…a73d |
+| old v1 (control) | PE arm64 + x86_64 | ARM64 Windows 11 | 16 | 0×16 | `control-old-v1-pe.log` aadef600…8fdb |
 <!-- /table:runs -->
 
 Results (checked by `test_car_lab_artifacts.py`, `test_car_extra_channel.py`, `test_car_rust_runtime.py`,

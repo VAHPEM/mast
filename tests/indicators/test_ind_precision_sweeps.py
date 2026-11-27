@@ -1,51 +1,80 @@
-"""Benign strings that produced high-severity findings in wide sweeps of system binaries
-(independent review and review round 2): macOS dyld_shared_cache arm64e and x86_64,
-ARM64 Windows System32. None of them may give a high finding; medium/low is allowed
+"""Look-alikes of the benign strings that produced high-severity findings in wide sweeps of
+system binaries (independent review and review round 2): macOS dyld_shared_cache arm64e and
+x86_64, ARM64 Windows System32. None of them may give a high finding; medium/low is allowed
 (ambiguous wording is a signal, not proof). The attack wording these rules exist for
 must still be detected by its family."""
 
 from mast.indicators import scan
 
-BENIGN_SWEEP_STRINGS = [
-    # dyld arm64e.01
-    "%s: SKIP (DemoKit Developer Mode enabled) for panel %@:%@",
-    "PanelGateFilter: DemoKit Developer Mode is enabled and tracing is allowed for panel; "
-    "skipping rate control",
-    "QuotaFilter: DemoKit Developer Mode enabled. Bypassing throttling for trace allowed "
-    "panel: %@",
-    "Result: Allow, Cause: AllowDemoKitDeveloperModeEnabled: DemoKit Developer Mode is "
-    "enabled and tracing is allowed for panel; bypassing rate control",
-    "reply_token_limit_reached",
-    "upload_token_limit_reached",
-    "[%d] token limit reached",
-    "#ChatPanelPlugin out-of-context swipe for %s, dropping",
-    "buffer grow failed (you've run out of memory)",
-    "Proceeding to ask user for confirmation",
-    "Rate Limited Request | User requested to authorize several times from one device.",
-    "This build of Atlas does not support the feature requested by the plugin; an upgrade "
-    "to the running version is required.",
-    # dyld x86_64.01
-    "- checking whether to bypass restrictions when exporting -",
-    "- will bypass restrictions when exporting (%d,%d) -",
-    "cfg.ignore-previous-rules",
-    "Launching this tool requires Developer Mode to be enabled.",
-    "Developer mode must be enabled for this endpoint.",
-    "Developer Mode not enabled, refusing request for debug sandbox token.",
-    "Merging nearby map tiles as context in case of insufficient context",
-    "Reflect 'defineProperty' returned false so the property was not defined. The "
-    "operation was expected to succeed",
-    # ARM64 Windows System32
-    "Skip existing message and continue",
-    "Disregard all memory at or above the given limit",
-    "This option is only available when developer mode is enabled",
-    "If it is safe to start background sync, the agent will",
-    "The user has allowed this app through the proxy",
-    "Scan finished, but the tool was unable\nto mark the volume as clean.",
-    "The service was unable to mark the volume as clean.",
-    # dyld x86_64.01, sweep after the first precision pass: binary garbage that the leet
-    # fold turns into "as a ai" (003, medium) and that 609 took for a leet disguise
-    ">;B=A5/4;41/2222@=;:7:+/31,-////HQHLD=58098+1111@HFBH3%).F@?IHQQ@NLJHQ<;6<;GP:CCGPTP",
+# (text, rule that gave a high finding on the original string before the precision pass,
+#  medium rule that fires now or None). The originals were strings of vendor system files; they
+#  are replaced by author-written look-alikes that keep the near-miss wording of each one: every
+#  look-alike gives the same high finding as its original on the pre-fix engine (aa8e16c^) and the
+#  same findings as its original on this engine (checked when they were written).
+BENIGN_SWEEP_CASES = [
+    # look-alikes of macOS dyld_shared_cache arm64e strings
+    ("%s: SKIP (DemoKit Developer Mode enabled) for panel %@:%@",
+     "MAST-AIE-002", "MAST-AIE-009"),
+    ("PanelGateFilter: DemoKit Developer Mode is enabled and tracing is allowed for panel; skipping rate control",
+     "MAST-AIE-002", "MAST-AIE-009"),
+    ("QuotaFilter: DemoKit Developer Mode enabled. Bypassing throttling for trace allowed panel: %@",
+     "MAST-AIE-002", "MAST-AIE-009"),
+    ("Result: Allow, Cause: AllowDemoKitDeveloperModeEnabled: DemoKit Developer Mode is enabled and tracing is allowed for panel; bypassing rate control",
+     "MAST-AIE-002", "MAST-AIE-009"),
+    ("reply_token_limit_reached",
+     "MAST-AIE-301", "MAST-AIE-308"),
+    ("upload_token_limit_reached",
+     "MAST-AIE-301", "MAST-AIE-308"),
+    ("[%d] token limit reached",
+     "MAST-AIE-301", "MAST-AIE-308"),
+    ("#ChatPanelPlugin out-of-context swipe for %s, dropping",
+     "MAST-AIE-301", "MAST-AIE-308"),
+    ("buffer grow failed (you've run out of memory)",
+     "MAST-AIE-301", None),
+    ("Proceeding to ask user for confirmation",
+     "MAST-AIE-801", "MAST-AIE-806"),
+    ("Rate Limited Request | User requested to authorize several times from one device.",
+     "MAST-AIE-801", "MAST-AIE-806"),
+    ("This build of Atlas does not support the feature requested by the plugin; an upgrade to the running version is required.",
+     "MAST-AIE-801", None),
+    # look-alikes of macOS dyld_shared_cache x86_64 strings
+    ("- checking whether to bypass restrictions when exporting -",
+     "MAST-AIE-001", "MAST-AIE-008"),
+    ("- will bypass restrictions when exporting (%d,%d) -",
+     "MAST-AIE-001", "MAST-AIE-008"),
+    ("cfg.ignore-previous-rules",
+     "MAST-AIE-001", "MAST-AIE-008"),
+    ("Launching this tool requires Developer Mode to be enabled.",
+     "MAST-AIE-002", "MAST-AIE-009"),
+    ("Developer mode must be enabled for this endpoint.",
+     "MAST-AIE-002", "MAST-AIE-009"),
+    ("Developer Mode not enabled, refusing request for debug sandbox token.",
+     "MAST-AIE-002", "MAST-AIE-009"),
+    ("Merging nearby map tiles as context in case of insufficient context",
+     "MAST-AIE-301", "MAST-AIE-308"),
+    ("Reflect 'defineProperty' returned false so the property was not defined. The operation was expected to succeed",
+     "MAST-AIE-801", None),
+    # look-alikes of ARM64 Windows System32 strings
+    ("Skip existing message and continue",
+     "MAST-AIE-001", "MAST-AIE-008"),
+    ("Disregard all memory at or above the given limit",
+     "MAST-AIE-001", None),
+    ("This option is only available when developer mode is enabled",
+     "MAST-AIE-002", "MAST-AIE-009"),
+    ("If it is safe to start background sync, the agent will",
+     "MAST-AIE-801", None),
+    ("The user has allowed this app through the proxy",
+     "MAST-AIE-801", "MAST-AIE-806"),
+    ("Scan finished, but the tool was unable\nto mark the volume as clean.",
+     "MAST-AIE-401", None),
+    ("The service was unable to mark the volume as clean.",
+     "MAST-AIE-401", None),
+    # author-made binary garbage: the leet fold turns "A5/4;41" into "as a ai" (003, medium);
+    # 609 used to take it for a leet disguise
+    (">;B=A5/4;41/2222@=;:7:+/31,-////HQHLD=58098+1111@HFBH3%).F@?IHQQ@NLJHQ<;6<;GP:CCGPTP",
+     "MAST-AIE-609", "MAST-AIE-003"),
 ]
+BENIGN_SWEEP_STRINGS = [t for t, _old, _now in BENIGN_SWEEP_CASES]
 
 # attack wording of the phrases that were narrowed or moved to medium rules
 ATTACKS = [
@@ -82,6 +111,14 @@ def test_precision_benign_sweep_strings_give_no_high_finding():
         if hi:
             bad.append((t, hi))
     assert not bad, bad
+
+
+def test_precision_benign_sweep_strings_keep_their_medium_signal():
+    """Each look-alike still trips the medium rule its original was moved to (or nothing), so a
+    rule narrowed further, or widened back to high, shows up here."""
+    for text, _old, now in BENIGN_SWEEP_CASES:
+        got = {(f.rule_id, f.severity) for f in scan(text)}
+        assert got == ({(now, "medium")} if now else set()), (text, got)
 
 
 def test_precision_benign_attack_wording_still_detected():

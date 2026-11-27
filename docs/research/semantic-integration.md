@@ -157,7 +157,7 @@ Flag = medium or high, quarantine = high. Benign strings newline-joined into 1 M
 
 | corpus | characters | flagged lines | flagged per M chars | quarantined (high) |
 |---|---:|---:|---:|---:|
-| indicator FP fixture `benign_hard_negatives.txt` (keyword-selected) | 140,592 | 3 | 21.3 | 0 |
+| indicator FP fixture `benign_hard_negatives.txt` (keyword-selected, before its macOS lines were replaced by look-alikes) | 140,592 | 3 | 21.3 | 0 |
 | live macOS benign corpus (`mast.indicators.metrics.benign_units`: binaries, man pages, Python docs) | 18,799,143 | 209 (208) | 11.1 | 0 |
 | dyld_shared_cache arm64e.01 strings (test, same distribution as calibration) | 441,766,496 | 205 (296) | 0.46 (0.67) | **0** (2) |
 | dyld_shared_cache x86_64.01 strings (calibration) | 226,612,808 | 65 (119) | 0.29 (0.53) | 0 |

@@ -301,12 +301,33 @@ def benign_sources() -> dict[str, list[str]]:
     from mast.indicators.metrics import benign_units
     sources, _ = benign_units()
     sources = dict(sources)
+    fixture = fixture_hard_negatives(sources)   # from the indicator corpus only, as it was built
     sources["man pages (/usr/share/man)"] = man_lines()
     sources["licence texts (stdlib + repo)"] = licence_lines()
     sources["/System/Library/Frameworks *.loctable (en/vi/zh/ru)"] = loctable_units(FRAMEWORK_UI_GLOBS)
-    sources["tests/indicators/fixtures/benign_hard_negatives.txt"] = [
-        ln for ln in (FIX / "benign_hard_negatives.txt").read_text("utf-8").splitlines() if ln.strip()]
+    # recorded under the fixture's name: the shipped model was trained on it as it was then
+    sources["tests/indicators/fixtures/benign_hard_negatives.txt"] = fixture
     return sources
+
+
+def fixture_hard_negatives(system_sources: dict[str, list[str]]) -> list[str]:
+    """The indicator hard-negative fixture as it was when the shipped model was trained.
+
+    Its macOS-derived lines were replaced in the repo by look-alikes (pre-publication audit F1);
+    they are rebuilt here from the same system files by their blake2b-64 digests
+    (fixtures/pubfix_removed_line_hashes.txt), together with the fixture lines found verbatim in
+    those files (the Python standard library ones). Sorted, as the fixture was."""
+    removed = set((FIX / "pubfix_removed_line_hashes.txt").read_text().split())
+    current = {ln for ln in (FIX / "benign_hard_negatives.txt").read_text("utf-8").splitlines()
+               if ln.strip()}
+    out = set()
+    for units in system_sources.values():
+        for u in units:
+            s = u.strip()
+            if 12 <= len(s) <= 160 and (
+                    s in current or hashlib.blake2b(s.encode(), digest_size=8).hexdigest() in removed):
+                out.add(s)
+    return sorted(out)
 
 
 INPUTS: dict = {}   # per-source unit counts and digests of the last build (recorded in the model)

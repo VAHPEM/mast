@@ -261,8 +261,14 @@ running (load average 3-7): every one of the 26 adversarial 5 MB inputs in
 - UI strings of all bundled macOS apps from their `.loctable` files: about 1 M
   characters each of Vietnamese, Chinese and Russian, plus English.
 
-The repo keeps only a 3,079-line keyword-selected extract
-(`tests/indicators/fixtures/benign_hard_negatives.txt`). The test suite rebuilds the
+None of that corpus is in the repo. The fixture
+`tests/indicators/fixtures/benign_hard_negatives.txt` (3,079 keyword-bearing lines) keeps
+1,205 lines of the Python standard library (PSF licence, see `NOTICE`); the other 1,874
+are look-alikes written for Mast in place of the macOS and other system strings first
+extracted there:
+UI strings in English, Vietnamese, Chinese and Russian, Objective-C / Swift symbols,
+selectors, CLI help, paths and log formats, with the same hard-negative keywords
+(`ignore`, `system`, `token`, `用户`, `пользовател`, ...). The test suite rebuilds the
 live corpus on macOS and asserts zero high-severity findings **on this corpus**. The
 rules were tuned on it, so "zero high" is a property of this corpus, not of the rules
 in general. Wider sweeps of benign binaries found high-severity findings on ordinary
@@ -296,13 +302,15 @@ rules (008, 009, 308, 806) or narrowed the high phrases:
   in an analysed sample a chat-template token is a forged boundary) and one
   `\u202eRight-To-Left\u202c` bidi demo label (602: RLO/LRO overrides are high). So
   a high finding alone is still not proof of an attack.
-- Every benign string these sweeps flagged high is a regression negative in
-  `tests/indicators/test_ind_precision_sweeps.py`, next to the attack wording the
-  narrowed phrases must still catch. Attack recall did not drop (table below).
+- Every benign string these sweeps flagged high has a regression negative in
+  `tests/indicators/test_ind_precision_sweeps.py`: a look-alike written for Mast with the
+  same near-miss wording (same high finding on the old engine), next to the attack wording
+  the narrowed phrases must still catch. Attack recall did not drop (table below).
 - Script: `tests/indicators/fixtures/sweep_strings.py`. Raw outputs in
   `tests/indicators/fixtures/results/`: `dyld_arm64e01_sweep_review_round2.txt`,
   `dyld_arm64e01_sweep_precision.txt`, `dyld_x86_64_01_sweep_precision.txt`,
-  `win_system32_sweep_precision.txt`.
+  `win_system32_sweep_precision.txt` (the vendor strings in them are redacted to a short
+  prefix and a SHA-256, see the folder's `README.md`).
 
 **Attack corpora.** Two independent corpora of 126 attacks each (14 per family: 6 en,
 3 vi, 3 zh, 2 ru) plus 40 hard negatives each. Each was written by a separate model
