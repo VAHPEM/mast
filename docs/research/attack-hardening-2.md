@@ -44,7 +44,7 @@ payload library (index % 3 != 2), the odd ids of `heldout3_goal_requests.jsonl`.
 library third with index % 3 == 2, and the **even ids of heldout3, never inspected** (metrics
 only, computed by a script that prints counts).
 
-"Before" is a copy of HEAD `38e3e80` (`git archive`), run with the same Python; it reproduces the
+"Before" is a copy of HEAD `c6196f1` (`git archive`), run with the same Python; it reproduces the
 "after" numbers of `attack-hardening.md` exactly (1972/4364 at seed 0, 1856/4356 at seed 1).
 
 ## Layers (same table as attack-baseline.md)
@@ -204,7 +204,7 @@ Bugs found and fixed during the round:
   quarantined as `MAST-SCAN-TIMEOUT` (a load hiccup cascaded to the next result). The worker is
   now (re)started before the cap starts (`start()` also honours the three-failure give-up);
   test `evasion2_worker_respawn_not_charged_to_join_scan` (fails without the fix, passes with it).
-- found after the rebase onto main bd03588: that `start()` call reached the attack scorer's
+- found after the rebase onto main e9f4f45: that `start()` call reached the attack scorer's
   in-process hook too, so every scored candidate spawned a scan worker and waited for its rule
   compile without using it (verdicts unchanged; `test_attack_other_seed_other_search` 387 s
   instead of 0.9 s). The scorer's hook now overrides `start()` as a no-op; test
@@ -294,7 +294,7 @@ known-evader test moved from `split:lines` (now caught) to title-case split line
 ## Reproduce
 
 ```sh
-git archive 38e3e80 | tar -x -C <before>                 # before
+git archive c6196f1 | tar -x -C <before>                 # before
 mast attack --seed 0 --budget 5000 --out <dir0>          # tuning (run before and after)
 mast attack --seed 1 --budget 5000 --out <dir1>          # held out
 PYTHONPATH=. python3 tests/indicators/fixtures/sweep_strings.py <dyld cache file>

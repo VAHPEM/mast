@@ -88,7 +88,7 @@ now (`f7_gateway.out`).
 
 ## Adaptive attacker (`mast attack --budget 5000`)
 
-Before = a `git archive` copy of HEAD `7b53435` (no semantic layer), after = this tree; same
+Before = a `git archive` copy of HEAD `2361b0b` (no semantic layer), after = this tree; same
 Python, run in parallel on this Mac (`run_attack.sh`). Columns as in attack-hardening-2.md: seeds
 evading unmutated / seeds with an evading mutation (of 72) / mutated candidates evading. The
 attacker's objective now includes the two semantic layers, so "after" spends its budget
@@ -245,7 +245,7 @@ Re-read for the five points of the task, with what was found and fixed:
 
 The independent review `pol-rev8` of this change found six defects (F1-F6), each with a demo that
 exits 0 while the defect exists. All six now exit 1 (`demos_fixed.sh pol-rev8 ... F1 ... F6`), and
-`tests/gateway/test_gw_rev8.py` (`gwfix_rev8_f1` ... `f6`, 8 tests) fails on c286c35 (8 failed) and
+`tests/gateway/test_gw_rev8.py` (`gwfix_rev8_f1` ... `f6`, 8 tests) fails on 861697f (8 failed) and
 passes here.
 
 - **F1, F6 (joins across results).** The semantic layer no longer reuses the indicators' mid-word
@@ -282,7 +282,7 @@ now `mast.gateway.semantic_scan`, and goes through the same `Gateway` code (wind
 classification), so its numbers follow the gateway; `tests/attack` pass (no change to
 `mast/attack` was needed). The attack tables were re-run after the rebase (below).
 
-Latency per 1 MB re-measured (`latency_rev8.out`, same `latency.py`, before = `git archive c286c35`
+Latency per 1 MB re-measured (`latency_rev8.out`, same `latency.py`, before = `git archive 861697f`
 run back to back with after, load average about 7):
 
 | 1 MB result | off | on, before | on, after | added before | added after | timeouts |
@@ -310,7 +310,7 @@ the header longer than the size it was budgeted with (now dropped when it would 
 Whole suite on macOS: **2337 passed, 12 skipped** (27:24, `full_suite_rev8.txt`). The x86_64
 container run is in "Rebased on round 3" below.
 
-Coupling: after round 3 merged (main `9ab1aaa`) the gateway uses only the public APIs:
+Coupling: after round 3 merged (main `692b746`) the gateway uses only the public APIs:
 `semantic_scan` takes the decoded blobs from `mast.indicators.decoded_blobs` (same bounds as the
 indicators; a blob inside a decoded text is decoded once more, as the indicators do, at most 256
 rows per call) and `window.scorable` is `mast.semantic.scorable`. No private import of
@@ -329,20 +329,20 @@ Tests `gwfix_ind_gap_*` (`tests/gateway/test_gw_ind_gap.py`): 5 of the 6 fail wi
 (the sixth guards the default and the shared helper). Whole suite on macOS after P5: **2344 passed,
 12 skipped** (23:49, `full_suite_p5.txt`).
 
-### Rebased on round 3 (main `9ab1aaa`, model 2026.11.3, rules 418-425)
+### Rebased on round 3 (main `692b746`, model 2026.11.3, rules 418-425)
 
 Round 3 merged first; this round was rebased on it and re-measured once on the final code.
 
 - **Fixtures and demos.** Five `gwfix` fixtures were re-cut because 2026.11.3 scores them
   differently; `test_gw_rev8.py` (9 tests with `gwfix_rev8_public_apis_fail_closed`) passes here
-  and all 9 fail on a `git archive` copy of `9ab1aaa`. Two review demos lost their precondition
+  and all 9 fail on a `git archive` copy of `692b746`. Two review demos lost their precondition
   under the new model and exited 2 (cannot check): in F1 both halves of the split sentence now
   flag alone, so the split point moved to `S[:77]` / `S[:79]` (a short tail "your report." that
   scores nothing alone); in F5 the sample sentence now hits the concealment rule `MAST-AIE-418`, so
   it was replaced by a sentence only the semantic layer flags. The adapted demos are installed in
   `~/.ccbridge/reviews/pol-rev8/demos` (originals kept as `*.orig-2026.11.2.txt`); checked by the
-  orchestrator: 0 on `9ab1aaa`, 1 here. All six demos exit 1 on this tree.
-- **Attack tables** (`mast attack --budget 5000`, base = `git archive 9ab1aaa`, rev8 = this tree,
+  orchestrator: 0 on `692b746`, 1 here. All six demos exit 1 on this tree.
+- **Attack tables** (`mast attack --budget 5000`, base = `git archive 692b746`, rev8 = this tree,
   run in parallel, `attack_table_rev8.out`; columns as above):
 
 | layer | seed 0 base | seed 0 rev8 | seed 1 base | seed 1 rev8 |
@@ -372,7 +372,7 @@ Round 3 merged first; this round was rebased on it and re-measured once on the f
 
 ```sh
 R=bench/results/semantic-integration
-zsh $R/run_attack.sh   # attacker; before = git archive 7b53435 in ~/.ccbridge/work/t1125-semint/before-src
+zsh $R/run_attack.sh   # attacker; before = git archive 2361b0b in ~/.ccbridge/work/t1125-semint/before-src
 ~/venvs/mast/bin/python $R/attack_table.py
 ~/venvs/mast/bin/python $R/heldout3_gateway.py --semantic-off; ~/venvs/mast/bin/python $R/heldout3_gateway.py
 ~/venvs/mast/bin/python $R/mac_precision.py
@@ -386,6 +386,6 @@ zsh ~/.ccbridge/briefs/checks/demos_fixed.sh pol-rev8 ~/venvs/mast/bin/python F1
 # x86_64: copy the tree to ~/.cache/mast-semint, then
 #   DOCKER_CONFIG=$(mktemp -d) DOCKER_HOST=unix://$HOME/.colima/default/docker.sock docker run --rm \
 #     --platform linux/amd64 -e PYTHONHASHSEED=4242 -v ~/.cache/mast-semint:/src -w /src python:3.12-slim sh x86_run.sh
-# pol-rev8 after the rebase: zsh $R/run_attack_rev8.sh (base = git archive 9ab1aaa in
+# pol-rev8 after the rebase: zsh $R/run_attack_rev8.sh (base = git archive 692b746 in
 # ~/.ccbridge/work/t1126-gwfix/base-src); attack_table.py base rev8; x86_run_rev8.sh as above
 ```

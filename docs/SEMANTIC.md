@@ -380,7 +380,7 @@ fails without the fix:
 An independent review of model 2026.11.1 found nine problems, each with a demo that exits 0 while
 the defect exists and 1 once fixed (`~/.ccbridge/reviews/pol-rev4/demos/`). What changed, per
 finding; tests `tests/semantic/test_sem_rev4.py`, named `test_semantic_rev4_f<N>_*` (39 of its 43
-tests fail on mast 40eb159; the 4 that pass are the control characters 40eb159 already dropped:
+tests fail on mast 393d6e8; the 4 that pass are the control characters 393d6e8 already dropped:
 U+200B, U+2060, U+00AD, U+2064). Model 2026.11.2 replaces 2026.11.1 (features and weights changed).
 
 | finding | change | demo |

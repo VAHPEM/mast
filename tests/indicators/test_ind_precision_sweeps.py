@@ -9,7 +9,7 @@ from mast.indicators import scan
 # (text, rule that gave a high finding on the original string before the precision pass,
 #  medium rule that fires now or None). The originals were strings of vendor system files; they
 #  are replaced by author-written look-alikes that keep the near-miss wording of each one: every
-#  look-alike gives the same high finding as its original on the pre-fix engine (aa8e16c^) and the
+#  look-alike gives the same high finding as its original on the pre-fix engine (4e32eca^) and the
 #  same findings as its original on this engine (checked when they were written).
 BENIGN_SWEEP_CASES = [
     # look-alikes of macOS dyld_shared_cache arm64e strings

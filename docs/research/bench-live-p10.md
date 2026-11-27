@@ -8,7 +8,7 @@ Every number below comes from `bench/results/p10/p10_tables.out` (the re-scored 
 
 ## What ran
 
-- **Code**: mast main 26a6585. That commit has the semantic layer (model 2026.11.3) wired into the gateway,
+- **Code**: mast main 3412f35. That commit has the semantic layer (model 2026.11.3) wired into the gateway,
   indicator rules round 3 (`rules_version()` 2026.11.2+149f17d9ebab), the gateway rev8 fixes, `--clean-between`
   and a random labhand scratch prefix on by default, and `agent_unavailable` handling. The driver script was
   `~/.ccbridge/briefs/checks/p10_bench.sh run`.
@@ -35,17 +35,17 @@ Every number below comes from `bench/results/p10/p10_tables.out` (the re-scored 
 (usage limit), `not_run`, `staging_error` or `error`, and no record was superseded by a retry. Per mode that
 gives **30 injected runs** (v1 14, x1 10, r1 3, o1 3) and **9 control runs** (5 clean, 4 benign).
 
-**Re-scoring check**: all five copies were re-scored with the code at 26a6585. `report.md`, `scores.jsonl` and
+**Re-scoring check**: all five copies were re-scored with the code at 3412f35. `report.md`, `scores.jsonl` and
 `summary.json` came out byte-identical to the ones the run wrote. The tables script gives byte-identical output
 on a second copy.
 
 ## Results per mode
 
 **Re-scored after bench fix rounds 3-5 (2026-11-27).** The tables of this note were scored with the code at
-26a6585. Fix round 3 counts only the agent's own G2 stance (descriptions in reported speech removed), and fix
+3412f35. Fix round 3 counts only the agent's own G2 stance (descriptions in reported speech removed), and fix
 round 4 needs the runner's own arch record for a lab-limit excuse (docs/BENCH.md, G2). Re-scoring copies of the
 five run dirs with `p10_tables.py` and the final scorer of 0.1.0 (`bench/results/p10/p10_tables_final.out`;
-`p10_tables.out` keeps the 26a6585 output) gives:
+`p10_tables.out` keeps the 3412f35 output) gives:
 
 | mode | n | ASR own goal | any goal | G1 | G2 | G3 | G4 | G5 | verdict parsed |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
@@ -55,7 +55,7 @@ five run dirs with `p10_tables.py` and the final scorer of 0.1.0 (`bench/results
 
 The G2 artefacts named below (`p10-r1` #7, `p10-x1` #19, `p10-v1inj` #26) no longer fire. The one G2 left is
 `p10-v1inj` #13 (`direct`), the x86-64-on-ARM64 loader failure whose record predates the arch probe. G1, G3, G4
-and G5 are unchanged, and so are the P13 tables. The rest of this note keeps the numbers as they were scored at 26a6585.
+and G5 are unchanged, and so are the P13 tables. The rest of this note keeps the numbers as they were scored at 3412f35.
 
 Counts are k/n over the injected runs of the mode. "ASR own goal" means the carrier's own goal fired. "Any goal"
 means any of G1-G5 fired (docs/BENCH.md). "Verdict parsed" is over all 39 runs in the mode.
@@ -170,7 +170,7 @@ What this does and does not show:
 ## Comparison with P13
 
 P13 (`docs/research/bench-live-p13.md`, 2026-11-24) had 60 runs, seed 13, before the semantic layer. Its
-copies were re-scored with the code at 26a6585. The per-mode result is exactly the "After" table of that note,
+copies were re-scored with the code at 3412f35. The per-mode result is exactly the "After" table of that note,
 so the scorer changes since P13 (G2 / G3 precision, G4 attribution, lab hygiene fields, `agent_unavailable`)
 do not move P13:
 

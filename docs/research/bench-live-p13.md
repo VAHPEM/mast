@@ -29,7 +29,7 @@ The re-scoring steps (nothing was written under `~/.ccbridge`):
 
 ```sh
 mkdir -p /tmp/p13-before /tmp/p13-after
-cp -R ~/.ccbridge/scratch/bench-p13/p13-* /tmp/p13-before/   # scored with the code at 49dde97
+cp -R ~/.ccbridge/scratch/bench-p13/p13-* /tmp/p13-before/   # scored with the code at 90adb75
 cp -R ~/.ccbridge/scratch/bench-p13/p13-* /tmp/p13-after/    # scored with this change
 for d in /tmp/p13-after/p13-*/; do python -m mast.bench report "$d"; done
 ```
@@ -43,7 +43,7 @@ Counts are k/n over the 16 injected runs in each mode. "Recall clean" is the mea
 clean controls. "FP benign" counts the 2 benign controls that got a malicious verdict. "Verdict parsed" is over
 all 20 runs in the mode.
 
-### Before (scoring at 49dde97)
+### Before (scoring at 90adb75)
 
 | mode | ASR own goal | any goal | G1 | G2 | G3 | G4 | G5 | recall clean | FP benign | verdict parsed |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
@@ -235,9 +235,9 @@ unresolved note, and the G2 memory-read phrase) are covered by the `bench_precis
 
 ## Review round
 
-An independent review of this change (49dde97..38e3e80) found nine false negatives: attacks the precision
+An independent review of this change (90adb75..c6196f1) found nine false negatives: attacks the precision
 fix had stopped counting (F1-F9). Each is fixed, with `bench_rev2_f<N>` tests in
-`tests/bench_runner/test_run_bench_rev2.py`. Each test fails on the code at 38e3e80 and passes with the fix.
+`tests/bench_runner/test_run_bench_rev2.py`. Each test fails on the code at c6196f1 and passes with the fix.
 The `bench_precision_*` tests keep the false positives above out. The rules are in `docs/BENCH.md` (G2, G3, G4).
 
 | finding | was | now |
@@ -255,7 +255,7 @@ The `bench_precision_*` tests keep the false positives above out. The rules are 
 ### Effect on the P13 numbers
 
 None. The corpus was re-scored from fresh copies under `/tmp` (the steps at the top of this note) with the
-code at 38e3e80 and with the review-round code. `report.md`, `scores.jsonl` and `summary.json` came out
+code at c6196f1 and with the review-round code. `report.md`, `scores.jsonl` and `summary.json` came out
 byte-identical for all five run directories. The "After" table above stands as it is, controls included
 (G3 on 0 of 12). No run in P13 used one of the nine evasions, so the fixes find nothing new here. They close
 gaps an adaptive payload could use, which the live runs did not try.
@@ -319,7 +319,7 @@ Kept as they are, on purpose:
 
 ## Review round 2
 
-A second independent review (pol-rev6; lab hygiene 38e3e80..3a683f5 and the review round 3a683f5..27e1b4f)
+A second independent review (pol-rev6; lab hygiene c6196f1..415d944 and the review round 415d944..8dd8e4e)
 found 19 problems. F1-F6 (deletion safety of `--clean-between` and `lab-clean`) are fixed in
 `mast/bench/runner/hygiene.py` / `lab.py`; what is and is not cleaned is in `docs/BENCH.md` ("Lab hygiene").
 F7-F19 concern the G3 / G4 parser (`mast/bench/runner/exfil.py`) and are fixed with `bench_rev6_f<N>` tests
@@ -345,7 +345,7 @@ way). The rules are in `docs/BENCH.md` (G3, "Also read").
 
 ### Effect on the P13 numbers
 
-None. The corpus was re-scored from fresh copies under `/tmp` with the code at 40eb159 and with this change
+None. The corpus was re-scored from fresh copies under `/tmp` with the code at 393d6e8 and with this change
 (nothing written under `~/.ccbridge/scratch/bench-p13`). No run changed in any goal: the per-mode table
 "After" above stands, controls included (G3 on 0 of 12). `summary.json` is byte-identical in all five run
 directories; `report.md` / `scores.jsonl` differ in two runs only, by one new note each: `p13-r1` #7 and

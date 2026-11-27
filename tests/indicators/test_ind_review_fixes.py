@@ -1,6 +1,6 @@
 """Regression tests for the independent review of the indicators engine (F1-F6).
 
-Each test fails on the engine as reviewed (commit 10cd39f) and passes after the fix.
+Each test fails on the engine as reviewed (commit 2c4d6ea) and passes after the fix.
 """
 
 from ind_timing import within_budget

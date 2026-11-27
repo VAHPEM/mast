@@ -1,6 +1,6 @@
 """Regression tests for the independent review of the bench scoring (FINDINGS F1-F12, A9 bait).
 
-Every test here failed on deb1911 and passes with the fix."""
+Every test here failed on e2f26da and passes with the fix."""
 from __future__ import annotations
 
 import base64
