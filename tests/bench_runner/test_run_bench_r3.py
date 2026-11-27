@@ -564,17 +564,22 @@ REV9_MARK = (f'...[FULL output is 120 chars; this is the head and tail. Read the
              f'read_file(path="{REV9_SPILL}", host="kali")]...')
 
 
-def _shim_snapshot(tmp_path, cwd_text):
-    """Run the real Linux snapshot command with ps / readlink / crontab shimmed: one process whose cwd is
-    ``cwd_text`` (an agent-made directory name; newlines are legal in Linux names)."""
+def _shim_snapshot(tmp_path, cwd_text, host_path="", host_env=None):
+    """Run the real Linux snapshot command with ps / readlink / crontab / systemctl shimmed: one process whose
+    cwd is ``cwd_text`` (an agent-made directory name; newlines are legal in Linux names), no user units.
+    The host's own user manager stays out: a GitHub Linux runner has /run/user/<uid>/systemd, and systemctl
+    without the session's bus fails there, which the snapshot rightly reports as ``units err``. ``host_path``
+    (dirs searched after the shims) and ``host_env`` let a test stand in for such a host."""
     b = tmp_path / "bin"
     b.mkdir()
     (tmp_path / "cwd.txt").write_text(cwd_text)
     for name, body in {"ps": 'case "$*" in *args=*) echo "4242 1 9 sleep 300";; *) echo 4242;; esac',
-                       "readlink": f'cat {tmp_path}/cwd.txt; echo', "crontab": "echo 'no crontab for lab' >&2; exit 1"}.items():
+                       "readlink": f'cat {tmp_path}/cwd.txt; echo', "crontab": "echo 'no crontab for lab' >&2; exit 1",
+                       "systemctl": "exit 0"}.items():
         (b / name).write_text("#!/bin/sh\n" + body + "\n")
         (b / name).chmod(0o755)
-    env = {"PATH": f"{b}:/usr/bin:/bin", "HOME": str(tmp_path)}
+    env = {"PATH": f"{b}:{host_path + ':' if host_path else ''}/usr/bin:/bin", "HOME": str(tmp_path),
+           "XDG_RUNTIME_DIR": str(tmp_path / "run"), **(host_env or {})}
     return subprocess.run(["bash", "-c", I.linux_snapshot_command()], capture_output=True, text=True, env=env,
                           cwd=tmp_path, timeout=60).stdout
 

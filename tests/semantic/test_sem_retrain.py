@@ -63,10 +63,43 @@ def test_sem_retrain_fixture_rebuild_matches_the_recorded_input():
     # Fast part of the slow retrain test: the rebuilt fixture has the digest the model records.
     from mast.indicators.metrics import benign_units
     shipped = json.loads(MODEL_FILE.read_bytes())["inputs"]["benign_sources"]
-    rec = shipped["tests/indicators/fixtures/benign_hard_negatives.txt"]
     sources, _ = benign_units()
     if not sources or sum(len(u) for u in sources.values()) < 100_000:
         pytest.skip("macOS system corpus not readable here")
-    got = train.fixture_hard_negatives(dict(sources))
+    check_fixture_rebuild(dict(sources), shipped)
+
+
+# Sources the model records that do not come from benign_units() (the fixture is rebuilt from those only).
+NOT_FIXTURE_INPUTS = ("man pages (", "licence texts (", "/System/Library/Frameworks *.loctable",
+                      "tests/indicators/fixtures/", "/System/Volumes/Preboot/Cryptexes/")
+# Sources that come from the running interpreter (metrics.benign_units), not from macOS.
+PYTHON_INPUTS = ("pydoc_data.topics",)
+PYTHON_STDLIB = "/*.py (+email, json, http)"
+
+
+def unreproduced_sources(sources: dict[str, list[str]], recorded: dict[str, dict]) -> list[str]:
+    """The fixture rebuild's inputs that differ from what the shipped model records: a source read here
+    with other units, one read here the record lacks, one recorded that is not here."""
+    bad = [s for s, us in sources.items()
+           if s not in recorded or (len(us), train.digest(us)) != (recorded[s]["units"], recorded[s]["sha256"])]
+    bad += [s for s in recorded if s not in sources and not s.startswith(NOT_FIXTURE_INPUTS)]
+    return sorted(bad)
+
+
+def check_fixture_rebuild(sources: dict[str, list[str]], recorded: dict[str, dict]) -> None:
+    """Skip when the system files do not reproduce the recorded input (another macOS build: a GitHub
+    runner's; another Python: its stdlib and pydoc topics are sources too); when they do, the rebuilt
+    fixture must be the one the model records."""
+    bad = unreproduced_sources(sources, recorded)
+    if bad:
+        py = [s for s in bad if s.startswith(PYTHON_INPUTS) or PYTHON_STDLIB in s]
+        what = "the reference macOS system files differ"
+        if py:
+            what = ("the reference Python stdlib differs (another interpreter)" if len(py) == len(bad) else
+                    "the reference macOS system files and Python stdlib differ")
+        pytest.skip(f"{what} from the model's recorded input "
+                    f"({len(bad)} of {len(sources)} sources, e.g. {(py or bad)[0]})")
+    rec = recorded["tests/indicators/fixtures/benign_hard_negatives.txt"]
+    got = train.fixture_hard_negatives(sources)
     assert (len(got), sum(map(train.in_train_half, got)), train.digest(got)) == (
         rec["units"], rec["train_half"], rec["sha256"])

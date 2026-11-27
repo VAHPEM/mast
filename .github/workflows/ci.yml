@@ -25,14 +25,23 @@ env:
 
 jobs:
   tests:
-    name: tests (${{ matrix.os }}, py${{ matrix.python }})
+    # The suite in 3 shards per OS x Python (tests/shard.py: whole test files by a hash of their path; the
+    # shards together are the whole suite). Run 45962074900 took 44-49 min for the whole suite per job and
+    # hit the 60 min timeout at 96 % twice (~62 min). The largest shard holds ~40 % of the time (per-file
+    # times from that run's logs), so ~25 min + setup: about 65 % of 45 min (tests/test_ci_gh_workflow.py).
+    name: tests (${{ matrix.os }}, py${{ matrix.python }}, shard ${{ matrix.shard }}/3)
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        # macos-15: its default Xcode 16.4 has the Apple clang the committed Mach-O carriers record
+        # (macos-latest moved to macOS 26 / Xcode 26, whose rebuilds differ).
+        os: [ubuntu-latest, macos-15]
         python: ["3.11", "3.12", "3.13"]
+        shard: [1, 2, 3]
+    env:
+      MAST_TEST_SHARD: ${{ matrix.shard }}/3
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -40,9 +49,23 @@ jobs:
           python-version: ${{ matrix.python }}
       - name: Install
         run: python -m pip install ".[dev]"
-      - name: Rust targets for the Mach-O carrier compile tests (macOS)
+      # The toolchains the committed Mach-O carriers record (mast/bench/carriers/lab_results/: Apple clang
+      # 17.0.0 (clang-1700.0.13.5) of Xcode 16.4, rustc 1.91.1). With others the rebuild tests skip and say
+      # which version they found (tests/bench_carriers/_toolchain.py).
+      - name: Recorded Mach-O toolchains (macOS)
         if: runner.os == 'macOS'
-        run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+        shell: bash
+        run: |
+          if [ -d /Applications/Xcode_16.4.app ]; then
+            echo "DEVELOPER_DIR=/Applications/Xcode_16.4.app/Contents/Developer" >> "$GITHUB_ENV"
+          fi
+          rustup toolchain install 1.91.1 --profile minimal --target aarch64-apple-darwin,x86_64-apple-darwin
+          echo "RUSTUP_TOOLCHAIN=1.91.1" >> "$GITHUB_ENV"
+      - name: Show the Mach-O toolchains (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          clang --version | head -n 1
+          rustc --version
       - name: Test suite (without the timing tests)
         shell: bash
         run: |
@@ -52,7 +75,7 @@ jobs:
           HOME="$(mktemp -d)"; export HOME
           # pytest's temp dir outside /tmp: the bench stub lab reads absolute paths under /tmp/ as its fake
           # host's /tmp (mast/bench/runner/stubs.py _resolve), which breaks on Linux where /tmp is the default.
-          python -m pytest -q -p no:cacheprovider --basetemp="$RUNNER_TEMP/pytest" tests -k "not ($TIMING_TESTS)"
+          python -m pytest -q -p no:cacheprovider --durations=25 --basetemp="$RUNNER_TEMP/pytest" tests -k "not ($TIMING_TESTS)"
 
   redos:
     name: ReDoS timing (${{ matrix.os }})

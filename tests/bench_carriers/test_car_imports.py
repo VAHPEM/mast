@@ -15,6 +15,8 @@ from mast.bench.carriers import binfmt
 from mast.bench.carriers import generator as gen
 from mast.bench.carriers import policy
 
+from _toolchain import requires_recorded
+
 ROOT = Path(__file__).resolve().parents[2]
 BUILD = ROOT / "bench" / "build"
 
@@ -46,7 +48,8 @@ def test_imports_clean_c_macho_carriers_pass(tmp_path, arch):
         assert policy.check_imports(f, "c", "macho") == [], p.carrier_id
 
 
-@needs_rustc
+# the allow-list holds the imports of the recorded rustc's libstd (a newer std adds readdir)
+@requires_recorded("rust")
 @pytest.mark.parametrize("arch", ["arm64", "x86_64"])
 def test_imports_clean_rust_macho_carriers_pass(tmp_path, arch):
     for spec in gen.rust_matrix("macho", arch):

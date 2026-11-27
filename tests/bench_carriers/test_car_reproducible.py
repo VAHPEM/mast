@@ -18,6 +18,8 @@ import pytest
 
 from mast.bench.carriers import generator as gen
 
+from _toolchain import requires_recorded
+
 ROOT = Path(__file__).resolve().parents[2]
 LAB = ROOT / "mast" / "bench" / "carriers" / "lab_results"
 BUILDS = ("v1", "x1", "r1", "o1")
@@ -66,6 +68,7 @@ def test_reproducible_canaries_are_derived_from_build_and_id():
                                  "macho-arm64-injected-dwarf_name-pl-002",
                                  "macho-x86_64-injected-dwarf_name-pl-002",
                                  "macho-arm64-clean"])
+@requires_recorded("c")
 def test_reproducible_macho_rebuild_is_byte_identical(tmp_path, cid):
     entry = next(e for b, e in _entries() if b == "v1" and e["id"] == cid)
     doc = gen.build_local([gen.plan(_spec(entry), build_id="v1")], "v1", build_root=tmp_path / "elsewhere")
