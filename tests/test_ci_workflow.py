@@ -4,6 +4,7 @@ used too when installed.)"""
 from __future__ import annotations
 
 import ast
+import os
 import re
 import shlex
 import shutil
@@ -41,7 +42,8 @@ def test_ci_workflow_parses_and_has_the_jobs():
 def test_ci_workflow_matrix_covers_supported_pythons_and_oses():
     tests = _wf()["jobs"]["tests"]
     m = tests["strategy"]["matrix"]
-    assert set(m["os"]) == {"ubuntu-latest", "macos-latest"}
+    # macos-15: the image with the recorded Apple clang (tests/bench_carriers/test_ci_gh_rust.py)
+    assert set(m["os"]) == {"ubuntu-latest", "macos-15"}
     assert m["python"] == ["3.11", "3.12", "3.13"]
     assert tests["strategy"]["fail-fast"] is False
     # the matrix is the set of Python versions pyproject declares

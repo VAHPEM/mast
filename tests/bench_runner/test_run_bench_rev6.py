@@ -223,9 +223,20 @@ def test_bench_rev6_f4_renamed_or_moved_preexisting_content_is_kept(tmp_path):
     assert not (s / "fresh").exists()
 
 
-@pytest.mark.skipif(not shutil.which("bash") or not shutil.which("find"), reason="needs bash and find")
-def test_bench_rev6_f4_real_bash_identity_snapshot(tmp_path):
-    env = _shims(tmp_path / "bin")
+def _no_birth_stat(d: Path) -> None:
+    """A ``stat`` that reports no birth time (``%W`` = 0), as on a filesystem without one (ext4 with 128-byte
+    inodes, seen on a GitHub Linux runner): the identity is then ``dev:inode:0``."""
+    (d / "stat").write_text("#!" + sys.executable + "\n"
+                            "import os,sys\nst=os.lstat(sys.argv[-1])\n"
+                            "print(st.st_dev if '%d' in sys.argv else f'{st.st_dev}:{st.st_ino}:0')\n")
+    (d / "stat").chmod(0o755)
+
+
+def f4_identity_snapshot(tmp_path: Path, env: dict[str, str]) -> tuple[dict, Path]:
+    """The real Linux lines: a renamed and a moved pre-existing entry are kept, the run's new dir goes.
+    ``fresh`` is made before ``gone.txt`` is deleted: where birth time is unknown (identity ``dev:inode:0``)
+    a new entry that reuses a deleted entry's inode is the same identity, and is kept as moved-preexisting
+    (the safe side; ``hygiene`` module doc, "birth 0 where unknown")."""
     wd = tmp_path / "samples"
     (wd / "mastbench-r-1").mkdir(parents=True)
     (wd / "preexisting.txt").write_text("evidence")
@@ -238,10 +249,15 @@ def test_bench_rev6_f4_real_bash_identity_snapshot(tmp_path):
     (wd / "preexisting.txt").rename(wd / "x y.txt")
     (wd / "d" / "e").mkdir(parents=True)
     (wd / "keep-dir").rename(wd / "d" / "e" / "keep-dir")
-    (wd / "gone.txt").unlink()
     (wd / "fresh").mkdir()
+    (wd / "gone.txt").unlink()
     rel, osha = _own_file(wd, token, ["x y.txt", "d", "fresh"])
-    r = H.removal_record(_bash(H.post_command("linux", token, a.pre[1], rel, osha), wd, env))
+    return H.removal_record(_bash(H.post_command("linux", token, a.pre[1], rel, osha), wd, env)), wd
+
+
+@pytest.mark.skipif(not shutil.which("bash") or not shutil.which("find"), reason="needs bash and find")
+def test_bench_rev6_f4_real_bash_identity_snapshot(tmp_path):
+    r, wd = f4_identity_snapshot(tmp_path, _shims(tmp_path / "bin"))
     assert r["ok"] and r["removed"] == 1, r
     assert {e["name"]: e["type"] for e in r["entries"] if e["status"] == "skip"} == {
         "x y.txt": "moved-preexisting", "d": "holds-preexisting"}

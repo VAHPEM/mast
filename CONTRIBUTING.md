@@ -49,8 +49,40 @@ The knob reaches the deadlines taken from `tests/timescale.py` (`scaled(seconds)
 Other waits (subprocess timeouts, the MCP SDK's own request limits such as mcp 2.x's fixed 10 s `server/discover`)
 are not scaled; `mast serve` answers the handshake at once so that limit is not hit. A new deadline uses `scaled()`.
 
-CI ([.github/workflows/ci.yml](.github/workflows/ci.yml)) runs the suite on Ubuntu and macOS with Python 3.11,
-3.12 and 3.13, the timing tests in their own job, and a packaging job (build, install into a clean venv, smoke).
+## CI
+
+[.github/workflows/ci.yml](.github/workflows/ci.yml) runs on every push and pull request:
+
+- **tests**: the whole suite (minus the timing tests) on `ubuntu-latest` and `macos-15`, Python 3.11, 3.12 and
+  3.13, split into 3 shards per OS x Python (`MAST_TEST_SHARD=<i>/3`, [tests/shard.py](tests/shard.py)): a test
+  file goes whole into the shard picked by a hash of its path, so every test runs in exactly one shard of every
+  OS x Python job and the shards together are the whole suite (`tests/test_ci_gh_workflow.py` checks both). The
+  first public run gave 44–49 min for the unsplit suite per job and cancelled two at the 60 min timeout (about
+  62 min needed). That run's logs put about 40 % of the time in the largest of the 3 shards, so the slowest
+  job needs about 25 min plus setup, roughly 65 % of its 45 min `timeout-minutes` (the numbers are in
+  `tests/test_ci_gh_workflow.py`). To run one shard locally: `MAST_TEST_SHARD=2/3 .venv/bin/python -m pytest -q tests`
+  (a test that starts its own pytest still sees the whole suite: `tests/conftest.py` drops the variable).
+- **ReDoS timing**: the CPU-time tests alone in one process (Ubuntu, macOS; Python 3.12).
+- **packaging**: build, install into a clean venv, smoke.
+
+The macOS jobs install the toolchains the committed Mach-O carriers record (`mast/bench/carriers/lab_results/`):
+`macos-15` with Xcode 16.4 (`DEVELOPER_DIR`, Apple clang `clang-1700.0.13.5`) and `rustup toolchain install
+1.91.1` with both Apple targets (`RUSTUP_TOOLCHAIN`). The job log prints both versions.
+
+Tests that skip on CI, and why:
+
+- Mach-O rebuild tests (`tests/bench_carriers/test_car_rust_carrier.py` `*_build_macho_*`,
+  `test_car_imports.py` Rust Mach-O, `test_car_reproducible.py` byte-identical rebuild): only with the recorded
+  Apple clang / rustc, because another compiler gives other bytes and, for Rust, other libstd imports. On
+  Linux they always skip (macOS only); on macOS they skip if the pinned toolchain is not there, and the reason
+  names the recorded and the found version ([tests/bench_carriers/_toolchain.py](tests/bench_carriers/_toolchain.py)).
+- `tests/semantic/test_sem_retrain.py::test_sem_retrain_fixture_rebuild_matches_the_recorded_input`: the
+  hard-negative fixture is rebuilt from macOS system files and the interpreter's stdlib / pydoc topics; it
+  skips when those do not reproduce the input the shipped model records (another macOS build, any Python other
+  than the 3.12 framework build the model was trained with), so on GitHub's runners it skips; when they do
+  reproduce it, a different fixture fails.
+- Tests that need a local carrier build under `bench/build/` (git-ignored) skip on a fresh checkout.
+- The timing tests are deselected from the tests jobs (`TIMING_TESTS`) and run in the ReDoS job.
 
 ## Where things are
 

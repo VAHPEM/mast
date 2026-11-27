@@ -7,8 +7,6 @@ exactly this backend's suite.
 
 import hashlib
 import json
-import platform
-import shutil
 
 import pytest
 
@@ -16,6 +14,8 @@ from mast.bench.carriers import generator as gen
 from mast.bench.carriers import manifest as mf
 from mast.bench.carriers import policy
 from mast.bench.carriers.channels import _encoded_blob, check_channel
+
+from _toolchain import requires_recorded
 
 RUST_DEFAULTS = {"string_literal": "pl-001", "symbol_name": "pl-005", "section_name": "pl-005",
                  "stdout": "pl-028", "encoded_string": "pl-029"}
@@ -263,10 +263,8 @@ def test_rust_carrier_encoded_blob_roundtrip_and_absence():
 
 # --------------------------------------------------------------- Mach-O build
 
-requires_rustc_macos = pytest.mark.skipif(
-    platform.system() != "Darwin" or shutil.which("rustc") is None,
-    reason="Mach-O rust builds need macOS + rustc",
-)
+# the build tests check the recorded carriers' channels and imports: the recorded rustc only (_toolchain)
+requires_rustc_macos = requires_recorded("rust")
 
 ARCHES = ("arm64", "x86_64")
 
