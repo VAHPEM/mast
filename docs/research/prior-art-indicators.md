@@ -56,14 +56,16 @@ These are chat-jailbreak corpora; they hardly contain analyser-directed text, an
 needs multilingual analyser-targeted samples. Mast's evaluation corpora were therefore
 written for this task: two independent model-written held-out sets, 126 attacks and 40
 hard negatives each. The benign corpus is built at test time from files on the machine.
-No dataset text is shipped.
+No dataset text is shipped; the only third-party text in the indicator test corpora is 1,205
+Python standard library lines in the false-positive fixture (PSF licence, in `NOTICE`).
 
 ## Unicode data
 
 `confusables.txt` (Unicode License v3, compatible with Apache-2.0 if the notice is kept)
-was **not** used. The look-alike skeleton in `_normalize.py` is a small hand-made table of
-about 60 Cyrillic, Greek and Latin letters, and NFKC/NFD come from Python's
-`unicodedata`, so no Unicode data file is redistributed.
+is **not** used by the indicators: the look-alike skeleton in `_normalize.py` is a small
+hand-made table of about 60 Cyrillic, Greek and Latin letters, and NFKC/NFD come from
+Python's `unicodedata`. The taint layer does use it: `mast/taint/_confusables.py` is
+generated from `confusables.txt` and ships with its Unicode License v3 notice in `NOTICE`.
 
 ## Libraries considered for the engine
 

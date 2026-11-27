@@ -5,7 +5,7 @@ description = "Deterministic MCP gateway that keeps prompt injection planted in 
 readme = "README.md"
 requires-python = ">=3.11"
 license = "Apache-2.0"
-license-files = ["LICENSE", "NOTICE"]
+license-files = ["LICENSE", "NOTICE", "LICENSING.md"]
 authors = [{ name = "Anh Ve Pham (VAHPEM)" }]
 keywords = ["mcp", "prompt-injection", "malware-analysis", "reverse-engineering", "security", "ai-agents"]
 classifiers = [

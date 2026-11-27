@@ -1,9 +1,10 @@
 """False positives on benign text.
 
-* fixtures/benign_hard_negatives.txt: ~3000 keyword-selected lines (en, vi, zh, ru)
-  extracted from system binaries, macOS app localisations and the Python standard
-  library on the development Mac (regenerate with
-  ``python3 -m mast.indicators.metrics --hard-negatives FILE``).
+* fixtures/benign_hard_negatives.txt: 3079 keyword-bearing lines (en, vi, zh, ru): 1205
+  lines of the Python standard library (PSF licence, NOTICE) and 1874 look-alikes written
+  for Mast in place of macOS strings (UI strings, symbols, CLI help). Do not regenerate it
+  with ``mast.indicators.metrics --hard-negatives``: that copies system strings back in
+  (tests/indicators/test_pubfix_corpus.py checks it).
 * hand-picked hard negatives from the held-out corpora (label "benign").
 * when the real files exist (macOS), the full live benign corpus of
   mast.indicators.metrics (~19 M characters) must have no high-severity finding.

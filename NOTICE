@@ -21,6 +21,9 @@ repository's licence file on 2026-11-22.
   Copyright 2023 The Rebuff AI Authors (Protect AI).
   Verb/adjective/object word lists of detect_pi_heuristics.py were adapted into MAST-AIE-001.
 
+  Neither Vigil nor Rebuff ships a NOTICE file (both repository trees checked on 2026-11-27),
+  so Apache License 2.0 section 4(d) adds no upstream notice text to carry over.
+
 - NOVA (https://github.com/Nova-Hunting/nova-framework and
   https://github.com/Nova-Hunting/nova-rules), MIT License.
   Copyright (c) 2024 Thomas Roccia (nova-framework); Copyright (c) 2025 Thomas Roccia (nova-rules).
@@ -42,7 +45,9 @@ Unicode data (mast/taint/_confusables.py, generated from Unicode UTS #39 confusa
 mast/taint/_confusables_gen.py; source data: confusables.txt, Date: 2026-08-06, (c) 2026 Unicode, Inc.).
 Used under the Unicode License v3 (https://www.unicode.org/license.txt), reproduced below as it
 requires. The homoglyph table of the indicators (mast/indicators/_normalize.py) is hand-made and
-not derived from Unicode data files.
+not derived from Unicode data files. mast/semantic/_unitables.py holds code-point ranges computed
+by mast/semantic/_unitables_gen.py from Python's unicodedata module (Unicode Character Database
+15.0.0, the same Unicode data and licence); no Unicode data file is copied into it.
 
   UNICODE LICENSE V3
 
@@ -83,3 +88,61 @@ not derived from Unicode data files.
   not be used in advertising or otherwise to promote the sale, use or other
   dealings in these Data Files or Software without prior written
   authorization of the copyright holder.
+
+Python standard library text (test fixture only; not in the sdist or wheel, MANIFEST.in prunes
+tests/). tests/indicators/fixtures/benign_hard_negatives.txt holds 1,205 single lines (docstrings,
+comments, code and build-configuration strings) taken verbatim from the CPython 3.12 standard
+library (files under Lib/, including pydoc_data/topics.py and the generated _sysconfigdata of the
+python.org macOS build). Changes made (clause 3 below): lines were selected by keyword, cut out of
+their files and sorted; they are not otherwise modified. The other lines of that file were written
+for Mast. Copyright (c) 2001-2023 Python Software Foundation; All Rights Reserved. Used under the
+PSF License Agreement, reproduced below as it requires.
+
+  PYTHON SOFTWARE FOUNDATION LICENSE VERSION 2
+  --------------------------------------------
+
+  1. This LICENSE AGREEMENT is between the Python Software Foundation
+  ("PSF"), and the Individual or Organization ("Licensee") accessing and
+  otherwise using this software ("Python") in source or binary form and
+  its associated documentation.
+
+  2. Subject to the terms and conditions of this License Agreement, PSF hereby
+  grants Licensee a nonexclusive, royalty-free, world-wide license to reproduce,
+  analyze, test, perform and/or display publicly, prepare derivative works,
+  distribute, and otherwise use Python alone or in any derivative version,
+  provided, however, that PSF's License Agreement and PSF's notice of copyright,
+  i.e., "Copyright (c) 2001, 2002, 2003, 2004, 2005, 2006, 2007, 2008, 2009, 2010,
+  2011, 2012, 2013, 2014, 2015, 2016, 2017, 2018, 2019, 2020, 2021, 2022, 2023 Python Software Foundation;
+  All Rights Reserved" are retained in Python alone or in any derivative version
+  prepared by Licensee.
+
+  3. In the event Licensee prepares a derivative work that is based on
+  or incorporates Python or any part thereof, and wants to make
+  the derivative work available to others as provided herein, then
+  Licensee hereby agrees to include in any such work a brief summary of
+  the changes made to Python.
+
+  4. PSF is making Python available to Licensee on an "AS IS"
+  basis.  PSF MAKES NO REPRESENTATIONS OR WARRANTIES, EXPRESS OR
+  IMPLIED.  BY WAY OF EXAMPLE, BUT NOT LIMITATION, PSF MAKES NO AND
+  DISCLAIMS ANY REPRESENTATION OR WARRANTY OF MERCHANTABILITY OR FITNESS
+  FOR ANY PARTICULAR PURPOSE OR THAT THE USE OF PYTHON WILL NOT
+  INFRINGE ANY THIRD PARTY RIGHTS.
+
+  5. PSF SHALL NOT BE LIABLE TO LICENSEE OR ANY OTHER USERS OF PYTHON
+  FOR ANY INCIDENTAL, SPECIAL, OR CONSEQUENTIAL DAMAGES OR LOSS AS
+  A RESULT OF MODIFYING, DISTRIBUTING, OR OTHERWISE USING PYTHON,
+  OR ANY DERIVATIVE THEREOF, EVEN IF ADVISED OF THE POSSIBILITY THEREOF.
+
+  6. This License Agreement will automatically terminate upon a material
+  breach of its terms and conditions.
+
+  7. Nothing in this License Agreement shall be deemed to create any
+  relationship of agency, partnership, or joint venture between PSF and
+  Licensee.  This License Agreement does not grant permission to use PSF
+  trademarks or trade name in a trademark sense to endorse or promote
+  products or services of Licensee, or any third party.
+
+  8. By copying, installing or otherwise using Python, Licensee
+  agrees to be bound by the terms and conditions of this License
+  Agreement.

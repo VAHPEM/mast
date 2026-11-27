@@ -28,3 +28,5 @@ build/
 dist/
 bench/build/
 .DS_Store
+# stray stderr logs of lab staging runs (mast/bench/runner/lab.py)
+bench/results/*.stderr.log
