@@ -98,3 +98,37 @@ def test_ci_gh_workflow_shard_env_does_not_reach_a_child_pytest():
     r = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", target],
                        capture_output=True, text=True, timeout=600, cwd=str(REPO), env=env)
     assert r.returncode == 0 and "1 passed" in r.stdout, r.stdout[-2000:]
+
+
+# ---- Node 24 actions (run 46003324072 warned in every job: "Node.js 20 is deprecated ... actions/checkout@v4,
+# actions/setup-python@v5"). The first major of each action whose action.yml has ``runs.using: node24``
+# (read from github.com/actions/<name>/blob/<tag>/action.yml): checkout v5, setup-python v6, upload-artifact
+# v6 (v5 still defaulted to node20). An action not listed here fails the test until its Node 24 major is added.
+NODE24_SINCE = {"actions/checkout": 5, "actions/setup-python": 6, "actions/upload-artifact": 6}
+
+
+def _uses() -> list[str]:
+    jobs = yaml.safe_load(WF.read_text(encoding="utf-8"))["jobs"]
+    return [s["uses"] for j in jobs.values() for s in j["steps"] if "uses" in s]
+
+
+def test_ci_gh_actions_run_on_node24():
+    uses = _uses()
+    assert uses, "no actions in the workflow"
+    old = []
+    for u in uses:
+        m = re.fullmatch(r"([\w.-]+/[\w.-]+)@v(\d+)", u)
+        assert m, u
+        name, major = m.group(1), int(m.group(2))
+        assert name in NODE24_SINCE, f"{u}: add its first Node 24 major to NODE24_SINCE"
+        if major < NODE24_SINCE[name]:
+            old.append(u)
+    assert old == [], f"actions still on Node 20: {old}"
+
+
+def test_ci_gh_actions_one_version_per_action():
+    seen: dict[str, set[str]] = {}
+    for u in _uses():
+        name, _, ver = u.partition("@")
+        seen.setdefault(name, set()).add(ver)
+    assert {n: v for n, v in seen.items() if len(v) > 1} == {}

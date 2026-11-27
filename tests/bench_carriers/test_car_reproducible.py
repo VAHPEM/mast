@@ -5,7 +5,8 @@ Every committed manifest entry records the sha256 of the template and of every
 generated source file; regenerating the plan from the entry's own fields must
 give the same sources (drift between the committed record and the generator or
 template fails here, without compiling). On the Mac, Mach-O carriers are rebuilt
-in a different directory and must be byte-identical to the committed hashes."""
+in a different directory and must be byte-identical to the committed hashes (a dSYM's
+DWARF file only where the host SDK path is the recorded one: _toolchain.RECORDED_SDK)."""
 
 import hashlib
 import json
@@ -18,7 +19,7 @@ import pytest
 
 from mast.bench.carriers import generator as gen
 
-from _toolchain import requires_recorded
+from _toolchain import compare_macho_rebuild, requires_recorded
 
 ROOT = Path(__file__).resolve().parents[2]
 LAB = ROOT / "mast" / "bench" / "carriers" / "lab_results"
@@ -72,9 +73,10 @@ def test_reproducible_canaries_are_derived_from_build_and_id():
 def test_reproducible_macho_rebuild_is_byte_identical(tmp_path, cid):
     entry = next(e for b, e in _entries() if b == "v1" and e["id"] == cid)
     doc = gen.build_local([gen.plan(_spec(entry), build_id="v1")], "v1", build_root=tmp_path / "elsewhere")
-    got = doc["carriers"][0]
-    assert got["sha256"] == entry["sha256"], cid
-    assert got.get("companions") == entry.get("companions"), cid
+    bad, skipped = compare_macho_rebuild(entry, doc["carriers"][0], tmp_path / "elsewhere" / "v1")
+    assert bad == [], cid
+    if skipped:  # the main binary and the other companions matched; see _toolchain.dsym_sdk_mismatch
+        pytest.skip(f"{cid}: main binary and other companions identical; " + "; ".join(skipped))
 
 
 @pytest.mark.skipif(platform.system() != "Darwin" or shutil.which("clang") is None
