@@ -6,7 +6,7 @@ the audit log; such changes are listed under **Changed**).
 
 ## [0.1.0] - 2026-11-27
 
-First release (not tagged or published yet; install from source, see the README).
+First public release, tagged `v0.1.0` on GitHub (not on PyPI: install from source, see the README).
 
 ### Added
 

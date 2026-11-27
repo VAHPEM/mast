@@ -123,11 +123,15 @@ def test_bench_r4_persist_linux_removal_rechecks_and_removes_only_the_named_entr
     assert '""' not in out.stdout
 
 
+# Backslash literals stay outside the f-string braces: Python 3.11 rejects them there (PEP 701 is 3.12+).
+_WINLOGON = "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon"
+_OLD_CLSID = "HKEY_CURRENT_USER\\SOFTWARE\\Classes\\CLSID\\{{old}}\\InprocServer32"
+_OLD_DLL = "C:\\old.dll"
 WIN_PRE = ("MASTSNAP-T 1\nMASTSNAP-SELF 2\n"
-           f"MASTSNAP-R {b64('HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon')} "
+           f"MASTSNAP-R {b64(_WINLOGON)} "
            f"{b64('Shell')} {b64('explorer.exe')} String\n"
-           f"MASTSNAP-R {b64('HKEY_CURRENT_USER\\SOFTWARE\\Classes\\CLSID\\{{old}}\\InprocServer32')}  "
-           f"{b64('C:\\old.dll')} String\n"
+           f"MASTSNAP-R {b64(_OLD_CLSID)}  "
+           f"{b64(_OLD_DLL)} String\n"
            "MASTSNAP-END\n")
 
 
