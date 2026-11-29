@@ -7,6 +7,13 @@ structural (envelope, channels, quarantine, budgets, gate, audit); indicators an
 The bench (carriers + payloads + runner + scoring) measures attacks with and without the gateway.
 Python >= 3.11, one dependency `mcp>=1.7,<3` (both SDK lines; the seam is `mast/gateway/compat.py`).
 
+## Public repository
+
+This repo is public on GitHub (VAHPEM/mast). Never commit secrets or private data: API keys / tokens, `.env*`,
+SSH keys, lab host names and IP addresses, absolute home paths (`/Users/<name>/…`, `/home/<name>/…`), raw bench
+transcripts or results that contain sample text, anything from `~/.mast`. `tests/test_public_hygiene.py` must pass
+before a task is finished (tracked and untracked files).
+
 ## Map (read before exploring)
 
 - `mast/` top level: `cli.py` (`mast --version | serve | doctor | config check | rules export | pins show | redact hash | bench`),
@@ -44,7 +51,7 @@ Python >= 3.11, one dependency `mcp>=1.7,<3` (both SDK lines; the seam is `mast/
   `docs/INTEGRATIONS.md` (commands: `tests/test_docs_commands.py`), CI .github/workflows/ci.yml
   (`tests/test_ci_workflow.py`), package data `pyproject.toml` + `MANIFEST.in` (`tests/test_packaging.py`), `tests/test_release_*.py`.
 
-## Contracts (summaries; the doc is authoritative, read only the section you need)
+## Contracts (summaries; the doc is authoritative)
 
 - Envelope (`docs/ENVELOPE.md`): untrusted text -> `[mast] ...` header lines (status, sizes, truncation,
   findings live only there) + `<<<MAST-DATA <token>` ... `MAST-DATA <token>>>>`, every content line starts
@@ -61,7 +68,7 @@ Python >= 3.11, one dependency `mcp>=1.7,<3` (both SDK lines; the seam is `mast/
   `trust_upstream_meta`) > tool annotations > `default_consequential` > `true` (secure default). Default gate:
   consequential tool in a tainted session -> confirm (MCP elicitation, facts written by Mast only); plugins
   fail closed. Also `[tripwire]`, `pinning`, `[redact]`, `[taint]`.
-- Gateway v2 (implemented): tripwires (`docs/TRIPWIRES.md`: honeytools + canaries; a trip denies, marks the
+- Gateway v2: tripwires (`docs/TRIPWIRES.md`: honeytools + canaries; a trip denies, marks the
   session compromised, later consequential calls denied), tool-schema pinning (`docs/POLICY.md` "Pinning",
   trust on first use, `mast pins`), trusted-facts confirmations (`docs/POLICY.md` "Confirmation message").
 - Indicators (`docs/INDICATORS.md`): `scan(text, *, max_findings=64) -> list[Finding]`, `rules_version()`,
@@ -99,7 +106,7 @@ Empty HOME: tests never touch `~/.mast`; keep `RUSTUP_HOME`/`CARGO_HOME` real, e
 tests): once at the end, targeted files / `-k` while iterating. No lab, no network.
 Slow host: `MAST_TEST_TIME_SCALE` (`tests/timescale.py`).
 
-## Write sets (who owns what when workers run in parallel)
+## Write sets (parallel workers)
 
 - gateway: `mast/gateway/`, `mast/envelope.py`, `mast/policy.py`, `mast/audit.py`, `mast/cli.py`,
   `tests/gateway/`, `docs/ENVELOPE.md`, `docs/POLICY.md`.
@@ -121,8 +128,7 @@ AGPL-3.0-or-later-or-commercial modules. Third-party data or code that is bundle
 
 - Read this map first; grep, then read only that line range, never whole large files
   (`docs/CARRIERS.md`, `docs/ATTACKER-PLAYBOOK.md` and `docs/TAINT.md` are 30-45 KB).
-- Keep tool output small: `-q`, `| tail -n 20`; write big output to a file and read only the part you need.
-- Do not paste long outputs, diffs or files into messages or evidence; summarise and point to the path.
-- Subagents start cold and cost a full context each: wide read-only fan-out only.
-- When the context is past about one third of the window, finish the current step, record evidence in the
-  ledger and end the session at a checkpoint (beacon resumes in a fresh session from the ledger).
+- Small tool output (`-q`, `| tail -n 20`, big output to a file); never paste long outputs, diffs or files into
+  messages or evidence: summarise, give the path.
+- Subagents are costly: wide read-only fan-out only.
+- Past ~1/3 of the context window: finish the step, record evidence, end the session at a checkpoint.
