@@ -120,7 +120,7 @@ and an adaptive attacker can evade each of them.
   cut part is not shown (in quarantine mode it stays reachable through a handle, within the expansion budget).
 - The bench measures the effect of Mast on one agent and model at a time, one sample per run; rates need repeated
   runs ([BENCH.md](BENCH.md) "Known limits").
-- Mast is young (0.1.0): tested on macOS arm64 and Linux x86_64 (a container); running Mast itself on Windows is
+- Mast is young (0.1.1): tested on macOS arm64 and Linux x86_64 (a container); running Mast itself on Windows is
   not tested.
 
 Report a way to break a guarantee above privately: see [SECURITY.md](../SECURITY.md).

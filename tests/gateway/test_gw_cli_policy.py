@@ -18,7 +18,7 @@ def run_mast(*args, cwd=REPO):
 
 def test_cli_version():
     r = run_mast("--version")
-    assert r.returncode == 0 and r.stdout.strip() == f"mast {__version__}" == "mast 0.1.0"
+    assert r.returncode == 0 and r.stdout.strip() == f"mast {__version__}" == "mast 0.1.1"
 
 
 def test_cli_config_check_prints_effective_channels(tmp_path):

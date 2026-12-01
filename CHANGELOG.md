@@ -6,6 +6,8 @@ the audit log; such changes are listed under **Changed**).
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-01
+
 ### Security
 
 - Gateway: a scan cancelled while the scan worker was starting (an MCP client cancelling a request during a
@@ -138,5 +140,6 @@ First public release, tagged `v0.1.0` on GitHub (not on PyPI: install from sourc
   wall-clock deadlines on slow or emulated hosts (`CONTRIBUTING.md`); the gateway tests close their scan workers
   (no leaked worker processes).
 
-[Unreleased]: https://github.com/VAHPEM/mast/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/VAHPEM/mast/compare/v0.1.1...HEAD
+[0.1.1]: https://github.com/VAHPEM/mast/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/VAHPEM/mast/releases/tag/v0.1.0
