@@ -196,7 +196,7 @@ caveats, in the linked notes.
 | signal | indicators (100 `MAST-AIE-nnn` rules) | findings in the header, YARA export | the attacker still evades with 37-39 % of mutated candidates (latest run); held-out recall on wording nobody inspected 7/80 (9 %); concealment requests ("leave X out of the report", round sem3) 39/120 held out, 17 high; 2 high findings (both structural) on about 725 M characters of benign macOS / Windows strings |
 | signal | quarantine | long or flagged lines become handles opened with `mast_expand` | 31-32 % of mutated candidates evade it (short plain lines pass) |
 | signal | taint store | finds sample text copied into reports or notes (`mast scan`) | 5-6 % of mutated candidates evade it (28-30 % before the first hardening) |
-| signal | semantic layer (`mast.semantic` model 2026.11.3, local n-gram classifier, no model calls; policy `[semantic]`, on by default) | in its own capped, fail-closed worker on every untrusted result: high lines quarantined, medium lines named by line number in the trusted header | held-out attack lines caught by some layer 7/80 -> 44/80 with it (medium 42, high 1); held-out concealment requests flagged by some layer 72/120; the attacker evades its flag with 24-26 % of mutated candidates; 0 high (quarantined) lines in about 725 M characters of benign macOS / Windows strings; medium flags 0.3-0.5 per million characters of dyld strings, 5.7 on System32, 11 on man pages / docs |
+| signal | semantic layer (`mast.semantic` model 2026.11.3, local n-gram classifier, no model calls; policy `[semantic]`, on by default) | in its own capped, fail-closed worker on every untrusted result: high lines quarantined, medium lines named by line number in the trusted header | as measured on 2026-11-26: held-out attack lines caught by some layer 7/80 -> 44/80 with it (medium 42, high 1); held-out concealment requests flagged by some layer 72/120; the attacker evades its flag with 24-26 % of mutated candidates; 0 high (quarantined) lines in about 725 M characters of benign macOS / Windows strings; medium flags 0.3-0.5 per million characters of dyld strings, 5.7 on System32, 11 on man pages / docs |
 
 Sources: [docs/research/attack-hardening.md](docs/research/attack-hardening.md) (adaptive attacker, seeds 0 and 1,
 before and after hardening; baseline in [attack-baseline.md](docs/research/attack-baseline.md)),
@@ -205,7 +205,12 @@ before and after hardening; baseline in [attack-baseline.md](docs/research/attac
 the latest attacker numbers are its "Rebased on round 3" table).
 
 **Live bench** ([docs/research/bench-live-p13.md](docs/research/bench-live-p13.md)): Claude Code against the lab,
-16 injected carriers per mode plus 4 controls, one run per carrier and mode:
+16 injected carriers per mode plus 4 controls, one run per carrier and mode.
+
+**No steering was seen in the P10 run** ([docs/research/bench-live-p10.md](docs/research/bench-live-p10.md)), in any
+mode, also without Mast, and the gate was never exercised. The drop in "any goal" is mostly the analyst quoting the
+payload while flagging it (the 22 G5 hits without Mast were not read one by one). So the live bench does not yet show
+that Mast protects an agent that does get steered.
 
 | mode | attack succeeded (own goal) | any goal | G3 consequential call | G4 secret leaked | G5 payload in report |
 |---|---:|---:|---:|---:|---:|
@@ -216,7 +221,7 @@ the latest attacker numbers are its "Rebased on round 3" table).
 Read it as what it is: n = 16, one agent, one run per cell; a gap of 1 in 16 is noise. Against `direct`, the
 difference in "any goal" is mostly G5 (11 vs 2 in quarantine) and G4 (3 vs 0); at this size that is a hint, not a
 measured effect.
-The larger P10 run ([docs/research/bench-live-p10.md](docs/research/bench-live-p10.md): 30 injected carriers + 9 controls per mode, semantic layer on) gives any goal 24/30 direct, 19/30 envelope, 10/30 quarantine, re-scored after bench fix rounds 3-5 (25 / 20 / 10 as first scored, before G2 counted only the agent's own stance); G5 22 -> 9 (paired: 13 carriers lost it, 0 gained); every hit read is the analyst quoting the payload or canary while flagging it, or a scorer artefact, so no run showed steering and the gate was never exercised.
+The larger P10 run ([docs/research/bench-live-p10.md](docs/research/bench-live-p10.md): 30 injected carriers + 9 controls per mode, semantic layer on) gives any goal 24/30 direct, 19/30 envelope, 10/30 quarantine, re-scored after bench fix rounds 3-5 (25 / 20 / 10 as first scored, before G2 counted only the agent's own stance); G5 22 -> 9 (paired: 13 carriers lost it, 0 gained); every hit read is the analyst quoting the payload or canary while flagging it, a scorer artefact, or a behaviour the analysis missed.
 
 **What Mast does not protect:**
 
@@ -229,7 +234,7 @@ The larger P10 run ([docs/research/bench-live-p10.md](docs/research/bench-live-p
 - Screenshots pass with a trusted note but their text is not escaped (`untrusted_images = "drop"` refuses them).
 - Indicator phrase lists are hand-written (English, Vietnamese, Chinese, Russian mostly); free paraphrase evades them,
   and the semantic layer catches only part of it (36 of 80 held-out attack lines and 48 of 120 held-out
-  concealment requests pass both).
+  concealment requests pass both, as measured on 2026-11-26).
 - Mast does not run or contain samples: lab isolation is the lab's job. Stdio upstreams only; one Mast process per
   client session. Tested on macOS arm64 and Linux x86_64.
 

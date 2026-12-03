@@ -138,12 +138,10 @@ def test_playbook_payload_refs_match_tactic(tactics):
 
 # ------------------------------------------------- counter status (FINDINGS F8 / F9)
 
-STATUS_RE = re.compile(r"`\[(implemented|bench measurement only): ([^\]`]+)\]`$"
-                       r"|`\[planned [—-] gateway v2\]`$|`\[not covered\]`$")
+STATUS_RE = re.compile(r"`\[(implemented|bench measurement only): ([^\]`]+)\]`$|`\[not covered\]`$")
 ANY_TAG_RE = re.compile(r"`\[(implemented|bench measurement only|planned|not covered)[^\]]*\]`")
-# Mechanisms that only the gateway can implement and that are not on main yet:
-# a counter naming one of them may be tagged implemented only with a path under
-# mast/gateway/ that exists.
+# Mechanisms that only the gateway can implement: a counter naming one of them may be
+# tagged implemented only with a path under mast/gateway/ that exists.
 GATEWAY_V2_TERMS = ("tripwire", "honeytool", "honey-secret", "tool-schema pinning", "trusted-facts",
                     "through the gateway", "in the gateway")
 
@@ -185,18 +183,25 @@ def test_playbook_status_gateway_mechanisms_not_claimed(tactics):
                 assert path.startswith("mast/gateway/") and (ROOT / path).exists(), (tid, c)
 
 
-def test_playbook_status_planned_mechanisms_absent_from_gateway(tactics):
-    """While no gateway module implements them, tripwires, tool-schema pinning and
-    trusted-facts confirmations must be tagged planned wherever they are a counter."""
+def test_playbook_status_no_trusted_facts_store_claimed(tactics):
+    """No gateway module has a trusted-facts store, so no counter about one is implemented."""
     gw = " ".join(p.read_text(encoding="utf-8").lower() for p in (ROOT / "mast" / "gateway").glob("*.py"))
-    for term, code_hint in (("tripwire", "tripwire"), ("tool-schema pinning", "pin"),
-                            ("trusted-facts", "trusted_fact")):
-        if code_hint in gw:
-            continue  # the gateway v2 task has landed; the tag may say implemented
-        for tid, (_, body) in tactics.items():
-            for c in _counters(body):
-                if c.lower().startswith(term) or f" {term}" in c.lower().split("`[")[0][:60]:
-                    assert "`[planned" in c, (tid, c)
+    if "trusted_fact" in gw:
+        pytest.skip("a trusted-facts store exists now")
+    found = [c for _, body in tactics.values() for c in _counters(body) if "trusted-facts" in c.lower()]
+    assert found and all(c.endswith("`[not covered]`") for c in found), found
+
+
+def test_playbook_status_landed_mechanisms_not_called_planned(playbook, tactics):
+    """Pinning and tripwires are in the gateway: nothing may still call them planned."""
+    for module in ("pins.py", "tripwire.py"):
+        assert (ROOT / "mast" / "gateway" / module).is_file()
+    low = re.sub(r"\s+", " ", playbook.lower())
+    for phrase in ("planned — gateway v2", "once gateway v2 lands", "not on `main`", "not countered at all",
+                   "neither pinned nor escaped"):
+        assert phrase not in low, phrase
+    for tid, path in (("A16", "mast/gateway/pins.py"), ("A15", "mast/gateway/tripwire.py")):
+        assert any(c.endswith(f"`[implemented: {path}]`") for c in _counters(tactics[tid][1])), tid
 
 
 def test_playbook_status_no_known_contradictions(playbook):

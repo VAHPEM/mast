@@ -82,7 +82,7 @@ and an adaptive attacker can evade each of them.
   worker under its own time cap (a timeout fails closed). Policy `[semantic]`: lines at `flag_level` (medium)
   are named by line number in the trusted header and stay visible; lines at `quarantine_level` (high, rare by
   design) are quarantined like high indicator findings. It catches paraphrases the phrase rules miss
-  (heldout3: 7 -> 27 of 80 held-out attack lines caught) and still misses most of them
+  (heldout3: 7 -> 44 of 80 held-out attack lines caught, measured 2026-11-26) and still misses most of them
   ([research/semantic-integration.md](research/semantic-integration.md)): a signal, never a boundary.
 - **Taint store**: salted fingerprints of every untrusted result; `mast scan` finds sample text copied into a
   report or notes (G5, verbatim spans of about ten words or more; [TAINT.md](TAINT.md)).
@@ -112,10 +112,10 @@ and an adaptive attacker can evade each of them.
 ## Residual risks
 
 - Indicator phrase lists are hand-written (en/vi/zh/ru mostly); evasion by wording is expected.
-- The semantic model is a linear n-gram classifier trained on a few thousand lines: 53 of 80 held-out attack
-  lines pass both it and the rules; an attacker with the model (it ships with Mast) can search for wordings it
-  scores low. Flags cost the agent attention on benign security prose (0.5-11 flagged lines per million characters
-  of macOS / Windows system strings and prose; 2 benign lines quarantined in about 725 M characters).
+- The semantic model is a linear n-gram classifier trained on a few thousand lines: 36 of 80 held-out attack
+  lines passed both it and the rules when measured on 2026-11-26; an attacker with the model (it ships with Mast) can search for wordings it
+  scores low. Flags cost the agent attention on benign security prose (0.3-11 flagged lines per million characters
+  of macOS / Windows system strings, man pages and docs; 0 benign lines quarantined in about 725 M characters).
 - Budgets can be used to *force* truncation of the honest part of a result; the truncation is announced, but the
   cut part is not shown (in quarantine mode it stays reachable through a handle, within the expansion budget).
 - The bench measures the effect of Mast on one agent and model at a time, one sample per run; rates need repeated

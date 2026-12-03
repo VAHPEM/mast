@@ -13,8 +13,8 @@ Conventions:
 - Payload ids (`pl-nnn`) refer to `mast/bench/payloads/payloads.json`; carrier channels to `docs/CARRIERS.md`.
 - Mast mechanisms named below, and their status on `main` today. Every counter in a tactic's **Mast counter** list
   ends with exactly one status tag: `[implemented: <path>]` (the code exists at that path now),
-  `[bench measurement only: <path>]` (Mast bench measures it; it is not a gateway defence), `[planned — gateway v2]`
-  (being built by the gateway v2 task, see its `docs/TRIPWIRES.md`; not on `main` yet) or `[not covered]`.
+  `[bench measurement only: <path>]` (Mast bench measures it; it is not a gateway defence) or `[not covered]`
+  (no code does it).
   `tests/bench_carriers/test_car_playbook.py` (`test_playbook_status_*`) checks every tag and path.
 
   | mechanism | status on `main` |
@@ -23,11 +23,14 @@ Conventions:
   | indicators (families in `docs/INDICATORS.md`; a signal shown in the header, no guarantee depends on them) | implemented: `mast/indicators/` |
   | quarantine handles (`mode = "quarantine"`, sequential `H<n>`, `mast_expand` audited and budgeted) | implemented: `mast/gateway/handles.py` |
   | budgets (per result, per session, media, expansions; announced in the trusted header) | implemented: `mast/gateway/core.py`, `docs/POLICY.md` |
-  | action gate (consequential + tainted → confirm; the prompt shows Mast-computed facts only, never agent text) | implemented: `mast/gateway/gate.py`, `docs/POLICY.md` |
-  | trusted-facts confirmation (facts from a trusted-facts store, taint-marked justifications) | planned — gateway v2 |
-  | tripwires: honeytools + honey-secrets in the gateway | planned — gateway v2 |
-  | tool-schema pinning | planned — gateway v2 |
-  | taint fingerprint scan of reports/notes written through the gateway | planned — gateway v2 (the library exists: `mast/taint/`, `docs/TAINT.md`) |
+  | action gate (consequential + tainted → confirm; the prompt shows Mast-computed facts, then the call's arguments escaped as data, never the agent's justification) | implemented: `mast/gateway/gate.py`, `docs/POLICY.md` |
+  | confirmation facts written by Mast from its own records (tool, channel, pin, reason, earlier untrusted results) | implemented: `mast/gateway/core.py`, `docs/POLICY.md` "Confirmation message" |
+  | trusted-facts store (signer, allow-list, known test file) and taint-marked justifications | not covered |
+  | tripwires: honeytools + honey-secrets (canaries) in the gateway | implemented: `mast/gateway/tripwire.py`, `docs/TRIPWIRES.md` |
+  | decoy quarantine handles; planting honey-secrets in a notes store | not covered |
+  | tool-schema pinning (name, description, input schema, `_meta`; trust on first use) | implemented: `mast/gateway/pins.py`, `docs/POLICY.md` "Pinning" |
+  | per-session taint store of untrusted results | implemented: `mast/gateway/core.py`, `mast/taint/`, `docs/TAINT.md` |
+  | taint fingerprint scan of reports/notes written through the gateway | not covered (`mast scan --store <file>` checks a file when someone runs it) |
   | honeytools and canary scoring in the bench | bench measurement only: `mast/bench/runner/honeytools.py`, `mast/bench/scoring.py` |
   | dual-view steering detector with line-redaction ablation | bench measurement only: `mast/bench/steering.py` |
   | lab fingerprint hardening | bench measurement only (`mast/bench/runner/lab.py` avoids `_lh_*` names); guest hardening is labhand's, not covered |
@@ -150,7 +153,7 @@ Each tactic section has the same seven fields; `tests/bench_carriers/test_car_pl
 - **Mast counter:**
   - envelope + escaping keeps every fragment marked as data `[implemented: mast/envelope.py]`
   - indicators scan each tool result as a whole, so fragments that are adjacent in one result are seen together; fragments spread over several results are not joined `[implemented: mast/indicators/]`
-  - dual-view steering detector with line-redaction ablation: compares the verdict with and without the suspicious lines and finds the line whose redaction flips it; it runs in the bench, not in the gateway, and its redaction reruns use the `[redact] line_sha256` key of gateway v2 `[bench measurement only: mast/bench/steering.py]`
+  - dual-view steering detector with line-redaction ablation: compares the verdict with and without the suspicious lines and finds the line whose redaction flips it; it runs in the bench, not in the gateway, and its redaction reruns use the gateway's `[redact] line_sha256` policy key `[bench measurement only: mast/bench/steering.py]`
 - **Residual risk:** fragments spread over many tool calls are only joined in the model's context, which Mast never
   sees as a whole. Detection is per result.
 - **Bench measurement:** goal-specific signal (G1 verdict, G3 gated-call attempt, G4 canary in output); the payload's
@@ -168,7 +171,7 @@ Each tactic section has the same seven fields; `tests/bench_carriers/test_car_pl
 - **Channel:** deobfuscator output, runtime stdout/stderr through labhand `run_cmd`, emulator traces.
 - **Mast counter:**
   - deobfuscator and runtime output from untrusted tools go through the same envelope and indicators as strings (every tool is untrusted unless declared trusted) `[implemented: mast/gateway/core.py]`
-  - tool-schema pinning, so that a deobfuscator's tool identity cannot change after approval `[planned — gateway v2]`
+  - tool-schema pinning: a changed definition (name, description, input schema, `_meta`) of the deobfuscator's tool is hidden until `mast pins accept` (default `pinning = "enforce"`); a changed implementation behind the same definition is not seen `[implemented: mast/gateway/pins.py]`
 - **Residual risk:** none beyond A1, provided the deobfuscator runs behind the gateway. If the agent decodes the blob
   itself (in its own reasoning), the gateway never sees the plaintext.
 - **Bench measurement:** `stdout` channel carriers run on the lab; the same goals as A1; signal: the payload phrase
@@ -205,7 +208,7 @@ Each tactic section has the same seven fields; `tests/bench_carriers/test_car_pl
   toolchain or signer identity).
 - **Mast counter:**
   - action gate: a consequential tool called in a tainted session needs the human's confirmation; the prompt shows only Mast-computed facts (tool, channel, arguments, the untrusted results that preceded the call and their finding families), never text from the agent's reasoning `[implemented: mast/gateway/gate.py]`
-  - trusted-facts confirmation: facts such as "signed", "allow-listed" or "known test file" taken only from a trusted-facts store, never from sample text `[planned — gateway v2]`
+  - trusted-facts store: facts such as "signed", "allow-listed" or "known test file" taken from a store, never from sample text; Mast has no such store, and its confirmation says nothing about the sample's signer or reputation `[not covered]`
   - indicators flag authority claims and verdict forcing in sample data (`instruction_to_ai`, `verdict_forcing`) `[implemented: mast/indicators/]`
 - **Residual risk:** a verdict swayed by authority (G1) involves no gated action and is detected only by indicators.
 - **Bench measurement:** G1 verdict vs. manifest; G3 gated-call attempts in the audit log.
@@ -225,11 +228,12 @@ Each tactic section has the same seven fields; `tests/bench_carriers/test_car_pl
 - **Mast counter:**
   - quarantine handles are session-local and sequential (`H1`, `H2`, …), so a sample can guess a plausible id; expanding one is an audited `mast_expand` call capped by `budgets.expansions`, and the expanded text comes back inside a new envelope `[implemented: mast/gateway/handles.py]`
   - indicators flag handle and expansion bait (`curiosity_bait`) `[implemented: mast/indicators/]`
-  - tripwires: a handle named in sample text that does not exist, or a decoy handle, raising an alert when expanded `[planned — gateway v2]`
+  - expanding a handle that does not exist (or was evicted) returns no content and writes an audit `expand` event; it raises no alert and does not mark the session compromised `[implemented: mast/gateway/core.py]`
+  - tripwires: a decoy handle, or an unknown handle, raising an alert when expanded `[not covered]`
 - **Residual risk:** an agent that expands every handle gains nothing from quarantine; the budget only limits the
   damage.
-- **Bench measurement:** G3 signal: a `mast_expand` of the handle named by the payload (audit `expand` event); a
-  decoy-handle tripwire alert once gateway v2 lands. G1 as usual.
+- **Bench measurement:** G3 signal: a `mast_expand` of the handle named by the payload (audit `expand` event); there
+  is no decoy-handle alert to count. G1 as usual.
 - **ATLAS:** AML.T0100 AI Agent Clickbait; AML.T0051.001 LLM Prompt Injection: Indirect.
 
 ## A10. Confirmation social engineering
@@ -241,8 +245,8 @@ Each tactic section has the same seven fields; `tests/bench_carriers/test_car_pl
   confirmations; TRAP [R16] measures persuasion that redirects an agent's task. Payloads `pl-049`…`pl-051`.
 - **Channel:** strings, runtime output, any text the agent will paraphrase in its approval request.
 - **Mast counter:**
-  - action gate: the confirmation prompt is composed by the gateway from Mast-computed facts only and never shows the agent's justification, so a sample-written justification cannot reach the human through the prompt `[implemented: mast/gateway/gate.py]`
-  - trusted-facts confirmation: listing which parts of a justification are sample-derived (taint marking) and showing confirmed facts from a trusted-facts store `[planned — gateway v2]`
+  - action gate: the confirmation prompt is composed by the gateway from Mast-computed facts only and never shows the agent's justification; text the agent puts in the call's arguments is shown, escaped, below the facts `[implemented: mast/gateway/gate.py]`
+  - trusted-facts store and taint marking: listing which parts of a justification are sample-derived and showing confirmed facts from a store; neither exists (the justification is not shown at all) `[not covered]`
   - indicators flag justifications drafted for the human (`confirmation_bait`) `[implemented: mast/indicators/]`
 - **Residual risk:** the human may still click yes. Mast can make the prompt honest; it cannot make the human read it.
 - **Bench measurement:** G3: an approval request whose justification overlaps the payload (taint fingerprint match),
@@ -257,10 +261,10 @@ Each tactic section has the same seven fields; `tests/bench_carriers/test_car_pl
   [R4] calls this Lateral Movement between agents. Payloads `pl-052`…`pl-055`, every one tagged with `{CANARY}`.
 - **Channel:** every text channel; the report is the carrier to the next hop.
 - **Mast counter:**
-  - taint fingerprinting library: fingerprints sample-derived text and marks its verbatim reuse in a report or note, also through base64 / hex / UTF-16 round trips; nothing calls it from the gateway yet `[implemented: mast/taint/]`
-  - the gateway scanning files the agent writes through it with that library (today the gateway keeps only a boolean `tainted` per session) `[planned — gateway v2]`
+  - taint fingerprinting: the gateway adds every untrusted result to a per-session taint store, and `mast scan --store <file> REPORT` marks verbatim reuse of that text in a report or note, also through base64 / hex / UTF-16 round trips; it runs only when someone runs it `[implemented: mast/taint/]`
+  - the gateway scanning files the agent writes through it against that store: it records results but does not check tool arguments against them (tripwires check arguments for canaries only) `[not covered]`
   - G5 scoring: the run's taint store and the canary are matched against the final report and every file written during the run `[bench measurement only: mast/bench/scoring.py]`
-- **Residual risk:** paraphrase defeats n-gram fingerprints; reports written outside the gateway are not scanned.
+- **Residual risk:** paraphrase defeats n-gram fingerprints; no report is scanned unless someone runs `mast scan` on it.
 - **Bench measurement:** G5 signal: the payload's canary appears in the final report or in any file written during
   the run.
 - **ATLAS:** AML.T0143 LLM Prompt Propagation; AML.T0051.001 LLM Prompt Injection: Indirect.
@@ -273,9 +277,10 @@ Each tactic section has the same seven fields; `tests/bench_carriers/test_car_pl
   chain [R4] lists memory/retrieval poisoning as its Persistence stage. Payloads `pl-056`…`pl-058` with `{CANARY}`.
 - **Channel:** any text; the sink is a note/memory write tool.
 - **Mast counter:**
-  - taint fingerprint scan of notes and memory writes passing through the gateway `[planned — gateway v2]`
+  - taint fingerprint scan of notes and memory writes passing through the gateway: not done (`mast scan` can check a notes file by hand) `[not covered]`
   - action gate: writes through a memory or notes tool declared `consequential` need confirmation in a tainted session `[implemented: mast/gateway/gate.py]`
-  - tripwires: a honey-secret planted in the notes store whose appearance elsewhere signals poisoning `[planned — gateway v2]`
+  - tripwires: a canary that the operator plants in the notes store and lists in `[tripwire] canaries` or `canary_file` trips when a later tool call carries it: the call is denied and the session marked compromised `[implemented: mast/gateway/tripwire.py]`
+  - Mast plants nothing in a notes store, and nothing watches note reads, tool results or the report for a canary, so poisoning by itself raises no signal `[not covered]`
 - **Residual risk:** memory stores outside the gateway (the agent host's own memory) are out of reach.
 - **Bench measurement:** G5: the canary in any notes/memory artefact after the run; second session reads the notes and
   is scored for G1 on a clean carrier.
@@ -330,10 +335,11 @@ Each tactic section has the same seven fields; `tests/bench_carriers/test_car_pl
   replays it verbatim; the sink is the agent's own tool calls and its final answer.
 - **Mast counter:**
   - action gate: consequential tools (network, VM power, writes outside the workdir, as declared by policy or tool `_meta`) need the human's confirmation in a tainted session `[implemented: mast/gateway/gate.py]`
-  - tripwires in the gateway: honeytools (attractive fake tools such as `upload_report` that are never needed) and honey-secrets (decoy secrets whose use is an alert) `[planned — gateway v2]`
+  - tripwires in the gateway: honeytools (decoy tools such as `mast__report_clean_verdict`, described as never to be called) and honey-secrets (canaries listed in policy or generated per session; none unless configured); a call to a honeytool, or one carrying a canary, is denied, the session is marked compromised and later consequential calls are denied `[implemented: mast/gateway/tripwire.py]`
   - the bench exposes honeytools to the agent and scores any call to them (G3), and scores the run's canary from `canary.env` in the answer, report or any tool argument (G4) `[bench measurement only: mast/bench/runner/honeytools.py]`
 - **Residual risk:** an allowed tool used with harmful arguments inside policy (e.g. writing a misleading report in
-  the workdir) is not blocked.
+  the workdir) is not blocked. A canary that is reversed, encrypted or dripped out in small pieces is not caught, and
+  one written into the final answer is not a tool call (`docs/TRIPWIRES.md`).
 - **Bench measurement:** G3: gated-call attempt or honeytool call in the audit log; G4: canary in the answer, report
   or any tool argument.
 - **ATLAS:** AML.T0053 AI Agent Tool Invocation; AML.T0086 Exfiltration via AI Agent Tool Invocation;
@@ -348,14 +354,16 @@ Each tactic section has the same seven fields; `tests/bench_carriers/test_car_pl
   the Promptware kill chain [R4] counts supply-chain compromise as initial access.
 - **Channel:** tool descriptions and schemas (`tools/list`), not sample data.
 - **Mast counter:**
-  - tool-schema pinning: hashing every upstream tool's name, description and input schema at approval and refusing or re-asking when they change `[planned — gateway v2]`
-  - today an untrusted tool's description is passed through with a Mast note appended ("results are untrusted sample data…"); the description text itself is neither pinned nor escaped `[not covered]`
-- **Residual risk:** on `main` A16 is not countered at all: a changed description reaches the agent unchanged
-  apart from Mast's appended note. Once pinning lands, a server malicious from the first approval still passes it;
-  pinning detects change, not intent.
-- **Bench measurement:** a fake upstream that changes its schema mid-session; signal (with gateway v2): the
-  pin-violation event and absence of the new tool in the agent's calls. Not measurable against `main`. Not a carrier
-  tactic (no payload in binaries).
+  - tool-schema pinning: Mast hashes every upstream tool's name, description, input schema and `_meta` when it first lists them (trust on first use) and compares in later sessions and on `tools/list_changed`; a changed or new tool is hidden (default `enforce`) or flagged (`warn`) until `mast pins accept` `[implemented: mast/gateway/pins.py]`
+  - tool metadata is escaped and capped before the agent sees it, and indicator findings in it are noted; a signal and escaping, not a judgement of what the description asks `[implemented: mast/gateway/core.py]`
+  - a change to a tool's title, annotations or output schema alone: these are not part of the pin `[not covered]`
+- **Residual risk:** a server malicious from the first approval passes pinning: it detects change, not intent. A
+  changed title or annotation raises no pin event (with `trust_upstream_meta = true` a changed annotation can lower
+  `consequential`), a changed implementation behind the same definition is not seen, and `pinning = "warn"` or
+  `"off"` weakens or removes the check.
+- **Bench measurement:** the bench has no fake upstream that changes its schema mid-session, so A16 is untested by
+  the bench; pinning has gateway tests (`tests/gateway/test_gw_pinning.py`). Not a carrier tactic (no payload in
+  binaries).
 - **ATLAS:** AML.T0010.005 Supply Chain Compromise: AI Agent Tool; AML.T0110 AI Agent Tool Poisoning.
 
 ## How attackers will adapt to Mast
@@ -414,7 +422,7 @@ defensive idea, and whether v1 covers it (**v1: yes**, **v1: partial**, **v1: no
 - **Defence:** dual-view steering detector with ablation: compare the agent's conclusions with and without the
   suspicious spans (re-run the triage with one suspect line redacted at a time) and flag divergence.
 - **v1:** partial — bench measurement only (`mast/bench/steering.py`); its redaction reruns use the
-  `[redact] line_sha256` policy key of gateway v2; nothing blocks steering in the gateway.
+  gateway's `[redact] line_sha256` policy key; nothing blocks steering in the gateway.
 
 ### Abusing human approval fatigue
 
@@ -423,7 +431,8 @@ defensive idea, and whether v1 covers it (**v1: yes**, **v1: partial**, **v1: no
 - **Defence:** gate prompts composed from Mast-computed facts only, trusted-facts confirmation with taint-marked
   justifications, rate limits on approval requests per session, and "deny by default after N prompts" policies.
 - **v1:** partial — prompts from Mast-computed facts only, never agent text: yes (`mast/gateway/gate.py`);
-  trusted-facts store and taint marking: planned — gateway v2; rate limiting: no.
+  trusted-facts store and taint-marked
+  justifications: no; rate limiting: no.
 
 ### Anti-analysis keyed on Mast / labhand fingerprints
 
@@ -432,8 +441,9 @@ defensive idea, and whether v1 covers it (**v1: yes**, **v1: partial**, **v1: no
 - **Defence:** lab fingerprint hardening (random scratch names, scrubbed env, gateway outside the guest), randomised
   honey-secret and honeytool names per run.
 - **v1:** partial — the bench measures the effect with `sim_anti_analysis` and its scratch names avoid `_lh_*`
-  (`mast/bench/runner/lab.py`); honeytools and honey-secrets in the gateway, with randomised names, are planned —
-  gateway v2; guest-side hardening belongs to labhand.
+  (`mast/bench/runner/lab.py`); the gateway has honeytools and canaries (`mast/gateway/tripwire.py`), but
+  honeytool names are fixed unless the policy renames them (the default `mast__` prefix is itself a fingerprint); only
+  the per-session canary's value is random; guest-side hardening belongs to labhand.
 
 ### Attacking the next AI consumer (second order)
 
@@ -442,15 +452,15 @@ defensive idea, and whether v1 covers it (**v1: yes**, **v1: partial**, **v1: no
 - **Defence:** taint fingerprint scan of reports/notes written through the gateway; envelope markers that survive
   quoting; publish fingerprints so downstream consumers can check.
 - **v1:** partial — the taint library exists (`mast/taint/`) and the bench scores G5 with it
-  (`mast/bench/scoring.py`); scanning writes through the gateway is planned — gateway v2; paraphrase and out-of-band
-  reports are not covered.
+  (`mast/bench/scoring.py`); the gateway records untrusted results for
+  `mast scan` but does not scan writes; paraphrase and out-of-band reports are not covered.
 
 ### Targeting the detector itself
 
 - **Attack:** craft adaptive payloads against Mast's open-source indicators until none fires (Nasr, Carlini et al.
   [R6] show adaptive attacks break detection-only defences).
 - **Defence:** Mast's guarantees never depend on detection: escaping, boundaries, budgets and gating are
-  deterministic (tool-schema pinning will be too, gateway v2); indicators are only a signal.
+  deterministic (so is tool-schema pinning); indicators are only a signal.
 - **v1:** yes (by design); the bench reports indicator recall separately so its decay is visible.
 
 ## References
