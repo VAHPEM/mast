@@ -7,11 +7,13 @@ import sys
 from pathlib import Path
 from typing import Any
 
+import anyio
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
 from mast import envelope as E
 from mast.gateway import compat
+from tests.timescale import scaled
 
 REPO = Path(__file__).resolve().parents[2]
 PY = sys.executable
@@ -91,4 +93,11 @@ def envelope_of(res: dict[str, Any], i: int = 0) -> E.Parsed:
 
 
 async def tool_names(s: ClientSession) -> dict[str, dict[str, Any]]:
-    return {t["name"]: t for t in await compat.list_all_tools(s)}
+    # On a loaded host the real rules may still be compiling: the tools are then listed with their
+    # text withheld (test_gw_slow_start). These tests are about the scanned form: wait for it.
+    with anyio.fail_after(scaled(240)):
+        while True:
+            tools = {t["name"]: t for t in await compat.list_all_tools(s)}
+            if not any("withheld until Mast" in (t.get("description") or "") for t in tools.values()):
+                return tools
+            await anyio.sleep(0.2)

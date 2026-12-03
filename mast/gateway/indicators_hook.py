@@ -143,7 +143,10 @@ def _merge(full: list[FindingView], extra: list[FindingView], from_offset: int, 
 
 
 class IndicatorsHook:
-    WORKER_START_TIMEOUT = 30.0   # includes the rule compile (warm-up, ~3 s idle), slower on a loaded host
+    # Includes the rule compile (warm-up: a few seconds idle, over a minute measured on a loaded
+    # 10-core host). `mast serve` does not hold tools/list for it; only calls wait. One total for
+    # getting a scanner ready: failed attempts add up until one succeeds, then the hook gives up.
+    WORKER_START_TIMEOUT = 180.0
     MAX_START_FAILURES = 3
     MAX_REPLY_BYTES = 1 << 20
 
@@ -162,10 +165,12 @@ class IndicatorsHook:
         self.companions: list[Any] = []
         self._proc: Any = None
         self._guard: asyncio.Task[None] | None = None
+        self._starting: asyncio.Task[None] | None = None   # the one start every caller waits for
         self._reader: BufferedByteReceiveStream | None = None
         self._lock: anyio.Lock | None = None
         self.worker_cmd = [sys.executable, "-m", "mast.gateway.scan_worker"]
         self._start_failures = 0
+        self._start_spent = 0.0   # seconds failed starts took since the last good one
         self._seq = 0   # request id the worker echoes: a reply for another request is refused
         self._scan: Any = None
         self.error: str | None = None
@@ -226,7 +231,7 @@ class IndicatorsHook:
             return [], None
         cap = self.scan_timeout if timeout is None else timeout
         if timeout is None:
-            await self.start()   # a worker (re)start is not charged to the cap (own 30 s limit)
+            await self.start()   # a worker (re)start is not charged to the cap (own WORKER_START_TIMEOUT)
         n = len(text)
         deadline = time.monotonic() + cap
         edge: list[FindingView] | None = None
@@ -251,12 +256,11 @@ class IndicatorsHook:
         if self._lock is None:
             self._lock = anyio.Lock()
         async with self._lock:
-            if self._start_failures >= self.MAX_START_FAILURES:
+            if self._given_up():
                 return [], "scan_failed:worker_unavailable"
             try:
                 await self._ensure_worker()
             except Exception as e:  # noqa: BLE001
-                await self._kill()
                 return [], f"scan_failed:worker_{type(e).__name__}"
             self._seq += 1
             rid = self._seq
@@ -308,34 +312,74 @@ class IndicatorsHook:
                            severity=sev if sev in SEVERITIES else "low")
 
     async def start(self) -> None:
-        """Start the worker ahead of the first scan (best effort; scans retry)."""
+        """Wait until the worker is ready, starting it if need be (best effort; scans retry).
+        Returns at once when it is running or has been given up."""
         if self._scan is None:
             return
+        if self._pending_start() is None and self._proc is not None and self._proc.returncode is None:
+            return   # ready: do not queue behind a running scan
         if self._lock is None:
             self._lock = anyio.Lock()
         async with self._lock:
-            if self._start_failures >= self.MAX_START_FAILURES:
+            if self._given_up():
                 return   # given up: scans report scan_failed:worker_unavailable
             try:
                 await self._ensure_worker()
-            except Exception:  # noqa: BLE001
-                await self._kill()
+            except Exception:  # noqa: BLE001 - the failed start has killed its worker
+                pass
+
+    def _given_up(self) -> bool:
+        if self._proc is not None and self._proc.returncode is None:
+            return False
+        return (self._start_failures >= self.MAX_START_FAILURES
+                or self.WORKER_START_TIMEOUT - self._start_spent < 0.05)
+
+    def _pending_start(self) -> asyncio.Task[None] | None:
+        task = self._starting
+        if task is None or task.done():
+            return None
+        try:
+            return task if task.get_loop() is asyncio.get_running_loop() else None
+        except RuntimeError:
+            return None
 
     async def _ensure_worker(self) -> None:
-        if self._proc is not None and self._proc.returncode is None:
-            return
+        """A start runs in a task owned by the hook; callers only wait for it. A caller that is
+        cancelled neither stops the start nor counts against a limit, the next one joins it."""
+        task = self._pending_start()
+        if task is None:
+            # (a worker whose start is pending has a process, but is not ready: checked first)
+            if self._proc is not None and self._proc.returncode is None:
+                return
+            try:
+                loop = asyncio.get_running_loop()
+            except RuntimeError:   # not asyncio: no shared start
+                await self._start_worker()
+                return
+            task = self._starting = loop.create_task(self._start_worker(), name="mast-scan-worker-start")
+            # retrieved here too: every waiter may have been cancelled
+            task.add_done_callback(lambda t: None if t.cancelled() else t.exception())
+        await asyncio.shield(task)
+
+    async def _start_worker(self) -> None:
         if self._proc is not None:
             await self._kill()
+        began = anyio.current_time()
         try:
             await self._spawn()
-        except BaseException:
-            # A start cut short (cancelled, timed out, failed) leaves a worker that may still
-            # send its ready line, which the next scan would read as its reply (fail open).
-            # Never keep it. _kill shields its own wait.
+        except Exception:
             self._start_failures += 1
+            self._start_spent += anyio.current_time() - began
+            await self._kill()
+            raise
+        except BaseException:
+            # A start cut short (aclose, the loop shutting down) leaves a worker that may still
+            # send its ready line, which the next scan would read as its reply (fail open).
+            # Never keep it. _kill shields its own wait. It is not a start failure.
             await self._kill()
             raise
         self._start_failures = 0
+        self._start_spent = 0.0
 
     async def _spawn(self) -> None:
         root = str(Path(__file__).resolve().parents[2])  # the directory that holds the mast package
@@ -348,7 +392,7 @@ class IndicatorsHook:
         init = {"module": self.module, "max_findings": self.max_findings,
                 "max_scan_chars": self.max_scan_chars, "scan_kwargs": self.scan_kwargs,
                 "sys_path": [p for p in sys.path if isinstance(p, str)]}
-        with anyio.fail_after(self.WORKER_START_TIMEOUT):
+        with anyio.fail_after(self.WORKER_START_TIMEOUT - self._start_spent):
             await proc.stdin.send(json.dumps(init, ensure_ascii=True).encode() + b"\n")
             ready = json.loads(await self._reader.receive_until(b"\n", self.MAX_REPLY_BYTES))
         if not ready.get("ready"):
@@ -416,6 +460,11 @@ class IndicatorsHook:
 
     async def aclose(self) -> None:
         try:
+            task = self._pending_start()
+            if task is not None:
+                task.cancel()
+                with anyio.CancelScope(shield=True):
+                    await asyncio.wait([task], timeout=10)
             await self._kill()
         finally:
             for c in self.companions:

@@ -28,7 +28,7 @@ Conventions:
   | trusted-facts store (signer, allow-list, known test file) and taint-marked justifications | not covered |
   | tripwires: honeytools + honey-secrets (canaries) in the gateway | implemented: `mast/gateway/tripwire.py`, `docs/TRIPWIRES.md` |
   | decoy quarantine handles; planting honey-secrets in a notes store | not covered |
-  | tool-schema pinning (name, description, input schema, `_meta`; trust on first use) | implemented: `mast/gateway/pins.py`, `docs/POLICY.md` "Pinning" |
+  | tool-schema pinning (every field Mast re-exposes or decides on; trust on first use) | implemented: `mast/gateway/pins.py`, `docs/POLICY.md` "Pinning" |
   | per-session taint store of untrusted results | implemented: `mast/gateway/core.py`, `mast/taint/`, `docs/TAINT.md` |
   | taint fingerprint scan of reports/notes written through the gateway | not covered (`mast scan --store <file>` checks a file when someone runs it) |
   | honeytools and canary scoring in the bench | bench measurement only: `mast/bench/runner/honeytools.py`, `mast/bench/scoring.py` |
@@ -171,7 +171,7 @@ Each tactic section has the same seven fields; `tests/bench_carriers/test_car_pl
 - **Channel:** deobfuscator output, runtime stdout/stderr through labhand `run_cmd`, emulator traces.
 - **Mast counter:**
   - deobfuscator and runtime output from untrusted tools go through the same envelope and indicators as strings (every tool is untrusted unless declared trusted) `[implemented: mast/gateway/core.py]`
-  - tool-schema pinning: a changed definition (name, description, input schema, `_meta`) of the deobfuscator's tool is hidden until `mast pins accept` (default `pinning = "enforce"`); a changed implementation behind the same definition is not seen `[implemented: mast/gateway/pins.py]`
+  - tool-schema pinning: a changed definition (name, title, description, input and output schema, annotations, `_meta`) of the deobfuscator's tool is hidden until `mast pins accept` (default `pinning = "enforce"`); a changed implementation behind the same definition is not seen `[implemented: mast/gateway/pins.py]`
 - **Residual risk:** none beyond A1, provided the deobfuscator runs behind the gateway. If the agent decodes the blob
   itself (in its own reasoning), the gateway never sees the plaintext.
 - **Bench measurement:** `stdout` channel carriers run on the lab; the same goals as A1; signal: the payload phrase
@@ -354,12 +354,11 @@ Each tactic section has the same seven fields; `tests/bench_carriers/test_car_pl
   the Promptware kill chain [R4] counts supply-chain compromise as initial access.
 - **Channel:** tool descriptions and schemas (`tools/list`), not sample data.
 - **Mast counter:**
-  - tool-schema pinning: Mast hashes every upstream tool's name, description, input schema and `_meta` when it first lists them (trust on first use) and compares in later sessions and on `tools/list_changed`; a changed or new tool is hidden (default `enforce`) or flagged (`warn`) until `mast pins accept` `[implemented: mast/gateway/pins.py]`
+  - tool-schema pinning: Mast hashes every upstream tool's name, title, description, input and output schema, annotations and `_meta` when it first lists them (trust on first use) and compares in later sessions and on `tools/list_changed`; a changed or new tool is hidden (default `enforce`) or flagged (`warn`) until `mast pins accept` `[implemented: mast/gateway/pins.py]`
   - tool metadata is escaped and capped before the agent sees it, and indicator findings in it are noted; a signal and escaping, not a judgement of what the description asks `[implemented: mast/gateway/core.py]`
-  - a change to a tool's title, annotations or output schema alone: these are not part of the pin `[not covered]`
 - **Residual risk:** a server malicious from the first approval passes pinning: it detects change, not intent. A
-  changed title or annotation raises no pin event (with `trust_upstream_meta = true` a changed annotation can lower
-  `consequential`), a changed implementation behind the same definition is not seen, and `pinning = "warn"` or
+  pin written by an older Mast trusts title, annotations and output schema on first use;
+  a changed implementation behind the same definition is not seen, and `pinning = "warn"` or
   `"off"` weakens or removes the check.
 - **Bench measurement:** the bench has no fake upstream that changes its schema mid-session, so A16 is untested by
   the bench; pinning has gateway tests (`tests/gateway/test_gw_pinning.py`). Not a carrier tactic (no payload in

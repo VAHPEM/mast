@@ -19,9 +19,14 @@ except ImportError:  # mcp 1.x
     import mcp.types as T  # type: ignore[no-redef]
     SDK_MAJOR = 1
 
+try:  # 2.x: the subscriptions/listen stream of protocol 2026-07-28
+    from mcp.server.subscriptions import InMemorySubscriptionBus, ListenHandler, ToolsListChanged
+except ImportError:  # 1.x never negotiates that protocol
+    InMemorySubscriptionBus = None  # type: ignore[assignment,misc]
+
 from mcp import ClientSession, StdioServerParameters  # noqa: E402
 from mcp.client.stdio import stdio_client  # noqa: E402
-from mcp.server.lowlevel import Server  # noqa: E402
+from mcp.server.lowlevel import NotificationOptions, Server  # noqa: E402
 from mcp.server.stdio import stdio_server  # noqa: E402
 
 ListToolsFn = Callable[[], Awaitable[list[dict[str, Any]]]]
@@ -104,12 +109,34 @@ class RequestCtx:
         return r.action, (r.content or None)
 
 
+if InMemorySubscriptionBus is not None:
+    class _ToolsBus(InMemorySubscriptionBus):
+        """The stream has no replay. A client that subscribes after the list changed, and has not
+        listed since, is told on subscribing."""
+
+        stale = False
+
+        def subscribe(self, listener: Callable[[Any], None]) -> Callable[[], None]:
+            unsubscribe = super().subscribe(listener)
+            if self.stale:
+                listener(ToolsListChanged())
+            return unsubscribe
+
+
 def build_server(name: str, version: str, instructions: str | None,
-                 list_tools: ListToolsFn, call_tool: CallToolFn) -> Server:
+                 list_tools: ListToolsFn, call_tool: CallToolFn,
+                 on_list_session: Callable[[Any], None] | None = None) -> Server:
     """A low-level SDK server whose tools/list and tools/call go to Mast."""
     if SDK_MAJOR >= 2:
+        bus = _ToolsBus() if InMemorySubscriptionBus is not None else None
+
         async def on_list_tools(ctx: Any, params: Any) -> Any:
-            return T.ListToolsResult(tools=[tool_model(t) for t in await list_tools()])
+            if on_list_session is not None:
+                on_list_session(ctx.session)
+            tools = await list_tools()
+            if bus is not None:
+                bus.stale = False   # this answer is current
+            return T.ListToolsResult(tools=[tool_model(t) for t in tools])
 
         async def on_call_tool(ctx: Any, params: Any) -> Any:
             proto = getattr(ctx, "protocol_version", None) or getattr(ctx.session, "protocol_version", None)
@@ -124,12 +151,18 @@ def build_server(name: str, version: str, instructions: str | None,
                 return T.InputRequiredResult.model_validate(res)
             return call_result_model(res)
 
-        return Server(name, version=version, instructions=instructions,
-                      on_list_tools=on_list_tools, on_call_tool=on_call_tool)
+        listen = {} if bus is None else {"on_subscriptions_listen": ListenHandler(bus)}
+        server = Server(name, version=version, instructions=instructions,
+                        on_list_tools=on_list_tools, on_call_tool=on_call_tool, **listen)
+        server.mast_tools_bus = bus
+        return server
 
     server = Server(name, version=version, instructions=instructions)
 
     async def h_list(req: Any) -> Any:
+        if on_list_session is not None:
+            with contextlib.suppress(LookupError):
+                on_list_session(server.request_context.session)
         return T.ServerResult(T.ListToolsResult(tools=[tool_model(t) for t in await list_tools()]))
 
     async def h_call(req: Any) -> Any:
@@ -148,7 +181,10 @@ def build_server(name: str, version: str, instructions: str | None,
 
 async def run_stdio(server: Server) -> None:
     async with stdio_server() as (read, write):
-        await server.run(read, write, server.create_initialization_options())
+        # tools.listChanged: Mast sends notifications/tools/list_changed (late metadata scan,
+        # upstream changes), and a client may only listen for it when it is declared
+        options = server.create_initialization_options(NotificationOptions(tools_changed=True))
+        await server.run(read, write, options)
 
 
 @contextlib.asynccontextmanager
@@ -202,14 +238,15 @@ async def call_tool(session: Any, name: str, arguments: dict[str, Any]) -> dict[
     return dump(await session.call_tool(name, arguments))
 
 
-async def notify_tools_changed(session: Any) -> bool:
-    """Best effort: tell the downstream client that Mast's tool list changed. On protocol
-    2026-07-28 connections the SDK only delivers this through a subscription stream."""
+async def notify_tools_changed(session: Any, server: Any = None) -> None:
+    """Best effort: tell the downstream client that Mast's tool list changed. Handshake-era
+    protocols: a notification on ``session``. Protocol 2026-07-28: the subscription streams of
+    ``server`` (the SDK delivers it nowhere else)."""
+    bus = getattr(server, "mast_tools_bus", None)
+    if bus is not None:
+        bus.stale = True
+        await bus.publish(ToolsListChanged())
     send = getattr(session, "send_tool_list_changed", None)
-    if send is None:
-        return False
-    try:
-        await send()
-        return True
-    except Exception:  # noqa: BLE001
-        return False
+    if send is not None:
+        with contextlib.suppress(Exception):
+            await send()

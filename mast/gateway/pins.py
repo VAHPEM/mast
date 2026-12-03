@@ -1,10 +1,15 @@
 """Tool-schema pinning (tactic A16, rug pull): see docs/POLICY.md, "Pinning".
 
-The first tools/list from an upstream pins a hash of every tool's name, description,
-inputSchema and ``_meta`` (trust on first use). Later lists are compared: a tool whose hash
+The first tools/list from an upstream pins a hash of every tool field that reaches the agent or
+changes a decision (``PIN_FIELDS``; trust on first use). Later lists are compared: a tool whose hash
 differs ("changed") or that was never pinned ("new") is recorded as *pending* until
 ``mast pins accept``. One JSON file per upstream, directory 0700, file 0600, written
 atomically under an exclusive lock so concurrent Mast sessions do not lose updates.
+
+An entry holds two hashes: ``sha256`` over the version 1 fields (``V1_FIELDS``, so an older Mast
+sharing the file still reads it) and ``sha256_v2`` over ``PIN_FIELDS``, the one compared. A
+version 1 entry (no ``sha256_v2``) whose ``sha256`` still matches is upgraded (trust on first use
+for the added fields only); a mismatch stays a change.
 """
 from __future__ import annotations
 
@@ -19,9 +24,12 @@ import tempfile
 from pathlib import Path
 from typing import Any, Iterator
 
-PIN_FIELDS = ("name", "description", "inputSchema", "_meta")
+V1_FIELDS = ("name", "description", "inputSchema", "_meta")
+# what `Gateway` re-exposes (name, title, description, schemas, annotation hints) or decides on
+# (_meta, annotations)
+PIN_FIELDS = ("name", "title", "description", "inputSchema", "outputSchema", "annotations", "_meta")
 FORMAT = "mast-pins"
-VERSION = 1
+VERSION = 2
 UPSTREAM_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,47}")
 
 
@@ -34,10 +42,32 @@ def pinned_view(spec: dict[str, Any]) -> dict[str, Any]:
     return {k: spec.get(k) for k in PIN_FIELDS}
 
 
-def tool_hash(spec: dict[str, Any]) -> str:
-    blob = json.dumps(pinned_view(spec), sort_keys=True, separators=(",", ":"), ensure_ascii=True,
-                      default=str)
+def _hash(view: dict[str, Any]) -> str:
+    blob = json.dumps(view, sort_keys=True, separators=(",", ":"), ensure_ascii=True, default=str)
     return hashlib.sha256(blob.encode("ascii")).hexdigest()
+
+
+def tool_hash(spec: dict[str, Any]) -> str:
+    return _hash(pinned_view(spec))
+
+
+def v1_hash(spec: dict[str, Any]) -> str:
+    return _hash({k: spec.get(k) for k in V1_FIELDS})
+
+
+def _record(spec: dict[str, Any]) -> dict[str, Any]:
+    return {"sha256": v1_hash(spec), "sha256_v2": tool_hash(spec), "spec": pinned_view(spec)}
+
+
+def _compare(pin: Any, spec: dict[str, Any]) -> str:
+    """``"new"``, ``"ok"``, ``"upgrade"`` (a matching version 1 entry) or ``"changed"``."""
+    if pin is None:
+        return "new"
+    if not isinstance(pin, dict):
+        return "changed"
+    if "sha256_v2" in pin:
+        return "ok" if pin["sha256_v2"] == tool_hash(spec) else "changed"
+    return "upgrade" if pin.get("sha256") == v1_hash(spec) else "changed"
 
 
 def _now() -> str:
@@ -54,6 +84,8 @@ class PinStore:
     def __init__(self, directory: str | os.PathLike[str], *, readonly: bool = False):
         self.dir = Path(os.path.expanduser(str(directory)))
         self.readonly = readonly   # compare only, never write (mast config check)
+        self.upgraded: list[str] = []   # tools whose version 1 pin the last observe() upgraded
+        self.refused: list[str] = []    # tools the last accept() left pending (see there)
 
     def path(self, upstream: str) -> Path:
         return self.dir / f"{check_upstream_name(upstream)}.json"
@@ -112,14 +144,15 @@ class PinStore:
         sight, now pinned), ``"ok"``, ``"changed"`` or ``"new"``. Changed and new tools are
         recorded as pending (with the definition seen) for ``mast pins show/accept``."""
         out: dict[str, str] = {}
+        self.upgraded = []
         if self.readonly:
             data = self.load(upstream)
             for spec in tools:
                 name = spec.get("name")
                 if isinstance(name, str) and name:
-                    pin = (data or {}).get("tools", {}).get(name)
-                    out[name] = ("pinned" if data is None else "new" if pin is None
-                                 else "ok" if pin.get("sha256") == tool_hash(spec) else "changed")
+                    state = _compare((data or {}).get("tools", {}).get(name), spec)
+                    out[name] = ("pinned" if data is None
+                                 else "ok" if state == "upgrade" else state)
             return out
         with self._locked(upstream):
             data = self.load(upstream)
@@ -130,8 +163,7 @@ class PinStore:
                 for spec in tools:
                     name = spec.get("name")
                     if isinstance(name, str) and name:
-                        data["tools"][name] = {"sha256": tool_hash(spec), "pinned_at": now,
-                                               "spec": pinned_view(spec)}
+                        data["tools"][name] = {**_record(spec), "pinned_at": now}
                         out[name] = "pinned"
                 self._save(upstream, data)
                 return out
@@ -140,27 +172,31 @@ class PinStore:
                 name = spec.get("name")
                 if not isinstance(name, str) or not name:
                     continue
-                h = tool_hash(spec)
                 pin = data["tools"].get(name)
-                if isinstance(pin, dict) and pin.get("sha256") == h:
+                state = _compare(pin, spec)
+                if state == "upgrade":
+                    pin.update(_record(spec), upgraded_at=now)
+                    self.upgraded.append(name)
+                    dirty = True
+                if state in ("ok", "upgrade"):
                     out[name] = "ok"
                     if name in data["pending"]:   # the upstream went back to the pinned definition
                         del data["pending"][name]
                         dirty = True
                     continue
-                kind = "new" if pin is None else "changed"
-                out[name] = kind
+                out[name] = state
                 cur = data["pending"].get(name)
-                if not (isinstance(cur, dict) and cur.get("sha256") == h):
-                    data["pending"][name] = {"sha256": h, "kind": kind, "seen_at": now,
-                                             "spec": pinned_view(spec)}
+                if not (isinstance(cur, dict) and cur.get("sha256_v2") == tool_hash(spec)):
+                    data["pending"][name] = {**_record(spec), "kind": state, "seen_at": now}
                     dirty = True
             if dirty:
                 self._save(upstream, data)
         return out
 
     def accept(self, upstream: str, tool: str | None = None) -> list[str]:
-        """Pin the pending definition(s) (as last seen and shown by ``mast pins show``)."""
+        """Pin the pending definition(s) (as last seen and shown by ``mast pins show``) and
+        return their names. A record of an older Mast (version 1 hash only) never replaces a
+        version 2 pin: it stays pending and its tool is listed in ``refused``."""
         if not os.path.lexists(self.path(upstream)):   # nothing to accept: create nothing (no dir, no lock)
             raise PinError(f"no pins for upstream {upstream!r} in {self.dir}")
         with self._locked(upstream):
@@ -171,10 +207,18 @@ class PinStore:
             for n in names:
                 if n not in data["pending"]:
                     raise PinError(f"upstream {upstream!r}: no pending change for tool {n!r}")
+            # A version 2 pin never becomes a version 1 pin: its next sight would trust the added
+            # fields again, although they were pinned. Such a record stays pending (``refused``).
+            self.refused = [n for n in names if "sha256_v2" not in data["pending"][n]
+                            and "sha256_v2" in (data["tools"].get(n) or {})]
+            names = [n for n in names if n not in self.refused]
             now = _now()
             for n in names:
                 pend = data["pending"].pop(n)
-                data["tools"][n] = {"sha256": pend["sha256"], "pinned_at": now, "spec": pend.get("spec")}
+                # a pending record of an older Mast has no sha256_v2: it stays a version 1 pin
+                # (upgraded on its next matching sight)
+                data["tools"][n] = {**{k: pend[k] for k in ("sha256", "sha256_v2") if k in pend},
+                                    "pinned_at": now, "spec": pend.get("spec")}
             if names:
                 self._save(upstream, data)
             return names

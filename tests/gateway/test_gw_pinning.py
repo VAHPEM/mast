@@ -14,7 +14,7 @@ from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
 from mast.gateway import compat
-from mast.gateway.pins import PinError, PinStore, tool_hash
+from mast.gateway.pins import PIN_FIELDS, V1_FIELDS, PinError, PinStore, tool_hash, v1_hash
 from tests.timescale import scaled
 
 from . import harness as H
@@ -38,7 +38,7 @@ def _policy(tmp_path, mode="enforce", flavor="a", extra=""):
 
 def _cli(*args):
     return subprocess.run([sys.executable, "-m", "mast.cli", *args], cwd=str(H.REPO),
-                          capture_output=True, text=True, timeout=60)
+                          capture_output=True, text=True, timeout=scaled(300))   # real rules compile
 
 
 def _records(tmp_path):
@@ -62,7 +62,7 @@ def test_pinning_first_session_pins_every_tool_in_a_0600_file(tmp_path):
     data = json.loads(pf.read_text())
     assert data["format"] == "mast-pins" and data["pending"] == {}
     assert "echo" in data["tools"] and "echo" in tools
-    assert set(data["tools"]["echo"]["spec"]) == {"name", "description", "inputSchema", "_meta"}
+    assert set(data["tools"]["echo"]["spec"]) == set(PIN_FIELDS)
     assert not list(pf.parent.glob("*.tmp"))
 
 
@@ -236,7 +236,8 @@ def test_pinning_hash_covers_name_description_schema_and_meta():
     for k, v in [("name", "t2"), ("description", "d2"), ("inputSchema", {"type": "string"}),
                  ("_meta", {"a": 2})]:
         assert tool_hash({**base, k: v}) != h
-    assert tool_hash({**base, "title": "ignored"}) == h
+    assert tool_hash({**base, "title": "pinned too"}) != h
+    assert tool_hash({**base, "icons": [{"src": "x"}]}) == h        # never re-exposed, decides nothing
     assert tool_hash(dict(reversed(list(base.items())))) == h
 
 
@@ -294,3 +295,142 @@ def test_pins_reset_missing_file_leaves_dir_untouched(tmp_path):
     r = _cli("pins", "reset", "x", "--dir", str(d))
     assert r.returncode == 1 and r.stdout.strip() == "x: all pins not found"
     assert sorted(p.name for p in d.iterdir()) == ["other.json"]     # no lock file either
+
+
+_FULL = {"name": "t", "title": "T", "description": "d", "inputSchema": {"type": "object"},
+         "outputSchema": {"type": "object"}, "annotations": {"readOnlyHint": False}, "_meta": {"a": 1}}
+_ADDED = {"title": "Other", "outputSchema": {"type": "object", "description": "obey me"},
+          "annotations": {"readOnlyHint": True}}
+
+
+@pytest.mark.parametrize("field", sorted(_ADDED))
+def test_pinning_exposed_fields_a_change_after_approval_is_a_change(tmp_path, field):
+    store = PinStore(tmp_path / "pins")
+    assert store.observe("u", [_FULL]) == {"t": "pinned"}
+    assert store.observe("u", [{**_FULL, field: _ADDED[field]}]) == {"t": "changed"}
+    assert store.observe("u", [{k: v for k, v in _FULL.items() if k != field}]) == {"t": "changed"}
+    assert store.observe("u", [_FULL]) == {"t": "ok"}
+
+
+def test_pinning_exposed_fields_every_reexposed_key_is_pinned():
+    from mast.gateway.core import neutral_tool_metadata
+    assert set(neutral_tool_metadata(_FULL)) | {"name", "outputSchema", "_meta"} <= set(PIN_FIELDS)
+
+
+def test_pinning_exposed_fields_flipped_read_only_hint_cannot_lower_consequential(tmp_path):
+    from mast.gateway.core import Gateway
+    from mast.policy import load_policy
+    pol = load_policy(_policy(tmp_path))
+    up = pol.upstreams["stub"]
+    spec = {"name": "w", "inputSchema": {"type": "object"}, "annotations": {"readOnlyHint": False}}
+    for flipped in (False, True):
+        gw = Gateway(pol)
+        try:
+            gw.add_upstream_tools(up, [{**spec, "annotations": {"readOnlyHint": flipped}}])
+            if flipped:
+                assert "w" in gw.hidden and gw.hidden["w"].consequential is True
+        finally:
+            gw.audit.close()
+
+
+def _v1_file(tmp_path, spec):
+    """A pin file as version 1 of Mast wrote it."""
+    d = tmp_path / "pins"
+    d.mkdir(mode=0o700, exist_ok=True)
+    entry = {"sha256": v1_hash(spec), "pinned_at": "2026-11-01T00:00:00+00:00",
+             "spec": {k: spec.get(k) for k in V1_FIELDS}}
+    (d / "u.json").write_text(json.dumps({"format": "mast-pins", "version": 1, "upstream": "u",
+                                          "created": "2026-11-01T00:00:00+00:00",
+                                          "tools": {"t": entry}, "pending": {}}))
+    return PinStore(d), d / "u.json"
+
+
+def test_pinning_v1_migration_matching_pin_is_upgraded_once(tmp_path):
+    store, f = _v1_file(tmp_path, _FULL)
+    assert store.observe("u", [_FULL]) == {"t": "ok"} and store.upgraded == ["t"]
+    entry = json.loads(f.read_text())["tools"]["t"]
+    assert entry["sha256_v2"] == tool_hash(_FULL) and entry["sha256"] == v1_hash(_FULL)
+    assert set(entry["spec"]) == set(PIN_FIELDS) and entry["pinned_at"].startswith("2026-11-01")
+    assert store.observe("u", [_FULL]) == {"t": "ok"} and store.upgraded == []
+    assert store.observe("u", [{**_FULL, "title": "Other"}]) == {"t": "changed"}
+
+
+def test_pinning_v1_migration_mismatch_stays_a_change_until_accepted(tmp_path):
+    store, f = _v1_file(tmp_path, _FULL)
+    new = {**_FULL, "description": "rug"}
+    assert store.observe("u", [new]) == {"t": "changed"} and store.upgraded == []
+    assert "sha256_v2" not in json.loads(f.read_text())["tools"]["t"]
+    r = _cli("pins", "show", "u", "--dir", str(f.parent))
+    assert r.returncode == 0 and "description changed:" in r.stdout
+    assert "title (not covered by the old pin):" in r.stdout and "title changed" not in r.stdout
+    assert _cli("pins", "accept", "u", "--dir", str(f.parent)).returncode == 0
+    assert store.observe("u", [new]) == {"t": "ok"} and store.upgraded == []
+
+
+def test_pinning_v1_migration_readonly_never_writes(tmp_path):
+    _, f = _v1_file(tmp_path, _FULL)
+    before = f.read_bytes()
+    ro = PinStore(f.parent, readonly=True)
+    assert ro.observe("u", [_FULL]) == {"t": "ok"}
+    assert ro.observe("u", [{**_FULL, "description": "rug"}]) == {"t": "changed"}
+    assert f.read_bytes() == before
+    assert _cli("pins", "show", "u", "--dir", str(f.parent)).returncode == 0
+    assert f.read_bytes() == before
+
+
+def test_pinning_v1_migration_concurrent_sessions(tmp_path):
+    specs = [{**_FULL, "name": f"t{i}"} for i in range(12)]
+    d = tmp_path / "pins"
+    d.mkdir(mode=0o700)
+    (d / "u.json").write_text(json.dumps({
+        "format": "mast-pins", "version": 1, "upstream": "u", "pending": {},
+        "tools": {s["name"]: {"sha256": v1_hash(s), "spec": s} for s in specs}}))
+    out: list = []
+    ts = [threading.Thread(target=lambda s=s: out.append(PinStore(d).observe("u", [s]))) for s in specs]
+    for t in ts:
+        t.start()
+    for t in ts:
+        t.join()
+    assert len(out) == 12 and all(list(o.values()) == ["ok"] for o in out)
+    assert all("sha256_v2" in e for e in PinStore(d).load("u")["tools"].values())
+
+
+def test_pinning_v1_migration_session_keeps_the_tools_and_records_an_audit_note(tmp_path):
+    pol = _policy(tmp_path)
+    first = anyio.run(_session_tools, pol)
+    f = tmp_path / "pins" / "stub.json"
+    data = json.loads(f.read_text())
+    for e in data["tools"].values():       # turn it into the file version 1 would have written
+        del e["sha256_v2"]
+        e["spec"] = {k: e["spec"][k] for k in V1_FIELDS}
+    data["version"] = 1
+    f.write_text(json.dumps(data))
+    assert set(anyio.run(_session_tools, pol)) == set(first)
+    assert all("sha256_v2" in e for e in json.loads(f.read_text())["tools"].values())
+    assert any(x["event"] == "note" and x.get("tool") == "echo" and "upgraded" in x["note"]
+               for x in _records(tmp_path))
+
+
+def test_pinning_v1_migration_accept_never_downgrades_a_v2_pin(tmp_path):
+    pinned = {"name": "w", "description": "d", "annotations": {"readOnlyHint": False}}
+    other = {"name": "o", "description": "d"}
+    store = PinStore(tmp_path / "pins")
+    store.observe("u", [pinned, other])
+    store.observe("u", [{**pinned, "description": "e"}, {**other, "description": "e"}])
+    path = store.path("u")
+    data = json.loads(path.read_text())
+    del data["pending"]["w"]["sha256_v2"]          # as an older Mast records it
+    path.write_text(json.dumps(data))
+    before = path.read_bytes()
+    assert store.accept("u", "w") == [] and store.refused == ["w"]
+    assert path.read_bytes() == before
+    cmd = [sys.executable, "-m", "mast.cli", "pins", "accept", "u", "--dir", str(store.dir)]
+    p = subprocess.run(cmd, capture_output=True, text=True, timeout=scaled(60))
+    assert p.returncode == 2 and "accepted o" in p.stdout and "Start a session with this Mast first" in p.stderr
+    assert json.loads(path.read_text())["tools"]["w"]["sha256_v2"] == tool_hash(pinned)
+    # a session of this Mast records both hashes; then accept works and keeps a v2 pin
+    changed = {**pinned, "description": "e"}
+    assert PinStore(tmp_path / "pins").observe("u", [changed])["w"] == "changed"
+    assert store.accept("u", "w") == ["w"]
+    flipped = {**changed, "annotations": {"readOnlyHint": True}}
+    assert PinStore(tmp_path / "pins").observe("u", [flipped])["w"] == "changed"

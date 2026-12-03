@@ -6,6 +6,32 @@ the audit log; such changes are listed under **Changed**).
 
 ## [Unreleased]
 
+### Security
+
+- Gateway: the `outputSchema` of a trusted tool reached the agent as the upstream wrote it, not scanned by the
+  indicators, not escaped and not capped. It is now scanned with the rest of the tool's metadata, and shown
+  only if escaping and capping it change nothing but annotations (clients validate results against it);
+  otherwise, or when oversized, it is left out.
+- Tool pinning now covers `title`, `outputSchema` and `annotations` too. These reach the agent or change the
+  `consequential` decision (with `trust_upstream_meta = true` a flipped `readOnlyHint` could lower it), and an
+  upstream could change them after approval with no pin event. Existing pin files migrate: an entry whose old
+  hash still matches is upgraded (trust on first use for the added fields, noted in the audit log); a mismatch
+  stays a change. `mast pins accept` refuses a pending record of an older Mast where the pin is already new.
+
+### Changed
+
+- `mast serve` no longer holds `tools/list` until the scan worker has compiled the rules. On a loaded host that
+  took longer than clients wait (no tools in the session) and longer than the 30 s worker start limit (all
+  metadata reported unscanned). Tools not scanned yet are listed with their upstream text and schemas withheld,
+  and `notifications/tools/list_changed` follows (the server now declares `tools.listChanged`; on protocol
+  2026-07-28 it serves the `subscriptions/listen` stream, needing mcp 2.x). A call is not
+  forwarded upstream until the scanners are ready or given up, and a call cancelled while it waits is never
+  forwarded. Getting a scanner ready has one limit of 180 s over all attempts; one start is shared by everything
+  that waits, and a cancelled call does not stop it. A timed-out scan of one definition is not repeated, and one
+  rescan per upstream is queued at most. A trusted tool's omitted `outputSchema` is reported (stderr,
+  `config check`, audit). A later `list_changed` is compared with the pins while a scan
+  still waits, and an error scanning one tool does not stop the others (it is flagged `unscanned`).
+
 ## [0.1.1] - 2026-12-01
 
 ### Security

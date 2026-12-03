@@ -116,10 +116,16 @@ def _show_spec_diff(old: dict | None, new: dict | None) -> list[str]:
     import json
 
     from mast.envelope import escape_line
+    from mast.gateway.pins import PIN_FIELDS, V1_FIELDS
     old, new = old or {}, new or {}
     out = []
-    for k in ("name", "description", "inputSchema", "_meta"):
+    for k in PIN_FIELDS:
         if old.get(k) == new.get(k):
+            continue
+        if old and k not in old and k not in V1_FIELDS:   # a version 1 pin never held this field
+            out.append(f"    {k} (not covered by the old pin):")
+            out += ["      " + escape_line(d)
+                    for d in json.dumps(new.get(k), indent=1, sort_keys=True, ensure_ascii=False).splitlines()]
             continue
         a = json.dumps(old.get(k), indent=1, sort_keys=True, ensure_ascii=False).splitlines() if k in old else []
         b = json.dumps(new.get(k), indent=1, sort_keys=True, ensure_ascii=False).splitlines()
@@ -150,9 +156,9 @@ def _cmd_pins(a: argparse.Namespace) -> int:
                 print(f"{u}: {len(data['tools'])} tools pinned, {len(data['pending'])} pending "
                       f"({store.path(u)})")
                 for t in sorted(data["tools"]):
-                    print(f"  ok       {escape_line(t)}  sha256={data['tools'][t].get('sha256', '?')[:16]}")
+                    print(f"  ok       {escape_line(t)}  sha256={str(data['tools'][t].get('sha256_v2') or data['tools'][t].get('sha256', '?'))[:16]}")
                 for t, pend in sorted(data["pending"].items()):
-                    print(f"  {pend.get('kind', '?'):<8} {escape_line(t)}  sha256={str(pend.get('sha256'))[:16]} "
+                    print(f"  {pend.get('kind', '?'):<8} {escape_line(t)}  sha256={str(pend.get('sha256_v2') or pend.get('sha256'))[:16]} "
                           f"seen {pend.get('seen_at')}  -> mast pins accept {u} --tool {escape_line(t)}")
                     pinned = data["tools"].get(t, {}).get("spec") if t in data["tools"] else None
                     for line in _show_spec_diff(pinned, pend.get("spec")):
@@ -160,7 +166,13 @@ def _cmd_pins(a: argparse.Namespace) -> int:
             return 0
         if a.pins_cmd == "accept":
             names = store.accept(a.upstream, a.tool)
-            print(f"{a.upstream}: accepted {', '.join(escape_line(n) for n in names) or 'nothing (no pending changes)'}")
+            none = "nothing" if store.refused else "nothing (no pending changes)"
+            print(f"{a.upstream}: accepted {', '.join(escape_line(n) for n in names) or none}")
+            if store.refused:
+                print(f"mast pins: not accepted: {', '.join(escape_line(n) for n in store.refused)}: the pending "
+                      "change was recorded by an older Mast and does not cover every pinned field. Start a session "
+                      "with this Mast first, then accept.", file=sys.stderr)
+                return 2
             return 0
         if a.pins_cmd == "reset":
             done = store.reset(a.upstream, a.tool)

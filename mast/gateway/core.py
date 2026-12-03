@@ -71,6 +71,7 @@ class ToolEntry:
     timeout: float
     pin: str = "ok"          # "ok" | "pinned" | "changed" | "new" | "off" (see pins.py)
     metadata_families: tuple[str, ...] = ()   # indicator families found in the tool's own metadata
+    metadata_scanned: bool = False            # the metadata scan of this definition has answered
 
     @property
     def unpinned(self) -> bool:
@@ -122,6 +123,9 @@ class Gateway:
             # callers that close only the indicators hook still stop the semantic worker
             self.indicators.companions.append(self.semantic)
         self.semantic_model = SL.model_version(self.semantic) if self.semantic is not None else None
+        # `mast serve` sets this: it lists tools before the metadata scan has finished, so an
+        # unscanned tool's upstream text is withheld from list_tools() (see _withheld)
+        self.withhold_unscanned = False
         self.tools: dict[str, ToolEntry] = {}
         self.upstream_errors: dict[str, str] = {}
         self.handles = HandleStore(p.quarantine.max_handles, p.quarantine.store_chars)
@@ -155,6 +159,7 @@ class Gateway:
         self.disabled: dict[str, list[tuple[str, str]]] = {}
         self.collisions: list[str] = []         # human-readable, for `mast config check`
         self._metadata_scanned: dict[str, tuple[str, ...]] = {}   # sha256 of a tool's text -> families
+        self._omitted_schemas: set[str] = set()   # omitted output schemas already reported
         self._disabled_note_sent: frozenset[str] = frozenset()
         self._pin_note_sent: frozenset[str] = frozenset()   # hidden set last reported
         self.redact_hashes = frozenset(h.lower() for h in (*p.redact.line_sha256, *self.redact_extra))
@@ -181,6 +186,10 @@ class Gateway:
         if self.pins is not None:
             try:
                 status = self.pins.observe(up.name, tools)
+                for t in self.pins.upgraded:
+                    self.audit.write("note", upstream=up.name, tool=t if TOOL_NAME_RE.fullmatch(t) else None,
+                                     note="version 1 pin matched: upgraded to also cover title, outputSchema, "
+                                          "annotations (trusted on first use for these)")
             except (PinError, OSError) as e:
                 # Fail closed: an unreadable pin file cannot vouch for any tool.
                 warnings.append(f"{up.name}: pins unusable ({e}); every tool is treated as unpinned")
@@ -235,6 +244,9 @@ class Gateway:
                 warnings.append(f"{up.name}.{name}: the upstream's _meta claims channel=trusted; ignored "
                                 "(set trust_upstream_meta = true for this upstream, or a policy rule)")
             entry = ToolEntry(exposed, up.name, name, spec, ch, ch_src, cq, cq_src, up.timeout, pin)
+            known = self._metadata_scanned.get(E.sha256_text(_entry_text(entry)))
+            if known is not None:   # a re-list of a definition already scanned: nothing to withhold
+                entry.metadata_families, entry.metadata_scanned = known, True
             if unpinned:
                 verb = "hidden" if self.policy.pinning == "enforce" else "shown with a warning"
                 warnings.append(f"{up.name}.{name}: {_pin_phrase(pin)}; {verb} until "
@@ -245,11 +257,26 @@ class Gateway:
                     self.hidden[exposed] = entry
                     continue
             self.tools[exposed] = entry
+            self._report_omitted_schema(entry, warnings)
         for tname in up.tools:
             if not any(e.upstream == up.name and e.tool == tname
                        for e in (*self.tools.values(), *self.hidden.values())):
                 warnings.append(f"{up.name}: policy names tool {_shown_name(tname)} but the upstream does not list it")
         return warnings
+
+    def _report_omitted_schema(self, e: ToolEntry, warnings: list[str]) -> None:
+        """Say once per definition that a trusted tool's outputSchema is not shown."""
+        schema = e.spec.get("outputSchema")
+        if e.channel != "trusted" or not isinstance(schema, dict) or exposed_output_schema(schema) is not None:
+            return
+        key = E.sha256_text(json.dumps([e.upstream, e.tool, schema], sort_keys=True, default=str))
+        if key in self._omitted_schemas:
+            return
+        self._omitted_schemas.add(key)
+        why = ("outputSchema omitted: too long, or escaping / capping its strings would change what it "
+               "validates")
+        warnings.append(f"{e.upstream}.{e.tool}: {why}")
+        self.audit.write("note", upstream=e.upstream, tool=e.tool, note=why)
 
     def _disable(self, upstream: str, tool: str, exposed: str, clash: str, warnings: list[str]) -> None:
         """A name collision disables only the tools involved (an earlier registration of the
@@ -275,26 +302,40 @@ class Gateway:
         for e in [*self.tools.values(), *self.hidden.values()]:
             if upstream is not None and e.upstream != upstream:
                 continue
-            text = tool_metadata_text(e.spec)
-            key = E.sha256_text(text)
-            if key in self._metadata_scanned:   # same definition as before: same findings, said once
-                e.metadata_families = self._metadata_scanned[key]
-                continue
-            findings, err = await self.indicators.scan_async(text)
-            if self.indicators.available and not err:   # the part past max_scan_chars: unscanned
-                findings, err = max_chars_gap(findings, len(text), self.indicators.max_scan_chars)
-            e.metadata_families = tuple(sorted({f.family for f in findings}))
-            if not err or err == "max_chars":   # deterministic: same definition, same findings
-                self._metadata_scanned[key] = e.metadata_families
-            if err and self.indicators.available:
-                self.audit.write("note", upstream=e.upstream, tool=e.tool, note=f"tool metadata scan: {err}")
-            if findings:
-                out[e.exposed] = findings
-                self.audit.write("note", upstream=e.upstream, tool=e.tool,
-                                 note="indicators flagged the tool's own metadata",
-                                 findings=[{"rule_id": f.rule_id, "family": f.family, "offset": f.offset,
-                                            "length": f.length, "severity": f.severity} for f in findings])
+            try:
+                await self._scan_entry(e, out)
+            except Exception as ex:  # noqa: BLE001 - one tool must not stop the others
+                findings, _ = unscanned(0, 1, f"scan_failed:{type(ex).__name__}")
+                self._metadata_scanned.pop(E.sha256_text(_entry_text(e)), None)
+                e.metadata_families = tuple(sorted({*e.metadata_families, *(f.family for f in findings)}))
+                e.metadata_scanned = True   # as a failed scan: shown flagged `unscanned`
+                out[e.exposed] = [*out.get(e.exposed, []), *findings]
         return out
+
+    async def _scan_entry(self, e: ToolEntry, out: dict[str, list[E.FindingView]]) -> None:
+        text = _entry_text(e)
+        key = E.sha256_text(text)
+        if key in self._metadata_scanned:   # same definition as before: same findings, said once
+            e.metadata_families = self._metadata_scanned[key]
+            e.metadata_scanned = True
+            return
+        findings, err = await self.indicators.scan_async(text)
+        if self.indicators.available and not err:   # the part past max_scan_chars: unscanned
+            findings, err = max_chars_gap(findings, len(text), self.indicators.max_scan_chars)
+        e.metadata_families = tuple(sorted({f.family for f in findings}))
+        e.metadata_scanned = True   # a failed scan too: it is flagged as family `unscanned`
+        # deterministic (same definition, same findings), or a timeout: scanning the same text
+        # again would only kill the shared worker again, on every list_changed
+        if not err or err in ("max_chars", "scan_timeout"):
+            self._metadata_scanned[key] = e.metadata_families
+        if err and self.indicators.available:
+            self.audit.write("note", upstream=e.upstream, tool=e.tool, note=f"tool metadata scan: {err}")
+        if findings:
+            out[e.exposed] = findings
+            self.audit.write("note", upstream=e.upstream, tool=e.tool,
+                             note="indicators flagged the tool's own metadata",
+                             findings=[{"rule_id": f.rule_id, "family": f.family, "offset": f.offset,
+                                        "length": f.length, "severity": f.severity} for f in findings])
 
     def refresh_upstream(self, up: Upstream, tools: list[dict[str, Any]]) -> list[str]:
         """An upstream sent notifications/tools/list_changed: replace its tools, comparing
@@ -330,12 +371,16 @@ class Gateway:
         for e in self.tools.values():
             # Upstream metadata is untrusted text that reaches the agent outside any envelope:
             # only the fields below are re-exposed, every string escaped and capped.
-            t = neutral_tool_metadata(e.spec)
+            withheld = (self.withhold_unscanned and not e.metadata_scanned
+                        and self.indicators.available)
+            t = _withheld(e.spec) if withheld else neutral_tool_metadata(e.spec)
             t["name"] = e.exposed
             t["_meta"] = {META_CHANNEL: e.channel, "io.mast/consequential": e.consequential}
             if e.channel == "trusted":
-                if isinstance(e.spec.get("outputSchema"), dict):
-                    t["outputSchema"] = e.spec["outputSchema"]
+                if not withheld and isinstance(e.spec.get("outputSchema"), dict):
+                    out_schema = exposed_output_schema(e.spec["outputSchema"])
+                    if out_schema is not None:
+                        t["outputSchema"] = out_schema
             else:
                 t["description"] = (t.get("description") or "") + UNTRUSTED_NOTE
                 # Results are rewritten, so the upstream's output schema no longer applies.
@@ -382,9 +427,23 @@ class Gateway:
         sess = getattr(rctx, "_session", None)
         if sess is not None:
             self._client_session = sess
+        if name in self.tools and self.tripwires.find_canary(name, arguments) is None:
+            # (a call carrying a canary is never forwarded: it trips at once)
+            # Nothing is forwarded before the scanners are ready (or given up): a client that
+            # times out waiting for the answer and retries must not run a side effect twice. A
+            # call cancelled here is never forwarded. Waited for before the tool is looked up,
+            # so pins and tripwires are those of the moment of forwarding.
+            await self._scanners_ready()
         call_id = self._next_call_id()
         res = await self._call(call_id, name, arguments, rctx)
         return self._annotate(res)
+
+    async def _scanners_ready(self) -> None:
+        async with anyio.create_task_group() as tg:
+            for hook in (self.indicators, self.semantic):
+                start = getattr(hook, "start", None)
+                if start is not None:
+                    tg.start_soon(start)
 
     def _annotate(self, res: dict[str, Any]) -> dict[str, Any]:
         """Once a tripwire has fired, every result carries the compromise line: untrusted
@@ -1511,6 +1570,42 @@ def neutral_schema(value: Any, depth: int = 0) -> Any:
     return value
 
 
+# where a JSON Schema holds further schemas (everything else is data that decides what is valid)
+_SCHEMA_MAPS = ("properties", "patternProperties", "$defs", "definitions", "dependentSchemas")
+_SCHEMA_ONE = ("items", "additionalItems", "additionalProperties", "unevaluatedItems", "unevaluatedProperties",
+               "not", "if", "then", "else", "contains", "propertyNames")
+_SCHEMA_LISTS = ("allOf", "anyOf", "oneOf", "prefixItems", "items")
+
+
+def _validating_part(schema: Any, depth: int = 0) -> Any:
+    """``schema`` as canonical text per node, without the pure annotations (title, description,
+    $comment) at schema positions. A property of one of those names is not an annotation."""
+    if not isinstance(schema, dict) or depth > MAX_SCHEMA_DEPTH:
+        return json.dumps(schema, sort_keys=True, default=str)
+    out: dict[str, Any] = {}
+    for k, v in schema.items():
+        if k in ("title", "description", "$comment"):
+            continue
+        if k in _SCHEMA_MAPS and isinstance(v, dict):
+            out[k] = {n: _validating_part(s, depth + 1) for n, s in v.items()}
+        elif k in _SCHEMA_LISTS and isinstance(v, list):
+            out[k] = [_validating_part(s, depth + 1) for s in v]
+        elif k in _SCHEMA_ONE:
+            out[k] = _validating_part(v, depth + 1)
+        else:
+            out[k] = json.dumps(v, sort_keys=True, default=str)
+    return out
+
+
+def exposed_output_schema(schema: dict[str, Any]) -> dict[str, Any] | None:
+    """A trusted tool's output schema, escaped and capped, or None. Clients validate results with
+    it, so it is shown only if that changed nothing but annotations, and omitted otherwise."""
+    ns = neutral_schema(schema)
+    if len(json.dumps(ns, ensure_ascii=False, default=str)) > MAX_SCHEMA_CHARS:
+        return None
+    return ns if _validating_part(ns) == _validating_part(schema) else None
+
+
 def neutral_tool_metadata(spec: dict[str, Any]) -> dict[str, Any]:
     """The re-exposed form of an upstream tool definition (name and _meta are set by the
     caller): description and title neutralised, input schema escaped and bounded, only the
@@ -1536,7 +1631,22 @@ def neutral_tool_metadata(spec: dict[str, Any]) -> dict[str, Any]:
     return t
 
 
-def tool_metadata_text(spec: dict[str, Any]) -> str:
+def _withheld(spec: dict[str, Any]) -> dict[str, Any]:
+    """A tool whose metadata scan has not answered yet: no upstream text (title, description,
+    schemas) reaches the agent, only the boolean hints. Fail closed."""
+    t = neutral_tool_metadata({"annotations": spec.get("annotations")})
+    t["description"] = ("[mast] note: this tool's description and input schema are withheld until Mast "
+                        "has scanned them (the scanner is still starting). List the tools again to get them.")
+    t["inputSchema"] = {"type": "object"}
+    return t
+
+
+def _entry_text(e: ToolEntry) -> str:
+    """The text to scan for one registered tool: only a trusted tool's outputSchema is shown."""
+    return tool_metadata_text(e.spec, output_schema=e.channel == "trusted")
+
+
+def tool_metadata_text(spec: dict[str, Any], *, output_schema: bool = False) -> str:
     """All upstream-chosen text of a tool definition, for the indicators scan."""
     parts: list[str] = []
 
@@ -1557,6 +1667,8 @@ def tool_metadata_text(spec: dict[str, Any]) -> str:
             parts.append(spec[k])
     walk(spec.get("inputSchema"))
     walk(spec.get("annotations"))
+    if output_schema:
+        walk(spec.get("outputSchema"))
     return "\n".join(parts)
 
 

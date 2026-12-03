@@ -160,14 +160,19 @@ Tool names, titles, descriptions and input schemas come from the upstream and re
 outside any envelope (the classic tool-poisoning channel). Mast re-exposes only `name` (validated,
 see above), `title`, `description`, `inputSchema`, the four MCP boolean hints of `annotations`
 (`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`), `outputSchema` (trusted
-tools only) and its own `_meta` keys (`io.mast/channel`, `io.mast/consequential`); every other
+tools only, see below) and its own `_meta` keys (`io.mast/channel`, `io.mast/consequential`); every other
 field and every upstream `_meta` key is dropped. Description and title: whitespace runs (line
 breaks included) become one space, then envelope escaping (bidi, zero-width, controls,
 `MAST-DATA`, `<|`/`|>` become visible), then a cap of 2,000 / 200 characters with
 `...[cut by Mast: N chars]`. Every string and key of the input schema is escaped and capped at
 300 characters; a schema still larger than 100,000 characters (or deeper than 32 levels) is
-replaced by an open object with a Mast note. At start-up and after each `tools/list_changed` the
-indicators scan every tool's metadata: findings go to the audit log (`note` event with
+replaced by an open object with a Mast note. A trusted tool's `outputSchema` is part of the
+metadata scan and is pinned. Clients validate results against it, so Mast never alters what it
+validates: it is shown (escaped and capped the same way) only if that changes nothing but the
+pure annotations (`title`, `description`, `$comment`), and is omitted otherwise, or when larger
+than 100,000 characters. An omission is said once per definition on stderr, in
+`mast config check` and as a `note` audit event. At start-up and after each `tools/list_changed` the
+indicators scan every tool's metadata (until it has, `mast serve` withholds the text, see "Indicators"): findings go to the audit log (`note` event with
 `findings`), to stderr, to `mast config check`, and to the tool's description as
 `[mast] note: indicators flagged this tool's own description/schema text (families=...)`.
 Pinning hashes the raw definition, so any change is still caught (see "Pinning").
@@ -330,7 +335,33 @@ everything between the two ends once their pass finished) gets one `high` findin
 `MAST-SCAN-TIMEOUT` of family `unscanned` (`MAST-SCAN-FAILED` when the scanner raised or the
 worker failed), so quarantine mode puts its lines behind handles (`mast_expand` rescans them);
 the escaping is unchanged. If the worker fails to start three times in a row, scanning stops
-for the session (`scan_failed:worker_unavailable`, every item then reported unscanned). Findings
+for the session (`scan_failed:worker_unavailable`, every item then reported unscanned). Getting a
+scanner ready also has one total limit, 180 s over all attempts (the rule compile: seconds on an
+idle host, over a minute measured on a loaded one); a worker that hangs for that long is given up.
+There is one start at a time and everything that needs the scanner waits for it: a cancelled call
+neither stops the start nor counts against a limit.
+
+`mast serve` does not hold `tools/list` for that. The worker warms up while the upstreams connect;
+`tools/list` waits for the upstreams, then for the metadata scan until 5 s after the start (at
+least 0.5 s after the upstreams are up). A tool not scanned by then is listed with its name,
+`_meta` and boolean annotation hints only: its title, description and schemas are withheld (the
+input schema is an open object) behind a `[mast] note`, and Mast sends
+`notifications/tools/list_changed` once the scan has answered. The same holds for a definition the
+upstream changed mid-session. On protocol 2026-07-28 (mcp 2.x) the notification goes to the
+client's `subscriptions/listen` stream; a client that subscribes after the release, without having
+listed since, is told on subscribing. A client that ignores `list_changed`, or never subscribes on
+2026-07-28, keeps the withheld form until it lists again. If the scan fails (worker gone, timeout),
+the text is released as well, unscanned: its description carries the Mast note with
+`families=unscanned`; it is never reported clean. A scan of a definition that exceeded
+`scan_timeout_ms` is not repeated for the same text in this session (it stays `unscanned`), and
+at most one rescan per upstream is queued however many `tools/list_changed` it sends.
+
+A `tools/call` of an upstream tool is not forwarded until the scanners (indicators and semantic)
+are ready or have been given up, at the start and after a worker was killed mid-session, for
+trusted tools too. A call the client cancels while it waits is never forwarded, so a client that
+times out and retries does not run a side effect twice for that reason. (A call already forwarded
+still waits for its result to be scanned; if the worker is lost after the call was forwarded, that
+wait can include a new start.) Findings
 coming back from the worker are type-checked before use. The part of a text past
 `max_scan_chars` that the last-32-KiB pass does not reach, `[max_scan_chars, chars - 32 KiB)`
 (`[max_scan_chars, chars)` for a text of at most 64 KiB), is reported the same way: one `high`
@@ -428,7 +459,8 @@ startup errors (fail closed).
 ## Pinning (tactic A16, rug pull)
 
 On the first tools/list from an upstream Mast pins, per tool, the sha256 of the canonical JSON
-of `{name, description, inputSchema, _meta}` (trust on first use) into
+of `{name, title, description, inputSchema, outputSchema, annotations, _meta}` (every upstream
+field Mast re-exposes or decides on; trust on first use) into
 `<pins_dir>/<upstream>.json` (directory 0700, file 0600, written atomically under an exclusive
 `flock`, so concurrent sessions do not lose updates). Every later session and every
 `notifications/tools/list_changed` from the upstream (Mast re-lists that upstream's tools)
@@ -451,16 +483,24 @@ compares:
   honoured: the channel is `untrusted` and the tool is consequential unless the policy says
   otherwise for that tool.
 - After a `list_changed`, Mast sends its own client `notifications/tools/list_changed` (best
-  effort; on 2026-07-28 connections the SDK only delivers it through a subscription stream).
+  effort; on 2026-07-28 connections on the `subscriptions/listen` stream Mast serves).
 - A pin file that cannot be read treats every tool of that upstream as `new` (fail closed).
 - Changed and new definitions are kept as *pending* in the pin file. `mast pins show
   [<upstream>]` lists pins and pending tools with a diff of what changed (upstream text escaped,
   so a hostile description cannot drive the terminal); `mast pins accept <upstream> [--tool T]`
   pins the pending definition as shown; `mast pins reset <upstream>` forgets all pins (the next
-  session pins again), `--tool T` forgets one (its next sighting is `new`). All take
+  session pins again), `--tool T` forgets one (its next sighting is `new`). `accept` never turns a
+  version 2 pin into a version 1 pin: if the pending record was written by an older Mast, it
+  refuses that tool (it stays pending, exit status 2); start a session with this Mast first, then accept. All take
   `--dir DIR` or `--config POLICY` (its `pins_dir`).
 - `mast config check` compares with the pins but never writes them: it prints each tool's pin
   status (`first sight`, `changed, HIDDEN`, ...) so a dry run does not spend trust on first use.
+- **Version 1 pin files** (they covered `name, description, inputSchema, _meta` only) keep
+  working. An entry whose version 1 hash still matches is upgraded in place to the new hash: trust
+  on first use for `title`, `outputSchema` and `annotations` only, recorded as a `note` audit event.
+  A version 1 mismatch stays `changed`. `mast pins show` marks the fields the old pin never held.
+  Entries keep the version 1 hash next to the new one (`sha256`, `sha256_v2`), so an older Mast
+  sharing the directory still reads them. `mast config check` compares and never writes.
 - `_meta` is part of the pin. An upstream that puts volatile data (timestamps) in `_meta`
   shows as changed every session; use `pinning = "warn"` or `"off"` for it.
 

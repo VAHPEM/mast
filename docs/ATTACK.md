@@ -61,7 +61,8 @@ candidate whose scan takes about 2 s (around 1 MB of text) can score differently
 The cap covers only the scan: as the gateway's scan worker does before it reports ready, the
 scorer warms each scanner (indicators and semantic) once per process by scanning a fixed text
 untimed, so the rule compile (seconds on the first scan) is never charged to the first payload.
-The warm-up waits at most the gateway's worker start timeout (30 s) and fails closed: a
+The warm-up waits at most the gateway's total limit for getting a
+scanner ready (`IndicatorsHook.WORKER_START_TIMEOUT`) and fails closed: a
 warm-up that fails or is still running reports the payload `unscanned` (reason
 `warmup_failed:...` or `warmup_timeout`), and the scorer never hangs on it. A failed warm-up
 costs that payload only: the next payload scored (by this or a new scorer) warms up again, at
