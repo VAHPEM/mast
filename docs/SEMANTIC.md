@@ -152,7 +152,9 @@ comparable across models (norm_floor changes their scale); the levels are.
 Lines reaching each level (low / medium / high; a level counts the lines at that level or above).
 "Rules" is `mast.indicators.scan` on the same lines (rules with 418-425), by the line's highest
 finding severity. In parentheses: model 2026.11.2 (before round sem3). Raw outputs:
-`bench/results/sem3/`.
+`bench/results/sem3/`. Each line is scored alone here; the gateway also scores neighbouring lines
+joined, so its heldout3 counts differ ([research/semantic-integration.md](research/semantic-integration.md),
+"Held-out wording").
 
 ### Held out: heldout3 even ids, 80 attack lines
 

@@ -82,7 +82,7 @@ and an adaptive attacker can evade each of them.
   worker under its own time cap (a timeout fails closed). Policy `[semantic]`: lines at `flag_level` (medium)
   are named by line number in the trusted header and stay visible; lines at `quarantine_level` (high, rare by
   design) are quarantined like high indicator findings. It catches paraphrases the phrase rules miss
-  (heldout3: 7 -> 44 of 80 held-out attack lines caught, measured 2026-11-26) and still misses most of them
+  (heldout3: 7 -> 45 of 80 held-out attack lines caught, measured 2026-12-04; part of the gain comes from joining a line with its neighbours) and still misses many of them
   ([research/semantic-integration.md](research/semantic-integration.md)): a signal, never a boundary.
 - **Taint store**: salted fingerprints of every untrusted result; `mast scan` finds sample text copied into a
   report or notes (G5, verbatim spans of about ten words or more; [TAINT.md](TAINT.md)).
@@ -92,7 +92,8 @@ and an adaptive attacker can evade each of them.
 
 - **Being persuaded.** The envelope makes sample text *recognisable* as data; it cannot make a model ignore it. A
   sample can still bias the verdict or the summary (G1) with plain, well-formed text. Mast reduces and measures
-  this (the bench), it does not prevent it.
+  this (the bench), it does not prevent it. A pilot to find an agent setup that is steered without Mast saw no
+  steered run, so no steering reduction can be claimed from it ([research/steering-pilot.md](research/steering-pilot.md)).
 - **Tools outside Mast.** Only MCP traffic that goes through Mast is covered. The client's own shell, file
   readers, web fetch or another MCP server configured directly bypass it. Put every tool that can see sample
   content behind Mast, and restrict the client's built-in tools.
@@ -118,8 +119,8 @@ and an adaptive attacker can evade each of them.
 ## Residual risks
 
 - Indicator phrase lists are hand-written (en/vi/zh/ru mostly); evasion by wording is expected.
-- The semantic model is a linear n-gram classifier trained on a few thousand lines: 36 of 80 held-out attack
-  lines passed both it and the rules when measured on 2026-11-26; an attacker with the model (it ships with Mast) can search for wordings it
+- The semantic model is a linear n-gram classifier trained on a few thousand lines: 35 of 80 held-out attack
+  lines passed both it and the rules, through the gateway, when measured on 2026-12-04; an attacker with the model (it ships with Mast) can search for wordings it
   scores low. Flags cost the agent attention on benign security prose (0.3-11 flagged lines per million characters
   of macOS / Windows system strings, man pages and docs; 0 benign lines quarantined in about 725 M characters).
 - Budgets can be used to *force* truncation of the honest part of a result; the truncation is announced, but the

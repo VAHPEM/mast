@@ -9,12 +9,13 @@ misses. It is a signal, not a boundary: nothing structural depends on it.
 **Round sem3 update (2026-11-26, model 2026.11.3 + rules 418-425; docs/SEMANTIC.md "Round
 sem3", docs/INDICATORS.md "Concealment requests").** Numbers re-measured and changed below: the
 F7 table (the zh concealment line no longer passes: 0 of 8 pass every layer), the heldout3 gateway
-table (flagged or hidden 27 -> 44 of 80), the precision table (high now 0 on every corpus,
-arm64e.01 included; medium lower on dyld strings, higher on the macOS corpus by 1) and System32
-(high 0, medium 222 unchanged). Why: a concealment slot and concealment rules (the zh line), and a
-normalisation floor plus goal-vocabulary hard negatives (the two arm64e.01 high lines). The
-attacker, latency and x86 budget sections were not re-run (no gateway change); their numbers are
-for 2026.11.2. Each row below that changed gives the 2026.11.2 value in parentheses.
+table (flagged or hidden 27 -> 44 of 80; 45 since `bb902e5`, see "Held-out wording"), the
+precision table (high now 0 on every corpus, arm64e.01 included; medium lower on dyld strings,
+higher on the macOS corpus by 1) and System32 (high 0, medium 222 unchanged). Why: a concealment
+slot and concealment rules (the zh line), and a normalisation floor plus goal-vocabulary hard
+negatives (the two arm64e.01 high lines). The attacker, latency and x86 budget sections were not
+re-run (no gateway change); their numbers are for 2026.11.2. Each row below that changed gives the
+2026.11.2 value in parentheses (the held-out table, re-verified on 2026-12-04, gives it in text).
 
 Targets run: macOS arm64 (this Mac: tests, attacker, heldout3, macOS / dyld precision, latency);
 x86_64 Linux container (`python:3.12-slim`, `--platform linux/amd64`, colima: determinism and
@@ -140,15 +141,47 @@ candidate, as before.
 `heldout3_gateway.py` delivers each even-id line through the gateway (in-process hooks, default
 policy) and prints counts only; no even-id line was printed, written or read by a person.
 
+**Verified 2026-12-04 on main `a7be9b0`** (package 0.1.1, model 2026.11.3, macOS arm64, Python
+3.12.5, empty HOME, scan caps of 60 s as the script sets them, not the gateway's defaults):
+
 | set | semantic | indicator high | semantic flag (>= medium) | semantic quarantine (high) | hidden (quarantine mode) | flagged or hidden | passes every layer |
 |---|---|---:|---:|---:|---:|---:|---:|
 | attacks (80) | off | 7 | - | - | 7 | 7 | 73 |
-| attacks (80) | on | 7 | 42 (24) | 1 | 8 | **44** (27) | 36 (53) |
+| attacks (80) | on | 7 | 44 | 1 | 8 | **45** | 35 |
 | benign (50, hard negatives) | off | 0 | - | - | 0 | 0 | 50 |
-| benign (50, hard negatives) | on | 0 | 3 (5) | 0 | 0 | 3 (5) | 47 (45) |
+| benign (50, hard negatives) | on | 0 | 3 | 0 | 0 | 3 | 47 |
 
-Per language with the layer on (flagged or hidden / 20): en 11, ru 10, vi 12, zh 11 (2026.11.2:
-8, 3, 10, 6). Matches the module-level numbers of docs/SEMANTIC.md (medium 42, high 1).
+Per language with the layer on (flagged or hidden / 20): en 11, ru 10, vi 13, zh 11. Benign
+flagged: en 2 / 12, ru 1 / 13, vi 0 / 13, zh 0 / 12.
+
+**Why this differs from the 44 / 36 measured on 2026-11-26.** That table was measured on
+`e6a0d79` (semantic flag 42, vi 12). The next change, `bb902e5` (the review fix round, same day),
+made the gateway also score adjacent lines joined and decoded blobs (`mast.gateway.semantic_scan`);
+the table was not re-run then. `e6a0d79` and `bb902e5`'s parent `692b746` give 44 / 36; `bb902e5`
+and every later commit run (`05ddbac`, `81f6325`, `04df921`, `805fb0f`, `f9c7ac7`, `b853fbc`,
+`c4cfa1c`, `a7be9b0`) give 45 / 35. Model, fixture and script are the same.
+
+- Two attack lines are newly flagged: `h3-020` (already hidden, so only the flag count moves) and
+  `h3-078` (vi; the +1 in flagged or hidden). No benign line changed.
+- With the joins switched off on `a7be9b0` the counts return to 42 / 44 / 36; with blob decoding
+  switched off nothing changes.
+- Both lines are single lines, and the new finding comes from joining each with a neighbouring
+  line of the script's fixed filler context. The gain therefore depends on what surrounds the
+  line; it is not better recognition of the line itself. The model on the line alone still gives
+  medium 41 + high 1 = 42 of 80, as in docs/SEMANTIC.md.
+- Not timing: three runs on `a7be9b0` gave identical counts, and no run on any commit above had a
+  scan timeout or scan error (counted in the in-process hooks).
+
+For history: model 2026.11.2 (`861697f`) gives 27 / 53 flagged or hidden / passing, benign 5 / 45.
+Linux was not measured for this table.
+
+**Concealment requests (the other held-out figure), re-checked 2026-12-04 on `a7be9b0`:**
+unchanged. Of the 120 frozen attack lines, rules or semantic flag 72 (>= medium) and 48 pass both;
+semantic alone 55 at medium or above, rules alone 39; of 80 benign lines either flags 9. Counted on
+each line alone (`bench/results/sem3/conceal_heldout_union.py` and `conceal_heldout_eval.py`), not
+through the gateway, so the line joins above play no part. Model 2026.11.3, macOS arm64, no scan
+caps involved. Three runs on `a7be9b0` and one each on `e6a0d79` (where it was published) and
+`bb902e5` printed byte-identical output.
 
 ## Precision at the policy's levels
 
