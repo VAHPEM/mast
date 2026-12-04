@@ -170,32 +170,45 @@ consequential = false
 
 GhidraMCP's stdio bridge talks to the Ghidra plugin over HTTP on the loopback interface. Decompiler output,
 strings, names and comments are sample content; the renaming, commenting and retyping tools change the analysis
-database (a steered agent can plant misleading names for the next reader), so they stay consequential:
+database (a steered agent can plant misleading names for the next reader), so they stay consequential.
+
+The complete policy is [`examples/policy-ghidramcp.toml`](../examples/policy-ghidramcp.toml): 22 reading tools are not
+consequential, the 8 writing tools are. Its tool names are those the bridge 2.0.0 (commit `1e98025`) served on
+2026-12-04 with a program open in the Ghidra 12.1.3 GUI on ARM64 Kali; each was called through Mast. x86-64 hosts,
+Windows, macOS and the headless mode are untested. Numbers and failures:
+[integration-ghidramcp.md](research/integration-ghidramcp.md). Two things to know:
+
+- Once the session has read sample text, every rename, comment or type change asks for a confirmation. The scripted
+  triage session (5 renames, 7 comments, 1 prototype) asked 13 times.
+- Only the first CodeBrowser window gets the plugin's port. A program opened in a second window is not served, and the
+  bridge goes on answering for the first one: check `get_program_info`.
+
+Install the bridge into its own venv, at the commit that was run. Mast then starts that file and downloads nothing. The
+commit pins GhidraMCP, not its Python dependencies (the run had `mcp` 1.30.0 and `requests` 2.34.2):
+
+<!-- doc-test: skip needs network access (GitHub and PyPI) -->
+```sh
+git clone https://github.com/LaurieWired/GhidraMCP
+git -C GhidraMCP checkout 1e980252087b2479a21b9ca6d82d5829538651a7
+python3 -m venv ~/venvs/ghidra-mcp
+~/venvs/ghidra-mcp/bin/pip install ./GhidraMCP
+```
+
+The shape of the policy, with one tool of each kind (`command` is the absolute path of that venv's `ghidra-mcp`):
 
 ```toml
 [upstreams.ghidra]
-command = "/home/you/.local/bin/uvx"
-args = ["--from", "git+https://github.com/LaurieWired/GhidraMCP", "ghidra-mcp",
-        "--ghidra-server", "http://127.0.0.1:8080/"]
+command = "/home/you/venvs/ghidra-mcp/bin/ghidra-mcp"
+args = ["--ghidra-server", "http://127.0.0.1:8080/"]
 default_channel = "untrusted"
 default_consequential = true
 timeout = 600
 
 [upstreams.ghidra.tools.decompile_function]
 consequential = false
-[upstreams.ghidra.tools.decompile_function_by_address]
-consequential = false
-[upstreams.ghidra.tools.disassemble_function]
-consequential = false
-[upstreams.ghidra.tools.list_functions]
-consequential = false
-[upstreams.ghidra.tools.list_strings]
-consequential = false
-[upstreams.ghidra.tools.get_xrefs_to]
-consequential = false
-[upstreams.ghidra.tools.get_xrefs_from]
-consequential = false
-# rename_*, set_*_comment, set_function_prototype, set_local_variable_type: consequential (default)
+
+[upstreams.ghidra.tools.rename_function]
+consequential = true
 ```
 
 Tool names differ between GhidraMCP versions: run `mast config check` and adjust the list. A rule for a tool the

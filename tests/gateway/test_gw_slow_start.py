@@ -70,6 +70,37 @@ def test_gw_slow_worker_start_lists_tools_withheld_then_releases_them(tmp_path):
     anyio.run(run)
 
 
+def test_metadata_grace_covers_a_scan_of_eight_seconds(tmp_path):
+    """The first list is complete: a client that ignores list_changed would keep the withheld form."""
+    policy = H.write_policy(tmp_path, GATED)
+    gate = tmp_path / "scanner-may-start"
+    params = StdioServerParameters(
+        command=sys.executable, args=["-m", "mast.cli", "serve", "--config", str(policy)], cwd=str(H.REPO),
+        env={**get_default_environment(), "MAST_TEST_SCAN_GATE": str(gate)})
+
+    async def run():
+        async def open_gate():
+            await anyio.sleep(8.0)   # not scaled: METADATA_GRACE is not either
+            gate.touch()
+
+        with open(tmp_path / "mast-stderr.log", "w") as log:
+            async with stdio_client(params, errlog=log) as (r, w):
+                async with ClientSession(r, w) as s:
+                    try:
+                        await s.initialize()   # answered after the start the grace counts from
+                        async with anyio.create_task_group() as tg:
+                            tg.start_soon(open_gate)
+                            with anyio.fail_after(scaled(60)):
+                                tools = {t["name"]: t for t in compat.dump(await s.list_tools())["tools"]}
+                        assert "withheld" not in str(tools)
+                        assert tools["echo"]["description"].startswith("echo text")
+                        assert tools["echo"]["inputSchema"]["properties"] == {"text": {"type": "string"}}
+                    finally:
+                        gate.touch()   # never leave the worker spinning
+
+    anyio.run(run)
+
+
 def test_gw_slow_worker_start_a_redefined_tool_is_withheld_until_rescanned(tmp_path):
     policy = load_policy(H.write_policy(tmp_path, 'pinning = "off"\n[indicators]\n'
                                                   'module = "tests.gateway.stub_indicators"\n'))

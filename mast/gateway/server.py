@@ -16,7 +16,7 @@ from mast.policy import Policy, Upstream
 TERMINATE_GRACE = 0.5   # seconds left for the tripping call's answer to reach the client
 # tools/list waits for the metadata scan until this many seconds after the start (and at least
 # MIN_METADATA_WAIT after the upstreams are up); then it answers with the unscanned text withheld
-METADATA_GRACE = 5.0
+METADATA_GRACE = 15.0
 MIN_METADATA_WAIT = 0.5
 
 

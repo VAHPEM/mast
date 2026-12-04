@@ -12,6 +12,10 @@ the audit log; such changes are listed under **Changed**).
   and a corrected "ida-pro-mcp" section (the old tool names are those of its 1.4.0 release). Both checked against a
   stub that serves the published tool names, not against IDA. New section "Servers that only speak HTTP": a
   loopback bridge recipe with `mcp-proxy` 0.15.2, from one toy-tool check on macOS of 2026-12-03.
+- Example policy for GhidraMCP: `examples/policy-ghidramcp.toml` names all 30 tools of its bridge 2.0.0 (22 reading, 8
+  writing). Run against the real plugin in the Ghidra 12.1.3 GUI on ARM64 Kali; confirmations, latency and failures are in
+  `docs/research/integration-ghidramcp.md`. Other hosts are untested. It starts the bridge from a venv installed at a
+  pinned commit, the form that was run.
 
 ### Security
 
@@ -29,6 +33,9 @@ the audit log; such changes are listed under **Changed**).
 
 ### Changed
 
+- `tools/list` waits for the metadata scan until 15 s after the start of `mast serve`, not 5 s. On an idle ARM64 VM the
+  first list took 4.7 to 5.0 s, so 3 of 8 starts withheld descriptions, and a client that ignores `list_changed` kept
+  them withheld. If the scan takes longer, the list still comes with the unscanned text withheld.
 - The confirmation question starts with the call: line 1 has the tool, why Mast asks, and `[SHORTENED]` or
   `[SESSION COMPROMISED]`; lines 2-3 have the arguments; then come the facts, and all arguments if they were shortened.
   Claude Code's terminal shows three lines only (seen on 2.1.336), and the arguments used to come last. Every line

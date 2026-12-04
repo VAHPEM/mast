@@ -388,10 +388,11 @@ There is one start at a time and everything that needs the scanner waits for it:
 neither stops the start nor counts against a limit.
 
 `mast serve` does not hold `tools/list` for that. The worker warms up while the upstreams connect;
-`tools/list` waits for the upstreams, then for the metadata scan until 5 s after the start (at
-least 0.5 s after the upstreams are up). A tool not scanned by then is listed with its name,
-`_meta` and boolean annotation hints only: its title, description and schemas are withheld (the
-input schema is an open object) behind a `[mast] note`, and Mast sends
+`tools/list` waits for the upstreams, then for the metadata scan until 15 s after the start (at
+least 0.5 s after the upstreams are up, so the scan never adds 15 s to a slow start; the upstreams
+start one after another, each with a 60 s connect limit, and that time has no common cap).
+A tool not scanned by then is listed with its name, `_meta` and boolean annotation hints only: its title,
+description and schemas are withheld (the input schema is an open object) behind a `[mast] note`, and Mast sends
 `notifications/tools/list_changed` once the scan has answered. The same holds for a definition the
 upstream changed mid-session. On protocol 2026-07-28 (mcp 2.x) the notification goes to the
 client's `subscriptions/listen` stream; a client that subscribes after the release, without having

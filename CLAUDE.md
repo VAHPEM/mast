@@ -44,9 +44,10 @@ before finishing (tracked and untracked files).
   output; `bench/results/`: run outputs.
 - `tests/gateway/` (`test_gw_*`, stubs + `harness.py`), `tests/indicators/` (`test_ind_*`, `fixtures/`),
   `tests/taint/` (`test_taint_*`), `tests/bench_carriers/` (`test_car_*`), `tests/bench_runner/` (`test_run_*`).
-- `docs/`: one per area, `docs/ATTACKER-PLAYBOOK.md` (tactics A1-A16, goals), `docs/research/`
+- `docs/`: `docs/ATTACKER-PLAYBOOK.md` (tactics A1-A16, goals), `docs/research/`
   (prior art, live runs), `docs/LESSONS.md` (**read before changing gate, pins, start-up, numbers**).
-  Policies: `examples/policy-labhand.toml` (complete), `examples/policy-labhand-isolated-lab.toml`, `examples/policy-ida.toml`.
+  Policies: `examples/policy-labhand.toml`, `examples/policy-labhand-isolated-lab.toml`, `examples/policy-ida.toml`,
+  `examples/policy-ghidramcp.toml`.
 - Product: `README.md` (images: `docs/assets/make_assets.py`, `tests/test_readme_assets.py`), `docs/THREAT-MODEL.md`,
   `docs/INTEGRATIONS.md` (commands: `tests/test_docs_commands.py`), CI .github/workflows/ci.yml
   (`tests/test_ci_workflow.py`), package data `pyproject.toml` + `MANIFEST.in` (`tests/test_packaging.py`), `tests/test_release_*.py`.
