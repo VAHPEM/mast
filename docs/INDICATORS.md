@@ -129,6 +129,10 @@ Detectors adjust severity per finding:
    - A bucket is located with `str.find` (SIMD). After 64 hits it counts as dense and
      switches to `finditer`; if cheap evidence (word-prefix set, CJK characters) shows
      no entry can complete, it is skipped.
+   - Building the rule set (once per process) has two shortcuts that change no match:
+     `re` computes each distinct character class once (`_compile.py`, CPython 3.11-3.14,
+     else the normal compile), and bucket entries share the pattern of what follows
+     their anchor. See `docs/research/scanner-start.md`.
 3. **Co-occurrence rules** (007, 307, 410, 705, 805) are order-free. One term of every
    group must occur within a window (120-240 characters, never across a newline) of a
    group-0 term. Each group alone is common, so every rule has three or four groups.

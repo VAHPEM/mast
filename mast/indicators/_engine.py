@@ -15,6 +15,7 @@ from itertools import chain
 from pathlib import Path
 
 from . import _dsl
+from ._compile import shared_charsets
 from ._normalize import View, fold_text, normalize, normalize_light
 
 RULES_DIR = Path(__file__).resolve().parent / "rules"
@@ -96,7 +97,10 @@ class _Bucket:
     entry_rx: list[str]               # anchor remainder + boundary + named phrase rest
     required: list[tuple[frozenset[str], ...]]
     combined: re.Pattern
-    fulls: list[re.Pattern]           # per entry, for re-checks at the same position
+    # for re-checks at the same position (multi_rule buckets only, else empty): per entry
+    # the pattern of what follows the anchor, shared between entries with the same rest
+    tails: list[re.Pattern]
+    bounded: list[bool]               # per entry: the anchor must not continue a word
     max_len: int
     multi_rule: bool
     keys: frozenset[str]              # PREFIX_LEN-char prefixes of the long word anchors
@@ -210,6 +214,11 @@ def _compile_cooccur(idx: int, r: Rule) -> _Cooccur:
 
 
 def _build() -> _Ruleset:
+    with shared_charsets():   # a few classes repeat throughout the rules (_compile.py)
+        return _build_ruleset()
+
+
+def _build_ruleset() -> _Ruleset:
     sources = _load_rule_files()
     rules: list[Rule] = []
     for name, data in sources.items():
@@ -254,20 +263,28 @@ def _build() -> _Ruleset:
     for e in entries:
         by_key.setdefault(e[0][:BUCKET_KEY], []).append(e)
     buckets = []
+    tail_rx: dict[str, re.Pattern] = {}   # one compile per distinct rest
     for key in sorted(by_key):
         items = sorted(by_key[key], key=lambda e: (-len(e[0]), e[0], e[1], e[2]))
         prefix = os.path.commonprefix([e[0] for e in items])
         entry_rx = [re.escape(e[0][len(prefix):]) + _boundary(e[0]) + f"(?P<e{i}>{e[2]})"
                     for i, e in enumerate(items)]
         combined = re.compile(_alternation(prefix, entry_rx, range(len(items))))
-        fulls = [re.compile(re.escape(e[0]) + _boundary(e[0]) + e[2]) for e in items]
+        multi_rule = len({e[1] for e in items}) > 1
+        tails = []
+        if multi_rule:
+            for e in items:
+                if e[2] not in tail_rx:
+                    tail_rx[e[2]] = re.compile(e[2])
+                tails.append(tail_rx[e[2]])
         anchors = [e[0] for e in items]
         word = [a for a in anchors if _is_word_anchor(a)]
         buckets.append(_Bucket(
             prefix=prefix, anchors=anchors, rules=[e[1] for e in items], entry_rx=entry_rx,
-            required=[e[4] for e in items], combined=combined, fulls=fulls,
+            required=[e[4] for e in items], combined=combined, tails=tails,
+            bounded=[bool(_boundary(a)) for a in anchors],
             max_len=max(e[3] + len(e[0]) for e in items),
-            multi_rule=len({e[1] for e in items}) > 1,
+            multi_rule=multi_rule,
             keys=frozenset(k for k in map(_prefix_key, word) if k is not None),
             always=any(_prefix_key(a) is None for a in word),
             substr=tuple(sorted({a for a in anchors if not _is_word_anchor(a)}))))
@@ -289,6 +306,23 @@ def ruleset() -> _Ruleset:
 
 
 # ------------------------------------------------------------------ matching
+
+def _entry_at(b: _Bucket, i: int, view: str, p: int) -> int | None:
+    """End of the match of entry ``i`` alone at ``p``, or None. Equal to matching
+    ``anchor + _boundary(anchor) + rest`` there: the anchor is a literal, the boundary
+    looks at the one character before ``p``, and the rest starts after the anchor with the
+    same end limit (its lookarounds see the whole view either way)."""
+    anchor = b.anchors[i]
+    if not view.startswith(anchor, p):
+        return None
+    if b.bounded[i] and p > 0 and _dsl._WORDISH_RE.match(view, p - 1):
+        return None
+    start, end = p + len(anchor), p + b.max_len + 1
+    if start > end:
+        return None
+    m = b.tails[i].match(view, start, end)
+    return None if m is None else m.end()
+
 
 class _Sink:
     """Collects findings for one scan call."""
@@ -423,12 +457,12 @@ def _match_phrases(view: str, cap: int, pres: "_Presence | None" = None):
             if b.multi_rule:
                 done = {ri}
                 for ej, rj in enumerate(b.rules):
-                    if rj in done or rj not in live or not view.startswith(b.anchors[ej], p):
+                    if rj in done or rj not in live:
                         continue
-                    mm = b.fulls[ej].match(view, p, p + b.max_len + 1)
-                    if mm is not None:
+                    end = _entry_at(b, ej, view, p)
+                    if end is not None:
                         done.add(rj)
-                        yield rj, p, mm.end()
+                        yield rj, p, end
                         counts[rj] = counts.get(rj, 0) + 1
                         if counts[rj] >= cap:
                             live.discard(rj)

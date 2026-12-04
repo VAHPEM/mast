@@ -33,6 +33,10 @@ the audit log; such changes are listed under **Changed**).
 
 ### Changed
 
+- Indicators: the scanner starts about three to five times faster (a fresh process, import and first scan; macOS
+  arm64, Python 3.12), with the same findings and `rules_version()`. While the rules are built, `re` computes each
+  distinct character class once (CPython 3.11 to 3.14; elsewhere the normal, slower compile), and bucket re-checks
+  share their patterns. See `docs/research/scanner-start.md`.
 - `tools/list` waits for the metadata scan until 15 s after the start of `mast serve`, not 5 s. On an idle ARM64 VM the
   first list took 4.7 to 5.0 s, so 3 of 8 starts withheld descriptions, and a client that ignores `list_changed` kept
   them withheld. If the scan takes longer, the list still comes with the unscanned text withheld.
