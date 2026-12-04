@@ -152,6 +152,29 @@ fragment hashes as ordinary ones, which never match an 8-unit shingle), then rec
 to 4096 hashes each. The output is deterministic (hashes sorted), and the write is atomic
 (temporary file and `os.replace`). The file is created with mode 0600 (mkstemp).
 
+**Session files (version 3).** `mast serve` does not call `save`: `TaintLog` (`mast/taint/store.py`) keeps the
+session's file current by appending. The first result creates the file as `save` does (atomic, 0600, key
+beside it, an existing file at the path is replaced), with `version` = 3; every later result appends only the hashes that are
+new for a source, in records `{"s": <index>, "h": ..., "src": <source name>}` (`src` only in the first record
+of a source; its index must be the next free one). The records are with the operating system before the call returns: a SIGKILL of
+the gateway loses nothing that was delivered (there is no fsync: a power loss can lose more). The close writes
+nothing unless an earlier write failed, or the file or its key is gone or no longer the session's: then it writes them again,
+and a failure is audited. An append also sets the file's mode back to 0600. `load`, `mast scan` and `mast taint` read the file during and after a session.
+
+* The **last** record of a version-3 file may be cut off (no line break) or name an unknown source: only that record
+  is dropped. Anything else malformed, there or elsewhere, is a `ValueError`, and versions 1 and 2 stay strict to the last byte.
+* A failed write is taken back (the file is cut to its last whole record), audited once per cause, and repeated with the
+  next result or by a timer (after 2 s, or 10 times the duration of the attempt), also when no further call comes. If it
+  still fails at the end, the audit log says so.
+* A file that is no longer the one the session wrote (deleted, replaced, changed in length) is written whole again, in at most about a tenth of
+  the time. Two sessions with one `[taint] path` without `{session}` replace each other's file: the last writer wins.
+  Until the next whole write is due (at least 2 s after the last one, 10 times its duration for a large store: about 9 s at
+  0.9 s), new results are only in memory, without an audit note: a SIGKILL in that time loses them.
+  Two such sessions can also leave a file beside the other's key for a while (file and key are two writes); it does not load
+  (key id mismatch) until one of them writes or closes. Give each session its own path.
+* `mast taint add` on a session file writes it back as version 2. Versions of Mast before this one refuse version 3.
+  Numbers: `docs/research/long-sessions.md`.
+
 * **The key is not in the store file.** It goes to a separate key file, by default
   `path + ".key"` (hex, mode 0600, written atomically and rewritten only when it changes), or
   wherever `save(path, key_path=...)` / the CLI's `--key-file` put it. The header holds only

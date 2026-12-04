@@ -239,12 +239,13 @@ async def _scan_metadata(gw: Gateway, errlog: Any, upstream: str | None = None) 
 
 
 async def _close(gw: Gateway, errlog: Any) -> None:
+    try:   # first: a client may kill this process soon after it closed stdin
+        e = gw.close_taint()
+    except Exception as x:  # noqa: BLE001
+        e = x
+    if e is not None:
+        print(f"mast: saving the taint store failed: {type(e).__name__}: {e}", file=errlog)
     await gw.indicators.aclose()
-    if gw.taint is not None and gw.taint_path and len(gw.taint):
-        try:
-            gw.taint.save(gw.taint_path)
-        except Exception as e:  # noqa: BLE001
-            print(f"mast: saving the taint store failed: {type(e).__name__}: {e}", file=errlog)
     gw.audit.close()
 
 

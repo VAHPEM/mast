@@ -395,7 +395,13 @@ Scans run in a separate worker process (`python -m mast.gateway.scan_worker`, st
 the gateway, JSON lines over pipes), never on the gateway's event loop. A thread would not do:
 CPython's `re` engine holds the GIL for a whole match, so one catastrophic regex in a thread
 stalled the loop for its full run in a measurement. `scan_timeout_ms` caps all scans of one
-result together (and each `mast_expand`). A text longer than 64 KiB is scanned in two passes
+result together (and each `mast_expand`). It counts the time the worker works on them, not the time they wait
+for the worker while it scans other results. That wait has its own limit per result and scanner: 30 s (or 4 times
+`scan_timeout_ms`, if that is more), not a policy key; worker starts do not count, up to 180 s in total. A result that reaches it fails closed
+like a timeout, with `[mast] note indicators scan_queue (...)` and the finding `MAST-SCAN-QUEUE`, and the worker is left
+running (numbers: `docs/research/long-sessions.md`). A result whose own text crashes the worker gets one new worker; after
+a second crash its remaining scans are not tried and fail closed with the reason of the crash (`scan_failed:worker_...`).
+Other results do not pay for that. A text longer than 64 KiB is scanned in two passes
 under that cap: its first and last 32 KiB first (so a payload at either end is always seen, also
 past `max_scan_chars`), then the whole text. When the cap is hit, Mast kills the worker, starts a
 fresh one before the next result's scan (its start, the rule compile, is not charged to that
@@ -495,7 +501,8 @@ decoder accepts (same bounds) are scored decoded and a hit is reported over the 
 
 Fail closed, exactly as the indicators: a timed-out or failed semantic scan reports the part left
 unscanned as one `high` finding of family `unscanned` (`MAST-SCAN-TIMEOUT` / `MAST-SCAN-FAILED`)
-and a header line `[mast] note semantic scan_timeout (...)`; so does a missing `mast.semantic`
+and a header line `[mast] note semantic scan_timeout (...)`; so does a wait beyond the limit described
+there (`scan_queue`, `MAST-SCAN-QUEUE`), a missing `mast.semantic`
 (`scan_failed:unavailable`, a broken install: every untrusted item then fails closed until
 `enabled = false`), and a scan that stops at 256 findings at or above the lowest level
 (`findings_cap`, `MAST-SCAN-CAPPED` over the rest), and a text longer than `max_chars`
@@ -601,8 +608,8 @@ one suspect line at a time this way.
 
 Every untrusted result is added, as one text (all its items joined with a line break, so a
 payload split across items is one text; tactic A5), to a per-session `mast.taint.TaintStore`
-with source `<upstream>.<tool>#<call>`. The store holds salted hashes only and is saved after
-every result (in a worker thread) and at the end of the session, at `[taint] path` or next to
+with source `<upstream>.<tool>#<call>`. The store holds salted hashes only; what a result adds
+is appended to its file before the call returns (in a worker thread; `docs/TAINT.md` "Session files"), at `[taint] path` or next to
 the audit log as `<session>.taint` (0600). Without an audit log and without `path` no store is
 kept. `mast scan --store <file> REPORT` and `mast taint add|scan|mark ...` run `mast.taint.cli`
 (exit 0 clean, 1 tainted spans found, 2 error), e.g. to check an agent's report for quoted

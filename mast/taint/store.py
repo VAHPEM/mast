@@ -3,17 +3,24 @@
 from __future__ import annotations
 
 import base64
+import contextlib
 import hashlib
 import json
 import os
 import re
 import secrets
+import stat
 import struct
 import sys
 import tempfile
+import threading
+import time
 from array import array
 from collections import Counter
 from dataclasses import dataclass
+from pathlib import Path
+
+from mast.audit import make_private_dirs
 
 from .decode import decode_layers
 from .normalize import GRAM, Stream, expand_batches, segment_all
@@ -21,6 +28,7 @@ from .normalize import GRAM, Stream, expand_batches, segment_all
 FORMAT = "mast.taint"
 VERSION = 2  # 2: the key lives outside the store file; 1 (salt in the header) is still read
 _LEGACY_VERSION = 1
+LOG_VERSION = 3  # a session file that grows by appending (``TaintLog``); ``save`` writes VERSION
 _MAX_LINE = 64 * 1024 * 1024  # longest store line accepted by ``load`` (header with many sources)
 _MAX_KEY_FILE = 1024
 _PERSON_WORD = b"shingle"
@@ -128,6 +136,8 @@ class TaintStore:
         self._set_refs: dict[int, int] = {}
         self._trans: dict[int, dict[int, int]] = {}  # set id -> {source id: set id after adding it}
         self._next_set = -1
+        # source id -> hashes new for it since ``TaintLog`` last wrote them (None: nobody collects)
+        self._journal: dict[int, array] | None = None
 
     # -- hashing -------------------------------------------------------------------------------
 
@@ -246,16 +256,22 @@ class TaintStore:
         sets = self._sets
         refs = self._set_refs
         trans = self._trans
+        new = array("Q")
+        if self._journal is not None:
+            new = self._journal.setdefault(sid, new)
+        note = new.append
         for h in hashes:
             cur = m.get(h)
             if cur is None:
                 m[h] = sid
+                note(h)
             elif cur == sid:
                 continue
             elif cur >= 0:
                 j = self._intern(frozenset((cur, sid)))
                 m[h] = j
                 refs[j] += 1
+                note(h)
             else:
                 t = trans.get(cur)
                 nxt = t.get(sid) if t is not None else None
@@ -269,6 +285,7 @@ class TaintStore:
                     m[h] = nxt
                     refs[nxt] += 1
                     self._unref(cur)
+                    note(h)
 
     def scan(self, text: str) -> list[Span]:
         """Spans of ``text`` (original offsets) made of >= min_run consecutive stored shingles."""
@@ -415,6 +432,9 @@ class TaintStore:
         against it. Never input text.
         """
         self._write_key(key_path if key_path is not None else self.default_key_path(path))
+        _atomic_write(path, lambda f: self._write_whole(f, VERSION))
+
+    def _write_whole(self, f, version: int) -> None:
         by_source: dict[int, list[int]] = {i: [] for i in range(len(self._sources))}
         sets = self._sets
         for h, v in self._map.items():
@@ -425,7 +445,7 @@ class TaintStore:
                     by_source[sid].append(h)
         header = {
             "format": FORMAT,
-            "version": VERSION,
+            "version": version,
             "k": self.k,
             "min_run": self.min_run,
             "frag_k": self.frag_k,
@@ -434,27 +454,22 @@ class TaintStore:
             "sources": self._sources,
         }
 
-        def body(f) -> None:
-            f.write(json.dumps(header, ensure_ascii=True) + "\n")
-            for sid, hs in by_source.items():
-                hs.sort()
-                for c in range(0, len(hs), _CHUNK):
-                    blob = array("Q", hs[c:c + _CHUNK])
-                    if sys.byteorder == "little":
-                        blob.byteswap()
-                    f.write(json.dumps({"s": sid, "h": base64.b64encode(blob.tobytes()).decode("ascii")}) + "\n")
+        f.write(json.dumps(header, ensure_ascii=True) + "\n")
+        for sid, hs in by_source.items():
+            hs.sort()
+            for c in range(0, len(hs), _CHUNK):
+                f.write(_record(sid, hs[c:c + _CHUNK]))
 
-        _atomic_write(path, body)
-
-    def _write_key(self, key_path: str) -> None:
-        want = self._salt.hex() + "\n"
+    def _has_key(self, key_path: str) -> bool:
         try:
             with open(key_path, encoding="ascii") as f:
-                if f.read(_MAX_KEY_FILE) == want:
-                    return
+                return f.read(_MAX_KEY_FILE) == self._salt.hex() + "\n"
         except (OSError, UnicodeError):
-            pass
-        _atomic_write(key_path, lambda f: f.write(want))
+            return False
+
+    def _write_key(self, key_path: str) -> None:
+        if not self._has_key(key_path):
+            _atomic_write(key_path, lambda f: f.write(self._salt.hex() + "\n"))
 
     @staticmethod
     def _read_key(key_path: str) -> bytes:
@@ -475,13 +490,29 @@ class TaintStore:
 
     @classmethod
     def load(cls, path: str, *, key_path: str | None = None, salt: bytes | None = None) -> "TaintStore":
-        """Load a store written by ``save``. The key comes from ``salt`` if given, else from
+        """Load a store written by ``save`` or by a :class:`TaintLog` (also while it is being
+        written). The key comes from ``salt`` if given, else from
         ``key_path`` (default ``path + ".key"``); it must match the store's key id. Version-1 files
         (key in the header) are still read. Corrupt input raises ``ValueError``."""
         try:
             return cls._load(path, key_path, salt)
         except RecursionError:  # absurdly nested JSON in a hostile file
             raise ValueError(f"{path}: bad store (nesting too deep)") from None
+
+    def _load_record(self, line: str, log: bool) -> None:
+        rec = json.loads(line)
+        sid = rec["s"]
+        blob = base64.b64decode(rec["h"], validate=True)
+        if type(sid) is not int or sid < 0 or len(blob) % _HASH_BYTES:
+            raise ValueError("bad record")
+        if log and "src" in rec:
+            name = rec["src"]
+            if sid != len(self._sources) or not isinstance(name, str) or not name or name in self._source_ids:
+                raise ValueError("bad source")
+            self._sid(name)
+        if sid >= len(self._sources):
+            raise _UnknownSource("unknown source")
+        self._add_hashes((h for (h,) in struct.iter_unpack(">Q", blob)), sid)
 
     @classmethod
     def _load(cls, path: str, key_path: str | None, salt: bytes | None) -> "TaintStore":
@@ -505,7 +536,7 @@ class TaintStore:
             if not isinstance(header, dict) or header.get("format") != FORMAT:
                 raise ValueError(f"{path}: not a mast.taint store")
             version = header.get("version")
-            if type(version) is not int or version not in (VERSION, _LEGACY_VERSION):
+            if type(version) is not int or version not in (VERSION, _LEGACY_VERSION, LOG_VERSION):
                 raise ValueError(f"{path}: unsupported version {version!r}")
             try:
                 if version == _LEGACY_VERSION:
@@ -540,29 +571,204 @@ class TaintStore:
                     raise ValueError(f"{path}: duplicate source {s!r}")
                 store._source_ids[s] = len(store._sources)
                 store._sources.append(s)
-            for lineno, line in enumerate(it, 2):
-                if not line.strip():
-                    continue
-                try:
-                    rec = json.loads(line)
-                    sid = rec["s"]
-                    blob = base64.b64decode(rec["h"], validate=True)
-                    if type(sid) is not int or not 0 <= sid < len(sources) or len(blob) % _HASH_BYTES:
-                        raise ValueError("bad record")
-                except (json.JSONDecodeError, KeyError, TypeError, ValueError) as e:
-                    raise ValueError(f"{path}:{lineno}: bad record: {e}") from None
-                store._add_hashes((h for (h,) in struct.iter_unpack(">Q", blob)), sid)
+            log = version == LOG_VERSION
+            line = next(it, "")
+            lineno = 1
+            while line:
+                lineno += 1
+                # a line without a break is the end, also when a writer has completed it meanwhile
+                after = next(it, "") if line.endswith("\n") else ""
+                if line.strip():
+                    try:
+                        store._load_record(line, log)
+                    except (json.JSONDecodeError, KeyError, TypeError, ValueError) as e:
+                        # the end of a session file may be cut (the gateway was killed, or is
+                        # writing it now): only that record is lost. Anywhere else it is corrupt
+                        if not (log and not after and (not line.endswith("\n") or isinstance(e, _UnknownSource))):
+                            raise ValueError(f"{path}:{lineno}: bad record: {e}") from None
+                line = after
         return store
 
 
-def _atomic_write(path: str, body) -> None:
-    """Write ``path`` through a 0600 temporary file in the same directory and ``os.replace``."""
+class _UnknownSource(ValueError):
+    """A record of a source the file has not named."""
+
+
+def _record(sid: int, hashes, name: str | None = None) -> str:
+    """One store line: hashes of source ``sid``; ``name`` when this line introduces the source."""
+    blob = array("Q", hashes)
+    if sys.byteorder == "little":
+        blob.byteswap()
+    rec: dict = {"s": sid, "h": base64.b64encode(blob.tobytes()).decode("ascii")}
+    if name is not None:
+        rec["src"] = name
+    return json.dumps(rec) + "\n"
+
+
+class TaintLog:
+    """Keeps the file of a growing store current at a cost that depends on what was added.
+
+    The first :meth:`flush` replaces whatever is at ``path`` with the whole store (atomic, 0600,
+    key beside it, as ``save`` does, but ``LOG_VERSION``). Every later one appends the records added
+    since, so what was flushed survives a SIGKILL of the process. The file is written whole again
+    only when it is no longer the one this log wrote (deleted, replaced, cut), and then in at most
+    about a tenth of the time (two sessions with one path replace each other's file).
+
+    ``with log.lock:`` around every change of the store and the ``flush`` after it. ``flush`` does
+    not raise: a failed write keeps its records, sets ``error`` and is repeated by a timer (also when
+    no further result comes) after RETRY_S, or 10 times the duration of the attempt if that is more.
+    """
+
+    RETRY_S = 2.0
+
+    def __init__(self, store: TaintStore, path: str, *, key_path: str | None = None,
+                 clock=time.monotonic):
+        self.store = store
+        self.path = path
+        self.key_path = key_path if key_path is not None else store.default_key_path(path)
+        self.lock = threading.RLock()
+        self.error: Exception | None = None   # of the last attempt; None: the file is complete
+        self.bytes_written = 0                # into the store file (tests, measurements)
+        self._clock = clock
+        self._fd = -1
+        self._size = 0        # of the file after the last complete write
+        self._named = 0       # sources the file knows
+        self._not_before = 0.0    # no attempt before this after a failed one
+        self._rewrite_at = 0.0    # no whole write before this after an earlier one
+        self._timer: threading.Timer | None = None
+        self._closed = False
+        store._journal = {}
+
+    def flush(self, *, now: bool = False) -> None:
+        """Write what is not in the file yet; ``now``: also while a failed write waits for its retry."""
+        with self.lock:
+            if self._closed or (self.error is not None and not now and self._clock() < self._not_before):
+                return
+            t0 = self._clock()
+            try:
+                if self._is_mine():
+                    self._append()
+                elif not now and t0 < self._rewrite_at:
+                    self._retry_in(self._rewrite_at - t0)
+                    return
+                else:
+                    self._rewrite()
+                    self._rewrite_at = self._clock() + self._pause(t0)
+                self.error = None
+            except Exception as e:  # noqa: BLE001 - reported through ``error``, tried again
+                self.error = e
+                wait = self._pause(t0)
+                self._not_before = self._clock() + wait
+                self._retry_in(wait)
+
+    def close(self) -> None:
+        """Last flush, then let go of the file. Short: what earlier flushes wrote is not touched,
+        unless the file or its key is gone or no longer this log's: then it is written again."""
+        with self.lock:
+            if self._closed:
+                return
+            if (self.error is not None or self.store._journal or self._named < len(self.store._sources)
+                    or (self._fd >= 0 and not self._intact())):
+                self.flush(now=True)
+            self._closed = True
+            if self._timer is not None:
+                self._timer.cancel()
+            self._drop_file()
+            self.store._journal = None
+
+    def _pause(self, t0: float) -> float:
+        return max(self.RETRY_S, 10 * (self._clock() - t0))
+
+    def _retry_in(self, wait: float) -> None:
+        if self._timer is not None:
+            self._timer.cancel()
+        self._timer = threading.Timer(wait, self.flush, kwargs={"now": True})
+        self._timer.daemon = True   # never holds up the end of the process
+        with contextlib.suppress(RuntimeError):   # no thread to be had: the next result or the close
+            self._timer.start()
+
+    def _drop_file(self) -> None:
+        if self._fd >= 0:
+            fd, self._fd = self._fd, -1
+            with contextlib.suppress(OSError):
+                os.close(fd)
+
+    def _is_mine(self) -> bool:
+        if self._fd < 0:
+            return False
+        have = os.fstat(self._fd)   # the open descriptor keeps the inode number from being reused
+        try:
+            there = os.lstat(self.path)
+        except FileNotFoundError:
+            return False
+        return os.path.samestat(have, there) and have.st_size == self._size
+
+    def _intact(self) -> bool:
+        try:
+            return self._is_mine() and self.store._has_key(self.key_path)
+        except OSError:
+            return False   # the flush that follows meets and reports it
+
+    def _append(self) -> None:
+        store = self.store
+        journal = store._journal
+        names = store._sources
+        lines: list[str] = []
+        for sid in sorted(journal.keys() | range(self._named, len(names))):
+            hs = journal.get(sid, ())
+            name = names[sid] if sid >= self._named else None   # a source without hashes is named too
+            for c in range(0, len(hs) or 1, _CHUNK):
+                part = hs[c:c + _CHUNK]
+                if len(part) or name is not None:
+                    lines.append(_record(sid, part, name))
+                name = None
+        data = memoryview("".join(lines).encode("ascii"))
+        store._write_key(self.key_path)
+        if stat.S_IMODE(os.fstat(self._fd).st_mode) != 0o600:
+            with contextlib.suppress(OSError):
+                os.fchmod(self._fd, 0o600)
+        try:
+            done = 0
+            while done < len(data):
+                n = os.pwrite(self._fd, data[done:], self._size + done)
+                done += n
+                self.bytes_written += n
+        except BaseException:
+            os.ftruncate(self._fd, self._size)   # no half record in the middle (if this fails too: _is_mine)
+            raise
+        self._size += len(data)
+        self._named = len(names)
+        store._journal = {}
+
+    def _rewrite(self) -> None:
+        store = self.store
+        self._drop_file()
+        make_private_dirs(Path(self.path).absolute().parent)
+        store._write_key(self.key_path)
+        self._fd = _atomic_write(self.path, lambda f: store._write_whole(f, LOG_VERSION), keep=True)
+        self._size = os.fstat(self._fd).st_size
+        self.bytes_written += self._size
+        self._named = len(store._sources)
+        store._journal = {}
+
+
+def _atomic_write(path: str, body, keep: bool = False) -> int:
+    """Write ``path`` through a 0600 temporary file in the same directory and ``os.replace``.
+    ``keep``: return a descriptor of the new file, at its end (else -1)."""
     d = os.path.dirname(os.path.abspath(path))
     fd, tmp = tempfile.mkstemp(prefix=".taint-", dir=d)
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             body(f)
-        os.replace(tmp, path)
+            f.flush()
+            kept = os.dup(fd) if keep else -1
+        try:
+            os.replace(tmp, path)
+        except BaseException:
+            if keep:
+                os.close(kept)
+            raise
+        return kept
     except BaseException:
         try:
             os.unlink(tmp)

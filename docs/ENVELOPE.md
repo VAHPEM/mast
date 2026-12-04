@@ -47,7 +47,10 @@ or "analysis complete" is visibly sample content.
 Trusted notes Mast may add (each one line, starting with `[mast] `):
 
 - `[mast] eol=crlf`: the shown text used CRLF for every line break (see below);
-- `[mast] note indicators=unavailable: ...` (once per session), `[mast] note indicators scan_failed:<Type>`;
+- `[mast] note indicators=unavailable: ...` (once per session), `[mast] note indicators scan_failed:<Type>`,
+  `scan_timeout (...)` (the scanner used up the result's cap) or `scan_queue (...)` (the result waited too long behind
+  other results' scans); `[mast] note semantic ...` has the same reasons; for `scan_queue` and
+  `scan_failed` its words are only `(unscanned part treated as high)`. The unscanned part is a `high` finding each time;
 - `[mast] budget <cap>=<value> reached: shown a-b of n chars`;
 - `[mast] quarantine handles=H3,H4 expand_with=mast_expand` (or `expand=disabled
   (budgets.expansions=0)` when the policy allows no expansion), `[mast] remainder handle=H5 chars=n`;

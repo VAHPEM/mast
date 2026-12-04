@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import contextlib
 import datetime as _dt
+import errno
 import json
 import re
 import secrets
@@ -21,11 +22,11 @@ from typing import Any, Awaitable, Callable
 import anyio
 
 from mast import envelope as E
-from mast.audit import AuditLog, args_sha256, make_private_dirs
+from mast.audit import AuditLog, args_sha256
 from mast.gateway.gate import CallContext, Decision, load_gate, run_check
 from mast.gateway.handles import HandleStore
 from mast.gateway import semantic_layer as SL
-from mast.gateway.indicators_hook import IndicatorsHook, max_chars_gap, unscanned
+from mast.gateway.indicators_hook import IndicatorsHook, ScanBudget, max_chars_gap, unscanned
 from mast.gateway.window import WINDOW_ITEM_CHARS, RecentWindow, map_findings, map_semantic, plan_semantic
 from mast.gateway.pins import PinError, PinStore
 from mast.gateway.redact import marker as redact_marker
@@ -176,6 +177,8 @@ class Gateway:
                 self.taint = TaintStore()
                 self.taint_path = str(Path(tp).expanduser())
         self._taint_lock = anyio.Lock()
+        self._taint_log: Any = None             # mast.taint.store.TaintLog, made with the first result
+        self._taint_causes: set[str] = set()    # causes of failed saves already audited
         self._client_session: Any = None        # last downstream session seen (list_changed)
         self.tools_changed_listeners: list[Callable[[], Awaitable[None]]] = []
 
@@ -656,7 +659,8 @@ class Gateway:
                                                                SL.SemanticResult | None]]:
         """Scan every text item of one result out of process: the indicators and the semantic
         layer at the same time, in their own workers, each under one time cap for the whole
-        result (a result of many items cannot multiply it). Per item: (findings, indicators
+        result (a result of many items cannot multiply it; waiting for other results' scans is
+        not charged to it, ``ScanBudget``). Per item: (findings, indicators
         error, semantic result); the findings include the semantic quarantine-level ones."""
         # joins with the session's recent untrusted text (a request split across results,
         # mast/gateway/window.py): planned before the scans, each layer scans them
@@ -682,11 +686,11 @@ class Gateway:
         return out
 
     async def _scan_joined(self, hook: Any, t: str, plan: Any, found: list[E.FindingView],
-                           err: str | None, deadline: float) -> tuple[list[E.FindingView], str | None]:
+                           err: str | None, budget: ScanBudget) -> tuple[list[E.FindingView], str | None]:
         """One more scan of the item's joins with the window under the same cap, fail closed."""
         if plan is None or any(f.family == "unscanned" and f.offset == 0 for f in found):
             return found, err   # nothing to join, or the item's start is already reported unscanned
-        jf, jerr = await hook.scan_async(plan.text, deadline - time.monotonic())
+        jf, jerr = await hook.scan_async(plan.text, budget.left())
         if jerr:
             extra, _ = unscanned(0, min(len(t), WINDOW_ITEM_CHARS), jerr)
             err = err or jerr
@@ -701,11 +705,11 @@ class Gateway:
         # (re)start the worker first: a start after an earlier timeout (rule compile, seconds)
         # must not eat this result's cap, else its join scan fails closed on benign text
         await self.indicators.start()
-        deadline = time.monotonic() + self.indicators.scan_timeout
+        budget = ScanBudget(self.indicators.scan_timeout)
         for i, t in enumerate(texts):
-            found, err = await self.indicators.scan_async(t, deadline - time.monotonic())
+            found, err = await self.indicators.scan_async(t, budget.left())
             if self.indicators.available and t:
-                found, err = await self._scan_joined(self.indicators, t, plans[i], found, err, deadline)
+                found, err = await self._scan_joined(self.indicators, t, plans[i], found, err, budget)
                 found, gerr = max_chars_gap(found, len(t), self.indicators.max_scan_chars)   # P5
                 err = err or gerr
             out[i] = (found, err)
@@ -714,7 +718,7 @@ class Gateway:
                              out: list[SL.SemanticResult | None]) -> None:
         hook, cfg = self.semantic, self.policy.semantic
         await hook.start()   # a worker (re)start is not charged to the cap, as for the indicators
-        deadline = time.monotonic() + hook.scan_timeout
+        budget = ScanBudget(hook.scan_timeout)
         for i, t in enumerate(texts):
             if not t:
                 out[i] = SL.SemanticResult()
@@ -723,11 +727,11 @@ class Gateway:
             if not hook.available:
                 found, err = SL.unavailable(len(t))   # fail closed: a broken install
             else:
-                found, err = await hook.scan_async(t, deadline - time.monotonic())
+                found, err = await hook.scan_async(t, budget.left())
                 plan = plans[i]
                 if plan is not None and not any(f.family == "unscanned" and f.offset == 0 for f in found):
                     # joins with the session's earlier results (pol-rev8 F1, F6), same cap
-                    jf, jerr = await hook.scan_async(plan.text, deadline - time.monotonic())
+                    jf, jerr = await hook.scan_async(plan.text, budget.left())
                     if jerr:
                         extra, _ = unscanned(0, min(len(t), WINDOW_ITEM_CHARS), jerr)
                         err = err or jerr
@@ -920,7 +924,7 @@ class Gateway:
 
     async def _taint_add(self, text: str, source: str, call_id: str) -> None:
         """Fingerprint one whole untrusted result (all its items together, so a payload
-        split across items or strings is one text) and save the store next to the audit log.
+        split across items or strings is one text) and append what is new to the store's file.
         Runs in a worker thread, one at a time; a failure is audited, never fatal."""
         if self.taint is None:
             return
@@ -931,7 +935,12 @@ class Gateway:
             self._seam = SeamJoiner()   # blob pieces across results (this session only)
         seam = self._seam
 
-        def work() -> None:
+        if path and self._taint_log is None:
+            from mast.taint.store import TaintLog
+            self._taint_log = TaintLog(store, path)
+        log = self._taint_log
+
+        def add() -> None:
             store.add(text, source=source)
             # pieces cut across results (session-local state, mast/taint/store.py SeamJoiner):
             # an encoded blob's pieces joined and decoded, short plain pieces paired
@@ -941,14 +950,43 @@ class Gateway:
             seam.remember(text)
             if pairs:
                 store.add(pairs, source=source + "+pairs")
-            if path:
-                make_private_dirs(Path(path).parent)
-                store.save(path)
+
+        def work() -> None:
+            if log is None:
+                return add()
+            with log.lock:
+                try:
+                    add()
+                finally:
+                    log.flush()
         try:
             async with self._taint_lock:
                 await anyio.to_thread.run_sync(work)
         except Exception as e:  # noqa: BLE001
             self.audit.write("note", call=call_id, note=f"taint store update failed: {type(e).__name__}")
+        self._taint_save_note(call_id)
+
+    def _taint_save_note(self, call_id: str | None) -> None:
+        """Audit a failed save of the taint store once per cause (the log keeps trying)."""
+        e = self._taint_log.error if self._taint_log is not None else None
+        if e is None:
+            return
+        code = errno.errorcode.get(getattr(e, "errno", None) or 0, "")
+        cause = f"{type(e).__name__} {code}".strip()
+        if cause not in self._taint_causes:
+            self._taint_causes.add(cause)
+            self.audit.write("note", call=call_id, note=f"taint store save failed: {cause}; trying again")
+
+    def close_taint(self) -> Exception | None:
+        """The last save of the session; returns what went wrong with it (audited)."""
+        log = self._taint_log
+        if log is None:
+            return None
+        log.close()
+        if log.error is not None:
+            self.audit.write("note", note="taint store incomplete at the end of the session: "
+                                          f"{type(log.error).__name__}")
+        return log.error
 
     def _media(self, entry: ToolEntry, call_id: str, val: dict[str, Any], media_left: list[int],
                drops: dict[tuple[str, str], int]) -> list[dict[str, Any]]:
@@ -1253,6 +1291,7 @@ class Gateway:
         # fail closed (pol-rev1 F4): the hook reported the unscanned part as one high finding
         # of family "unscanned"; in quarantine mode its lines are behind handles
         extra = {"scan_timeout": f" (scan exceeded {self.indicators.scan_timeout:g}s: unscanned part treated as high)",
+                 "scan_queue": " (waited too long behind other results' scans: unscanned part treated as high)",
                  "max_chars": f" (text past max_scan_chars={self.indicators.max_scan_chars} not scanned: "
                               "treated as high)"}.get(err, " (unscanned part treated as high)")
         return f"[mast] note indicators {E.header_value(err)}{extra}"

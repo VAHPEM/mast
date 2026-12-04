@@ -40,6 +40,18 @@ the audit log; such changes are listed under **Changed**).
 
 ### Changed
 
+- The session's taint store is no longer written whole after every result; new hashes are appended. The cost per call does
+  not grow with the session any more (1200 small results: 107 ms CPU per call at the end before, 2 ms now), a killed `mast serve` loses no
+  delivered result and the close has nothing to write, as long as no write failed and nobody removed or replaced the file (then the
+  store is written whole again, at the latest by the close). **The session file has a new format version (3)**: older versions of Mast do not read it;
+  `TaintStore.save` and `mast taint add` still write version 2. A failed save is audited once per cause and tried again
+  (`docs/TAINT.md` "Persistence and privacy", `docs/research/long-sessions.md`).
+- `scan_timeout_ms` (indicators and semantic) counts the scan worker's time on a result, no longer its wait behind other results:
+  of 64 results of 100k characters at once 63 were reported unscanned, now none. The wait has its own limit of 30 s (or
+  4 caps), which fails closed with the new reason `scan_queue` and the finding `MAST-SCAN-QUEUE`.
+  A result whose text crashes the worker gets one new worker; after a second crash everything left of it is reported
+  unscanned with the reason of the crash.
+- The semantic scan of the joins with earlier results uses about half the CPU, with identical scores and findings.
 - Indicators: the scanner starts about three to five times faster (a fresh process, import and first scan; macOS
   arm64, Python 3.12), with the same findings and `rules_version()`. While the rules are built, `re` computes each
   distinct character class once (CPython 3.11 to 3.14; elsewhere the normal, slower compile), and bucket re-checks

@@ -96,6 +96,9 @@ use ids up to `MAST-AIE-806` today, in hundreds-blocks per family; 900 is the ne
 - Per window at most 384 normalised characters (NFKC stops after 512), hence at most
   `sum(384 - n + 3 for n in 3,4,5) + 2 * 384 = 1908` features.
 - At most 64 findings per call by default (`max_findings`).
+- Windows that share text (the gateway's joins) share work: sums are copied where the normalised
+  strings are equal and the scores of recent raw windows are remembered, both bounded
+  (`mast/semantic/_reuse.py`, `docs/research/semantic-joins.md`). Scores are the same bit for bit.
 - Weights load lazily on first use and are checked against `MODEL_SHA256`.
 
 ## Data (provenance per split)
@@ -286,6 +289,12 @@ running), both versions back to back on the same machine:
 The span scoring costs 7-13 % on short lines and 35 % on long lines. On an idle machine 2026.11.1
 measured 2.90 / 3.64 / 1.50 MB/s, so expect roughly 2.7 / 3.2 / 1.0 MB/s idle. Hostile Unicode:
 U+FDFA and a single Cyrillic word scan at 2.0x and 0.5x the time of ASCII prose (demo F5).
+
+Measured again 2026-12-04 (load average about 4-6) after the join-scan work
+(`docs/research/semantic-joins.md`), commit a488d4d against it: man page lines 2.68 -> 3.34 MB/s, dyld strings
+3.10 -> 5.40, 10 k-character lines 1.07 -> 1.25. The gain on these inputs comes from remembered scores of repeated
+lines: with that cache off the three read 2.62, 3.06 and 1.08, so expect no gain on text that does not repeat.
+The table above is the older measurement.
 
 ## Determinism
 

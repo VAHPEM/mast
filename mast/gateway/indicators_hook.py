@@ -6,6 +6,7 @@ deterministic guarantee and reports the gap once as a trusted note.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import importlib
 import json
 import os
@@ -81,7 +82,7 @@ def unscanned(a: int, z: int, err: str) -> tuple[list[FindingView], str]:
     """Fail closed (pol-rev1 F4): the part ``[a, z)`` that a timed-out or failed scan left
     unscanned is reported as one ``high`` finding, so quarantine mode puts its lines behind
     handles (``mast_expand`` rescans them) and the header says so."""
-    rid = "MAST-SCAN-TIMEOUT" if err == "scan_timeout" else "MAST-SCAN-FAILED"
+    rid = {"scan_timeout": "MAST-SCAN-TIMEOUT", "scan_queue": "MAST-SCAN-QUEUE"}.get(err, "MAST-SCAN-FAILED")
     return [FindingView(rule_id=rid, family=UNSCANNED_FAMILY, offset=a, length=max(1, z - a),
                         severity="high")], err
 
@@ -142,6 +143,82 @@ def _merge(full: list[FindingView], extra: list[FindingView], from_offset: int, 
     return (full + more)[:cap]
 
 
+class ScanBudget:
+    """What one result may still use of one scanner. Two clocks: ``cap``, charged with the time the
+    worker has a request of this result, and ``waited``, the time its requests stood behind those of
+    other results. A worker (re)start is charged to neither, but a result cannot use that: after a
+    crash of its own it gets ``MAX_RESTARTS`` more workers, then everything left of it fails with the
+    reason of the crash; and the starts it waits for are free only up to a total (``stood``).
+
+    :meth:`left` is the timeout for the next ``scan_async`` of the result: a float (seconds), so a
+    hook that scans in process, without a queue, can treat it as a plain cap; for such a hook, which
+    charges nothing, the time simply runs from the first scan."""
+
+    def __init__(self, cap: float):
+        self.cap = cap
+        self.waited = 0.0
+        self.stood = 0.0      # seconds spent on worker starts, its own and those of others
+        self.crashes = 0      # workers lost to a request of this result (a timeout uses up the cap instead)
+        self.crash = ""       # the reason of the last one
+        self._used: float | None = None   # None: no worker has charged anything
+        self._began = time.monotonic()
+
+    def left(self) -> "_Left":
+        used = time.monotonic() - self._began if self._used is None else self._used
+        out = _Left(self.cap - used)
+        out.budget = self
+        return out
+
+    def charge(self, seconds: float) -> None:
+        self._used = (self._used or 0.0) + seconds
+
+    def worker_left(self) -> float:
+        return self.cap - (self._used or 0.0)
+
+    def crashed(self, err: str) -> str:
+        self.crashes += 1
+        self.crash = err
+        return err
+
+
+class _Left(float):
+    budget: ScanBudget
+
+
+class _Wait:
+    """One request's wait for the worker: a cancel scope whose clock stands still during starts,
+    for ``free`` seconds in total (others may crash one worker after the other)."""
+
+    def __init__(self, limit: float, free: float):
+        self.scope = anyio.CancelScope()
+        self.spent = 0.0
+        self.stood = 0.0
+        self._limit = limit
+        self._free = max(0.0, free)
+        self._since = anyio.current_time()
+        self._still = False
+
+    def _settle(self) -> float:
+        now = anyio.current_time()
+        took, self._since = now - self._since, now
+        if self._still:
+            free = min(took, self._free - self.stood)
+            self.stood += free
+            took -= free
+        self.spent += took
+        return now
+
+    def run(self) -> None:
+        now = self._settle()
+        self._still = False
+        self.scope.deadline = now + self._limit - self.spent
+
+    def pause(self) -> None:
+        now = self._settle()
+        self._still = True
+        self.scope.deadline = now + self._limit - self.spent + self._free - self.stood
+
+
 class IndicatorsHook:
     # Includes the rule compile (warm-up: a few seconds idle, over a minute measured on a loaded
     # 10-core host). `mast serve` does not hold tools/list for it; only calls wait. One total for
@@ -149,6 +226,12 @@ class IndicatorsHook:
     WORKER_START_TIMEOUT = 180.0
     MAX_START_FAILURES = 3
     MAX_REPLY_BYTES = 1 << 20
+    # How long one result's requests may wait, in total, behind those of other results (seconds of
+    # worker time, or 4 caps if that is more): numbers in docs/research/long-sessions.md.
+    MAX_WAIT = 30.0
+    # Worker starts a result still gets after a crash caused by one of its own requests. One crash
+    # may be chance (the host killed the worker); the second one ends the result's scans.
+    MAX_RESTARTS = 1
 
     def __init__(self, module: str = "mast.indicators", max_findings: int = 64,
                  max_scan_chars: int = 1_000_000, scan_timeout: float = 2.0,
@@ -168,6 +251,9 @@ class IndicatorsHook:
         self._starting: asyncio.Task[None] | None = None   # the one start every caller waits for
         self._reader: BufferedByteReceiveStream | None = None
         self._lock: anyio.Lock | None = None
+        self._waits: set[_Wait] = set()   # requests waiting for the lock
+        self._starts = 0                  # worker starts running now (0 or 1)
+        self._last: ScanBudget | None = None   # whose request the worker had last
         self.worker_cmd = [sys.executable, "-m", "mast.gateway.scan_worker"]
         self._start_failures = 0
         self._start_spent = 0.0   # seconds failed starts took since the last good one
@@ -224,24 +310,29 @@ class IndicatorsHook:
         and last EDGE_CHARS first (a payload at either end is always seen), then the whole
         text (its first ``max_scan_chars``). Fail closed: when a pass times out or fails, the
         part left unscanned gets one ``high`` finding of family ``unscanned`` (see
-        :func:`unscanned`) and the error is returned (``scan_timeout`` / ``scan_failed:...``)."""
+        :func:`unscanned`) and the error is returned (``scan_timeout`` / ``scan_queue`` /
+        ``scan_failed:...``).
+
+        The cap (``timeout``: seconds, or :meth:`ScanBudget.left` to share one cap among the scans
+        of a result) counts only the time the worker has the request. Waiting for other requests
+        has its own limit (:data:`MAX_WAIT`), reported as ``scan_queue``."""
         if self._scan is None:
             return [], self.error
         if not text:
             return [], None
-        cap = self.scan_timeout if timeout is None else timeout
         if timeout is None:
             await self.start()   # a worker (re)start is not charged to the cap (own WORKER_START_TIMEOUT)
+            timeout = self.scan_timeout
+        budget = timeout.budget if isinstance(timeout, _Left) else ScanBudget(timeout)
         n = len(text)
-        deadline = time.monotonic() + cap
         edge: list[FindingView] | None = None
         joined = edge_text(text)
         if joined is not None:
-            got, err = await self._request(joined, cap)
+            got, err = await self._request(joined, budget)
             if err:
                 return unscanned(0, n, err)
             edge = edge_findings(got, n)
-        got, err = await self._request(text[: self.max_scan_chars], deadline - time.monotonic())
+        got, err = await self._request(text[: self.max_scan_chars], budget)
         if err:
             return partial(edge, n, err, self.max_findings)
         if edge is not None and n > self.max_scan_chars:
@@ -249,51 +340,100 @@ class IndicatorsHook:
         got.sort(key=lambda f: (f.offset, f.length, f.rule_id))
         return got, None
 
-    async def _request(self, part: str, cap: float) -> tuple[list[FindingView], str | None]:
-        """One scan in the worker under ``cap`` seconds: (findings, None) or ([], error)."""
-        if cap <= 0:
-            return [], "scan_timeout"
+    async def _turn(self, budget: ScanBudget) -> bool:
+        """Take the lock (first come, first served); False: the result has waited long enough."""
         if self._lock is None:
             self._lock = anyio.Lock()
-        async with self._lock:
-            if self._given_up():
-                return [], "scan_failed:worker_unavailable"
+        try:
+            self._lock.acquire_nowait()
+            return True
+        except anyio.WouldBlock:
+            pass
+        left = max(self.MAX_WAIT, 4 * self.scan_timeout) - budget.waited
+        if left <= 0:
+            return False
+        wait = _Wait(left, self.WORKER_START_TIMEOUT - budget.stood)
+        got = False
+        if self._starts:
+            wait.pause()
+        else:
+            wait.run()
+        self._waits.add(wait)
+        try:
+            with wait.scope:
+                await self._lock.acquire()
+                got = True
+        finally:
+            self._waits.discard(wait)
+            wait.pause()
+            budget.waited += wait.spent
+            budget.stood += wait.stood
+        return got
+
+    async def _request(self, part: str, budget: ScanBudget) -> tuple[list[FindingView], str | None]:
+        """One scan in the worker under what is left of ``budget``: (findings, None) or ([], error)."""
+        if budget.worker_left() <= 0:
+            return [], "scan_timeout"
+        if not await self._turn(budget):
+            return [], "scan_queue"   # the worker is busy with others, not stuck: leave it alone
+        try:
+            return await self._exchange(part, budget)
+        finally:
+            self._lock.release()
+
+    async def _exchange(self, part: str, budget: ScanBudget) -> tuple[list[FindingView], str | None]:
+        """Send one request and read its reply (the caller holds the lock)."""
+        self._blame_exit()
+        if budget.crashes > self.MAX_RESTARTS:
+            return [], budget.crash
+        if self._given_up():
+            return [], "scan_failed:worker_unavailable"
+        if not self._ready():
+            if budget.stood >= self.WORKER_START_TIMEOUT:
+                return [], "scan_queue"   # others crash one worker after the other
+            began = time.monotonic()
             try:
-                await self._ensure_worker()
+                await self._ensure_worker()   # not charged to the cap
             except Exception as e:  # noqa: BLE001
                 return [], f"scan_failed:worker_{type(e).__name__}"
-            self._seq += 1
-            rid = self._seq
-            try:
-                with anyio.fail_after(cap):
-                    await self._proc.stdin.send(
-                        json.dumps({"id": rid, "text": part}, ensure_ascii=True).encode() + b"\n")
-                    line = await self._reader.receive_until(b"\n", self.MAX_REPLY_BYTES)
-            except TimeoutError:
-                await self._kill()
-                return [], "scan_timeout"
-            except Exception as e:  # noqa: BLE001 - worker crashed or replied garbage
-                await self._kill()
-                return [], f"scan_failed:worker_{type(e).__name__}"
-            except BaseException:
-                # Cancelled mid-scan: the worker still owes a reply that the next scan would
-                # read as its own. Replace the worker.
-                await self._kill()
-                raise
-            try:
-                reply = json.loads(line)
-                if not isinstance(reply, dict):
-                    raise TypeError("reply is not an object")
-            except Exception as e:  # noqa: BLE001
-                await self._kill()
-                return [], f"scan_failed:reply_{type(e).__name__}"
-            # Only this request's reply counts: anything else (a late ready line, the reply to
-            # an earlier request) means the stream is out of step. Fail closed, replace the worker.
-            rid_got = reply.get("id")
-            if (type(rid_got) is not int or rid_got != rid
-                    or not isinstance(reply.get("findings"), list)):
-                await self._kill()
-                return [], "scan_failed:reply_desync"
+            finally:
+                budget.stood += time.monotonic() - began
+        self._last = budget
+        self._seq += 1
+        rid = self._seq
+        began = time.monotonic()
+        try:
+            with anyio.fail_after(budget.worker_left()):
+                await self._proc.stdin.send(
+                    json.dumps({"id": rid, "text": part}, ensure_ascii=True).encode() + b"\n")
+                line = await self._reader.receive_until(b"\n", self.MAX_REPLY_BYTES)
+        except TimeoutError:
+            await self._kill()
+            return [], "scan_timeout"
+        except Exception as e:  # noqa: BLE001 - worker crashed or replied garbage
+            await self._kill()
+            return [], budget.crashed(f"scan_failed:worker_{type(e).__name__}")
+        except BaseException:
+            # Cancelled mid-scan: the worker still owes a reply that the next scan would
+            # read as its own. Replace the worker.
+            await self._kill()
+            raise
+        finally:
+            budget.charge(time.monotonic() - began)
+        try:
+            reply = json.loads(line)
+            if not isinstance(reply, dict):
+                raise TypeError("reply is not an object")
+        except Exception as e:  # noqa: BLE001
+            await self._kill()
+            return [], budget.crashed(f"scan_failed:reply_{type(e).__name__}")
+        # Only this request's reply counts: anything else (a late ready line, the reply to
+        # an earlier request) means the stream is out of step. Fail closed, replace the worker.
+        rid_got = reply.get("id")
+        if (type(rid_got) is not int or rid_got != rid
+                or not isinstance(reply.get("findings"), list)):
+            await self._kill()
+            return [], budget.crashed("scan_failed:reply_desync")
         try:
             out = [self._finding(x) for x in reply["findings"][: self.max_findings]]
             err = reply.get("error")
@@ -313,13 +453,20 @@ class IndicatorsHook:
 
     async def start(self) -> None:
         """Wait until the worker is ready, starting it if need be (best effort; scans retry).
-        Returns at once when it is running or has been given up."""
+        Returns at once when it is running or has been given up, and when a request that stands
+        before the caller will start it (this call must not wait behind scans without a limit)."""
         if self._scan is None:
             return
-        if self._pending_start() is None and self._proc is not None and self._proc.returncode is None:
-            return   # ready: do not queue behind a running scan
+        if self._ready():
+            return   # do not queue behind a running scan
         if self._lock is None:
             self._lock = anyio.Lock()
+        if self._lock.locked():
+            task = self._pending_start()
+            if task is not None:
+                with contextlib.suppress(Exception):   # its starter counts the failure
+                    await asyncio.shield(task)
+            return
         async with self._lock:
             if self._given_up():
                 return   # given up: scans report scan_failed:worker_unavailable
@@ -327,6 +474,17 @@ class IndicatorsHook:
                 await self._ensure_worker()
             except Exception:  # noqa: BLE001 - the failed start has killed its worker
                 pass
+
+    def _ready(self) -> bool:
+        # a worker whose start is pending has a process, but is not ready
+        return self._pending_start() is None and self._proc is not None and self._proc.returncode is None
+
+    def _blame_exit(self) -> None:
+        """A worker that died after its reply counts as a crash of the result it served last,
+        whoever finds it."""
+        if self._last is not None and self._proc is not None and self._proc.returncode is not None:
+            self._last.crashed("scan_failed:worker_exited")
+            self._last = None
 
     def _given_up(self) -> bool:
         if self._proc is not None and self._proc.returncode is None:
@@ -362,6 +520,19 @@ class IndicatorsHook:
         await asyncio.shield(task)
 
     async def _start_worker(self) -> None:
+        self._starts += 1   # nobody's wait for the worker runs meanwhile
+        for w in self._waits:
+            w.pause()
+        try:
+            await self._start_worker_now()
+        finally:
+            self._starts -= 1
+            if not self._starts:
+                for w in self._waits:
+                    w.run()
+
+    async def _start_worker_now(self) -> None:
+        self._blame_exit()
         if self._proc is not None:
             await self._kill()
         began = anyio.current_time()
