@@ -19,6 +19,13 @@ the audit log; such changes are listed under **Changed**).
 
 ### Security
 
+- Gateway: new `[budgets] max_argument_bytes` (default 4000000 UTF-8 bytes of the arguments' JSON, cannot be switched
+  off). A larger tool call is refused before anything else is done with it
+  (a honeytool call still trips). **A call that was forwarded before may now
+  be refused**; raise the key if an upstream needs larger arguments.
+- Gateway: one call can no longer hold up the others through the canary search of very many strings (such a call is
+  now refused) or through a huge tool name (over 1024 characters: refused). A single large string can still take
+  seconds (`docs/TRIPWIRES.md`).
 - Gateway: the `outputSchema` of a trusted tool reached the agent as the upstream wrote it, not scanned by the
   indicators, not escaped and not capped. It is now scanned with the rest of the tool's metadata, and shown
   only if escaping and capping it change nothing but annotations (clients validate results against it);
@@ -33,6 +40,15 @@ the audit log; such changes are listed under **Changed**).
 
 ### Changed
 
+- Indicators: the scanner starts about three to five times faster (a fresh process, import and first scan; macOS
+  arm64, Python 3.12), with the same findings and `rules_version()`. While the rules are built, `re` computes each
+  distinct character class once (CPython 3.11 to 3.14; elsewhere the normal, slower compile), and bucket re-checks
+  share their patterns. See `docs/research/scanner-start.md`.
+- Gateway: building the confirmation question for huge arguments (over 256000 characters of JSON) no longer escapes
+  the whole of every value, which for 20 MB took about 3 s in which other calls waited. Such a question always says
+  `[SHORTENED]`, and `…(N chars)` counts the value's JSON (`docs/POLICY.md` "Confirmation message"). The text for
+  smaller arguments is unchanged.
+- Gateway: the NaN / Infinity check of the arguments is faster for long lists (`docs/research/large-arguments.md`).
 - `tools/list` waits for the metadata scan until 15 s after the start of `mast serve`, not 5 s. On an idle ARM64 VM the
   first list took 4.7 to 5.0 s, so 3 of 8 starts withheld descriptions, and a client that ignores `list_changed` kept
   them withheld. If the scan takes longer, the list still comes with the unscanned text withheld.

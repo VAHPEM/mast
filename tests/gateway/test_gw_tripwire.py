@@ -11,10 +11,14 @@ import time
 
 import anyio
 import pytest
+from mcp import ClientSession, StdioServerParameters
+from mcp.client.stdio import get_default_environment, stdio_client
 
 from mast import envelope as E
 from mast.gateway.tripwire import HONEYTOOL_DESCRIPTION, Tripwires, compact
 from mast.policy import DEFAULT_HONEYTOOLS, PolicyError, Tripwire, parse_policy
+
+from tests.timescale import scaled
 
 from . import harness as H
 
@@ -214,6 +218,67 @@ def test_tripwire_session_canary_shapes_are_credential_like_and_unique():
     assert len(seen) == 300
     assert {s[:4] for s in seen if s[:4] in ("AKIA", "ghp_")} == {"AKIA", "ghp_"}
     assert any(len(s) == 40 and all(c in "0123456789abcdef" for c in s) for s in seen)
+
+
+def test_canary_split_across_calls_through_the_gateway(tmp_path):
+    # The gateway searched every call of a known tool twice, which pushed the first half out of
+    # the cross-call tail: both halves were forwarded.
+    async def main():
+        async with H.mast_session(_policy(tmp_path, f'[tripwire]\ncanaries = ["{CANARY}"]\n')) as s:
+            await H.tool_names(s)
+            first = await H.call(s, "echo", {"text": CANARY[:14]})
+            return first, await H.call(s, "echo", {"text": CANARY[14:]})
+
+    first, second = anyio.run(main)
+    assert "tripwire" not in "".join(H.texts(first))
+    said = "".join(H.texts(second))          # the compromise line comes first, then the trip
+    assert "[mast] tripwire call=c2" in said and "not forwarded" in said
+    assert [r["call"] for r in _events(tmp_path, "tripwire")] == ["c2"]
+    assert [r["call"] for r in _events(tmp_path, "call")] == ["c1"]
+
+
+@pytest.mark.parametrize("ready", [True, False], ids=["ready", "scanners_not_ready"])
+def test_canary_split_across_concurrent_calls(tmp_path, ready):
+    # Two calls in flight at once, with the scanners ready, and while the first half still waits
+    # for them: each half is searched on arrival, so the second one trips and is never forwarded.
+    policy = _policy(tmp_path, f'[tripwire]\ncanaries = ["{CANARY}"]\n'
+                               '[indicators]\nmodule = "tests.gateway.stub_indicators_gated"\n')
+    gate = tmp_path / "scanner-may-start"
+    if ready:
+        gate.touch()
+    params = StdioServerParameters(
+        command=sys.executable, args=["-m", "mast.cli", "serve", "--config", str(policy)], cwd=str(H.REPO),
+        env={**get_default_environment(), "MAST_TEST_SCAN_GATE": str(gate)})
+    results = {}
+
+    async def run():
+        with open(tmp_path / "mast-stderr.log", "w") as log:
+            async with stdio_client(params, errlog=log) as (r, w):
+                async with ClientSession(r, w) as s:
+                    await s.initialize()
+                    try:
+                        with anyio.fail_after(scaled(120)):
+                            await s.list_tools()
+
+                            async def half(key, text):
+                                results[key] = "".join(H.texts(await H.call(s, "echo", {"text": text})))
+
+                            async with anyio.create_task_group() as tg:
+                                tg.start_soon(half, "first", CANARY[:14])
+                                tg.start_soon(half, "second", CANARY[14:])
+                                if not ready:
+                                    while "second" not in results:      # trips without waiting
+                                        await anyio.sleep(0.05)
+                                    assert "first" not in results
+                                    gate.touch()
+                    finally:
+                        gate.touch()   # never leave the worker spinning
+
+    anyio.run(run)
+    assert "[mast] tripwire call=" not in results["first"]
+    assert "[mast] tripwire call=" in results["second"] and "not forwarded" in results["second"]
+    assert len(_events(tmp_path, "tripwire")) == 1
+    assert len(_events(tmp_path, "call")) == 1
 
 
 def test_tripwire_whole_canary_in_one_call_does_not_retrip_from_the_tail():

@@ -58,6 +58,8 @@ class Budgets:
     session_media: int = 200
     result_media_chars: int = 4_000_000
     session_media_chars: int = 40_000_000
+    # Largest tool call accepted from the agent: UTF-8 bytes of the JSON of its arguments.
+    max_argument_bytes: int = 4_000_000
 
 
 @dataclass(frozen=True)
@@ -377,7 +379,8 @@ def _budgets(raw: Any) -> Budgets:
 
 
 BUDGET_KEYS = ("session_chars", "result_chars", "expansions", "result_items", "result_media",
-               "session_media", "result_media_chars", "session_media_chars")
+               "session_media", "result_media_chars", "session_media_chars",
+               "max_argument_bytes")
 
 
 def parse_policy(data: dict[str, Any], source: str = "") -> Policy:

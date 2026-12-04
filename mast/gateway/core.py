@@ -8,7 +8,6 @@ from __future__ import annotations
 import contextlib
 import datetime as _dt
 import json
-import math
 import re
 import secrets
 import sys
@@ -32,13 +31,14 @@ from mast.gateway.pins import PinError, PinStore
 from mast.gateway.redact import marker as redact_marker
 from mast.gateway.relay import OVERSIZE_TAG
 from mast.gateway.redact import redact as redact_text
-from mast.gateway.tripwire import Trip, Tripwires, compromise_line
+from mast.gateway.tripwire import Canary, SearchTooCostly, Trip, Tripwires, compromise_line
 from mast.policy import (META_CHANNEL, TOOL_NAME_RE, Policy, Upstream, resolve_channel,
                          resolve_consequential)
 
 EXPAND_TOOL = "mast_expand"
 SEP = "__"
 MAX_HISTORY = 50
+MAX_NAME_CHARS = 1024  # no tool Mast exposes is near this; longer is refused unread
 ELICIT_TIMEOUT = 600.0
 CONFIRM_KEY = "mast_confirm"   # key of Mast's elicitation inside an InputRequiredResult
 MAX_PENDING_CONFIRMS = 32
@@ -429,7 +429,33 @@ class Gateway:
         sess = getattr(rctx, "_session", None)
         if sess is not None:
             self._client_session = sess
-        if name in self.tools and self.tripwires.find_canary(name, arguments) is None:
+        # Name and size first, before anything that costs in proportion to them and before any
+        # wait. A refused call is forwarded nowhere, so it is not searched either and the
+        # cross-call canary tail stays as the calls before left it. A honeytool call is never
+        # refused here: it trips, whatever its size (and is not searched when it is too large).
+        honeytool = self.tripwires.is_honeytool(name)
+        if len(name) > MAX_NAME_CHARS and not honeytool:
+            return self._annotate(self._refuse(
+                self._next_call_id(), None, f"tool name of {len(name)} characters over {MAX_NAME_CHARS}",
+                f"the tool name has {len(name)} characters, over the limit of {MAX_NAME_CHARS}, and "
+                "is no tool Mast knows (tool names are far shorter). The call was not forwarded."))
+        size = _argument_bytes(arguments)
+        oversize = size > self.policy.budgets.max_argument_bytes
+        if oversize and not honeytool:
+            return self._annotate(self._refuse_oversize(self._next_call_id(), name, size))
+        # Searched here only, once per call: each search extends the tail of earlier calls' values,
+        # so a second one would lose a canary split between the call before and this one.
+        canary = None
+        if not oversize:
+            try:
+                canary = self.tripwires.find_canary(name, arguments)
+            except SearchTooCostly:
+                if not honeytool:
+                    return self._annotate(self._refuse(
+                        self._next_call_id(), name, "canary search over its work limit",
+                        "searching the arguments for canary secrets would take too long (very many "
+                        "strings that look encoded). The call was not forwarded. Send fewer of them in one call."))
+        if name in self.tools and canary is None:
             # (a call carrying a canary is never forwarded: it trips at once)
             # Nothing is forwarded before the scanners are ready (or given up): a client that
             # times out waiting for the answer and retries must not run a side effect twice. A
@@ -437,8 +463,22 @@ class Gateway:
             # so pins and tripwires are those of the moment of forwarding.
             await self._scanners_ready()
         call_id = self._next_call_id()
-        res = await self._call(call_id, name, arguments, rctx)
+        res = await self._call(call_id, name, arguments, rctx, canary)
         return self._annotate(res)
+
+    def _refuse_oversize(self, call_id: str, name: str, size: int) -> dict[str, Any]:
+        limit = self.policy.budgets.max_argument_bytes
+        return self._refuse(call_id, name, f"arguments of {size} bytes over max_argument_bytes={limit}",
+                            f"the arguments are {size} bytes of JSON, over max_argument_bytes={limit}. "
+                            "The call was not forwarded. Send less in one call.")
+
+    def _refuse(self, call_id: str, name: str | None, note: str, why: str) -> dict[str, Any]:
+        """A call refused before it was looked at: nothing of its content in the answer or the log."""
+        entry = (self.tools.get(name) or self.hidden.get(name)) if name is not None else None
+        self.audit.write("note", call=call_id, upstream=entry.upstream if entry else None,
+                         tool=entry.tool if entry else None, note=f"call refused: {note}")
+        tool = f" tool={E.header_value(entry.qualified)}" if entry else ""
+        return trusted_text(f"[mast] call refused call={call_id}{tool}: {why}")
 
     async def _scanners_ready(self) -> None:
         async with anyio.create_task_group() as tg:
@@ -485,10 +525,10 @@ class Gateway:
             self.terminate.set()
         return trusted_text(msg)
 
-    async def _call(self, call_id: str, name: str, arguments: dict[str, Any], rctx: Any) -> dict[str, Any]:
+    async def _call(self, call_id: str, name: str, arguments: dict[str, Any], rctx: Any,
+                    canary: Canary | None) -> dict[str, Any]:
         t0 = time.monotonic()
         # Tripwires first: every call (any tool, Mast's own included), before the gate.
-        canary = self.tripwires.find_canary(name, arguments)
         if self.tripwires.is_honeytool(name):
             return self._trip("honeytool", name, call_id, name, arguments)
         if canary is not None:
@@ -1380,17 +1420,21 @@ class Gateway:
         return _approval(resp.get("action"), resp.get("content"), decision.reason, facts, waited)
 
 
+def _argument_bytes(arguments: Any) -> int:
+    """UTF-8 bytes of the arguments as compact JSON (the form ``args_sha256`` hashes; key order
+    does not change the length)."""
+    text = json.dumps(arguments, separators=(",", ":"), ensure_ascii=False, default=str)
+    return len(text) if text.isascii() else len(text.encode("utf-8", "surrogatepass"))
+
+
 def _has_non_finite(value: Any) -> bool:
-    """Whether a NaN or an infinity is anywhere in ``value`` (JSON data, any depth)."""
-    todo = [value]
-    while todo:
-        v = todo.pop()
-        if isinstance(v, float) and not math.isfinite(v):
-            return True
-        if isinstance(v, dict):
-            todo.extend(v.values())
-        elif isinstance(v, (list, tuple)):
-            todo.extend(v)
+    """Whether a NaN or an infinity is anywhere in ``value`` (JSON data, keys or values).
+
+    The C encoder looks for it: a walk in Python took 0.5 s for a list of three million items."""
+    try:
+        json.dumps(value, allow_nan=False, default=str)
+    except ValueError:
+        return True
     return False
 
 
@@ -1467,9 +1511,11 @@ def confirmation_message(ctx: CallContext, decision: Decision) -> str:
     hist = list(ctx.untrusted_history)
     shown = hist[-MAX_HISTORY_SHOWN:]
     a_json = json.dumps(ctx.arguments, ensure_ascii=False, sort_keys=True, default=str)
-    args = _display_arguments(ctx.arguments)
+    huge = len(a_json) > HUGE_JSON_CHARS
+    args = _display_arguments(ctx.arguments, huge)
     total = len(ctx.arguments)
     first, cut = _first_rows(args, total)
+    cut = cut or huge       # also when a count (of spaces) made a huge value short
     lines = [_question_line(ctx, cut)]
     lines.extend(ARGS_BAR + x for x in first)
     lines += [
@@ -1506,6 +1552,7 @@ KEY_CELLS = 20                              # a key longer than this is cut when
 MIN_SHARE = 32                              # an argument shown cut gets at least this much of lines 2-3
 MAX_ALL_CELLS = 8000                        # all arguments below the facts: cells, and arguments
 MAX_ALL_ARGS = 200
+HUGE_JSON_CHARS = 256_000                   # arguments with more JSON than this are "huge"
 _SPACES = re.compile(r" {4,}")
 
 
@@ -1584,21 +1631,51 @@ def _wrap(text: str) -> list[str]:
 
 
 def _escape_piles(text: str) -> str:
+    if text.isascii():                      # no mark is ASCII, and the class is slow to search
+        return text
     return _MARKS.sub(lambda m: "".join(f"\\u{{{ord(c):04X}}}" for c in m.group(0)), text)
 
 
+def _escape_display(text: str) -> str:
+    """JSON text, escaped for display. Long runs of spaces (which can push text onto what looks like
+    a new line in a wrapping dialog) become a count; piles of combining marks are escaped too."""
+    # Spaces first: no escape writes or removes one, and a huge run is then scanned only once.
+    return _escape_piles(E.escape_line(_SPACES.sub(lambda m: f"⟨{len(m.group(0))} spaces⟩", text)))
+
+
+def _display_sized(value: Any, huge: bool) -> tuple[str, int]:
+    """``value`` as shown, and the figure of its ``…(N chars)`` mark.
+
+    Normally the whole value is escaped and N is the length of the result. In a ``huge`` call N is
+    the length of the value's JSON, and a long value is escaped from its start only. That start is
+    longer than anything the question shows (``MAX_ALL_CELLS``), so it is always cut again, and
+    what the end of the slice did to a run of spaces or marks, or to a word that is escaped, is
+    never seen.
+    """
+    text = json.dumps(value, ensure_ascii=False, sort_keys=True, default=str)
+    if huge:
+        need = MAX_ALL_CELLS + 100          # 100: more than the last unit of a slice can take
+        end = 1024                          # small: escaping can make the text eight times longer
+        while end < len(text):
+            shown = _escape_display(text[:end])
+            if len(shown) > need:
+                return shown, len(text)
+            # runs of spaces make it shorter than its slice: then more of the value is needed
+            end = max(2 * end, min(8 * end, end * need // max(len(shown), 1) + 256))
+    shown = _escape_display(text)
+    return shown, len(text) if huge else len(shown)
+
+
 def _display(value: Any) -> str:
-    """JSON, escaped for display. Piles of combining marks are escaped too; long runs of spaces
-    (which can push text onto what looks like a new line in a wrapping dialog) become a count."""
-    v = E.escape_line(json.dumps(value, ensure_ascii=False, sort_keys=True, default=str))
-    v = _escape_piles(v)
-    return _SPACES.sub(lambda m: f"⟨{len(m.group(0))} spaces⟩", v)
+    return _display_sized(value, False)[0]
 
 
-def _display_arguments(arguments: dict[str, Any]) -> list[tuple[str, str]]:
-    """(key, value) as shown, ordered by key: neither the order in which the agent sent them nor
-    their content decides which come first. Only as many as can be listed at all."""
-    return [(_display(str(k)), _display(arguments[k])) for k in sorted(arguments, key=str)[:MAX_ALL_ARGS]]
+def _display_arguments(arguments: dict[str, Any], huge: bool) -> list[tuple[str, str, int]]:
+    """(key, value, the figure of the value's mark) as shown, ordered by key: neither the order in
+    which the agent sent them nor their content decides which come first. Only as many as can be
+    listed at all."""
+    return [(_display_sized(str(k), huge)[0], *_display_sized(arguments[k], huge))
+            for k in sorted(arguments, key=str)[:MAX_ALL_ARGS]]
 
 
 def _shares(sizes: list[int], total: int) -> list[int]:
@@ -1611,12 +1688,12 @@ def _shares(sizes: list[int], total: int) -> list[int]:
     return out
 
 
-def _first_rows(args: list[tuple[str, str]], count: int) -> tuple[list[str], bool]:
+def _first_rows(args: list[tuple[str, str, int]], count: int) -> tuple[list[str], bool]:
     """Lines 2 and 3 without their bar (always two), and whether anything of the ``count``
     arguments was left out."""
     if not args:
         return ["(no arguments)", ""], False
-    full = [f"{k} = {v}" for k, v in args]
+    full = [f"{k} = {v}" for k, v, _ in args]
     sizes = [_cells(x) for x in full]
     if len(full) <= 2 and max(sizes) <= ROW_CELLS:
         return (full + [""])[:2], False
@@ -1625,7 +1702,7 @@ def _first_rows(args: list[tuple[str, str]], count: int) -> tuple[list[str], boo
         if len(rows) <= 2:
             return (rows + [""])[:2], False
     # 8: the shortest argument, `"" = 0; `. More than two lines are never needed of any of them.
-    short = [_cut(f"{_cut(k, KEY_CELLS)} = {v}", 2 * ROW_CELLS) for k, v in args[:2 * ROW_CELLS // 8]]
+    short = [_cut(f"{_cut(k, KEY_CELLS)} = {v}", 2 * ROW_CELLS) for k, v, _ in args[:2 * ROW_CELLS // 8]]
     sizes = [_cells(x) for x in short]
     for n in range(len(short), 0, -1):      # as many arguments as can be shown usefully
         more = f"; +{count - n} more" if n < count else ""
@@ -1641,17 +1718,17 @@ def _first_rows(args: list[tuple[str, str]], count: int) -> tuple[list[str], boo
     raise AssertionError("one argument always fits")  # pragma: no cover
 
 
-def _all_rows(args: list[tuple[str, str]], count: int) -> tuple[list[str], bool]:
+def _all_rows(args: list[tuple[str, str, int]], count: int) -> tuple[list[str], bool]:
     """The arguments below the facts, each starting on its own row, and whether any of the
     ``count`` arguments is cut or missing here too."""
-    sizes = [_cells(k) + 3 + _cells(v) for k, v in args]
+    sizes = [_cells(k) + 3 + _cells(v) for k, v, _ in args]
     if count == len(args) and sum(sizes) <= MAX_ALL_CELLS:
-        return [r for k, v in args for r in _wrap(f"{k} = {v}")], False
-    short = [f"{_cut(k, KEY_CELLS)} = {v}" for k, v in args]
+        return [r for k, v, _ in args for r in _wrap(f"{k} = {v}")], False
+    short = [f"{_cut(k, KEY_CELLS)} = {v}" for k, v, _ in args]
     shares = _shares([_cells(x) for x in short], MAX_ALL_CELLS)
     rows = []
-    for (_, v), text, share in zip(args, short, shares):
-        rows += _wrap(_cut(text, share, f"…({len(v)} chars)"))
+    for (_, _, chars), text, share in zip(args, short, shares):
+        rows += _wrap(_cut(text, share, f"…({chars} chars)"))
     return rows, True
 
 
