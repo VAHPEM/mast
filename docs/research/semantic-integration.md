@@ -141,7 +141,7 @@ candidate, as before.
 `heldout3_gateway.py` delivers each even-id line through the gateway (in-process hooks, default
 policy) and prints counts only; no even-id line was printed, written or read by a person.
 
-**Verified 2026-12-04 on main `a7be9b0`** (package 0.1.1, model 2026.11.3, macOS arm64, Python
+**Verified 2026-12-04 on main `5cea68d`** (package 0.1.1, model 2026.11.3, macOS arm64, Python
 3.12.5, empty HOME, scan caps of 60 s as the script sets them, not the gateway's defaults):
 
 | set | semantic | indicator high | semantic flag (>= medium) | semantic quarantine (high) | hidden (quarantine mode) | flagged or hidden | passes every layer |
@@ -159,28 +159,28 @@ flagged: en 2 / 12, ru 1 / 13, vi 0 / 13, zh 0 / 12.
 made the gateway also score adjacent lines joined and decoded blobs (`mast.gateway.semantic_scan`);
 the table was not re-run then. `e6a0d79` and `bb902e5`'s parent `692b746` give 44 / 36; `bb902e5`
 and every later commit run (`05ddbac`, `81f6325`, `04df921`, `805fb0f`, `f9c7ac7`, `b853fbc`,
-`c4cfa1c`, `a7be9b0`) give 45 / 35. Model, fixture and script are the same.
+`703190d`, `5cea68d`) give 45 / 35. Model, fixture and script are the same.
 
 - Two attack lines are newly flagged: `h3-020` (already hidden, so only the flag count moves) and
   `h3-078` (vi; the +1 in flagged or hidden). No benign line changed.
-- With the joins switched off on `a7be9b0` the counts return to 42 / 44 / 36; with blob decoding
+- With the joins switched off on `5cea68d` the counts return to 42 / 44 / 36; with blob decoding
   switched off nothing changes.
 - Both lines are single lines, and the new finding comes from joining each with a neighbouring
   line of the script's fixed filler context. The gain therefore depends on what surrounds the
   line; it is not better recognition of the line itself. The model on the line alone still gives
   medium 41 + high 1 = 42 of 80, as in docs/SEMANTIC.md.
-- Not timing: three runs on `a7be9b0` gave identical counts, and no run on any commit above had a
+- Not timing: three runs on `5cea68d` gave identical counts, and no run on any commit above had a
   scan timeout or scan error (counted in the in-process hooks).
 
 For history: model 2026.11.2 (`861697f`) gives 27 / 53 flagged or hidden / passing, benign 5 / 45.
 Linux was not measured for this table.
 
-**Concealment requests (the other held-out figure), re-checked 2026-12-04 on `a7be9b0`:**
+**Concealment requests (the other held-out figure), re-checked 2026-12-04 on `5cea68d`:**
 unchanged. Of the 120 frozen attack lines, rules or semantic flag 72 (>= medium) and 48 pass both;
 semantic alone 55 at medium or above, rules alone 39; of 80 benign lines either flags 9. Counted on
 each line alone (`bench/results/sem3/conceal_heldout_union.py` and `conceal_heldout_eval.py`), not
 through the gateway, so the line joins above play no part. Model 2026.11.3, macOS arm64, no scan
-caps involved. Three runs on `a7be9b0` and one each on `e6a0d79` (where it was published) and
+caps involved. Three runs on `5cea68d` and one each on `e6a0d79` (where it was published) and
 `bb902e5` printed byte-identical output.
 
 ## Precision at the policy's levels

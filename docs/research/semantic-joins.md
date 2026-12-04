@@ -65,7 +65,7 @@ space), and the score of a raw window already seen is remembered (17 % of join r
 At most 129 windows' sums and 4096 scores (raw windows of at most 512 characters) per model: a few MB. Weights are
 treated as immutable, as before.
 
-## Results (against commit a488d4d)
+## Results (against commit 8d1501f)
 
 - `mast_sem_check.sh 400 SEED 0.5` (the orchestrator's check, a gateway session), seeds 1 2 3 7 11 23: no line differs; worker CPU 0.44-0.50 of before (it moves with the load: the two trees run one after the other, and under load seed 5 gave up to 0.57). With both interleaved in one process, 6 seeds: 0.42-0.45.
 - 500-character results, in process: joins 27.4 -> 12.2-12.5 ms for 65k characters; the result itself 0.93 -> 0.63 ms.

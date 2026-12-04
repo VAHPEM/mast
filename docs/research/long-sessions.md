@@ -1,12 +1,12 @@
 # Long sessions and bursts of results
 
-Measured 2026-12-04 on the change itself against commit `814dd4d`: Apple M4, macOS arm64, Python 3.12, load average 3 to 4.
+Measured 2026-12-04 on the change itself against commit `7965b2a`: Apple M4, macOS arm64, Python 3.12, load average 3 to 4.
 Other hosts are untested. CPU time and bytes, not wall time, unless a column says so. Texts are generated.
 
 ## Keeping the taint file current
 
 Before, `TaintStore.save` rewrote the whole store after every result, inside the call. 1200 results of 500 characters:
-17 ms CPU per call in the first quarter and 107 ms in the last (commit `a488d4d`, same `store.py` and gateway path as `814dd4d`); now 2.3 and 2.0 ms,
+17 ms CPU per call in the first quarter and 107 ms in the last (commit `8d1501f`, same `store.py` and gateway path as `7965b2a`); now 2.3 and 2.0 ms,
 with the same sources and the same spans.
 
 Two sessions on a virtual clock of 10 calls per second, library only (no gateway, no scans). "Small" is 5000 results (97 % of
@@ -55,7 +55,7 @@ One run per cell. An earlier run on a busier host had 36 and 37 of 48 unscanned 
   (the limit of one start): others may crash one worker after the other.
 - A crash costs a few milliseconds of the cap, and the start after it is charged to nobody. So a result gets one
   restart after a crash of its own; after the second crash the rest of it fails with that reason. 25 items that each crash a stub scanner,
-  0.5 s added per start: 24 starts and 13.8 s without this rule, 2 starts and 1.1 s with it (`814dd4d`: 3 and 1.2 s).
+  0.5 s added per start: 24 starts and 13.8 s without this rule, 2 starts and 1.1 s with it (`7965b2a`: 3 and 1.2 s).
   No text that crashes the real scanners is known.
 - Requests are served first come, first served. A result that uses its whole cap delays the others by that cap
   (and a worker restart), and the others are then scanned.

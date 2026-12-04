@@ -75,7 +75,7 @@ rule pattern; every re-check against the whole pattern it replaces; the fallback
 
 ## Result
 
-Chosen code against 3203d33, Python 3.12.5, load 8 to 20.
+Chosen code against 7f5357b, Python 3.12.5, load 8 to 20.
 
 - Fresh process, import and first scan: **1.47 s** CPU (base 8.44 s); limit 3.0 s, goal 2 s. Python 3.11.15:
   1.44 s; 3.14.10: 1.65 s (load about 10).
@@ -91,7 +91,7 @@ Chosen code against 3203d33, Python 3.12.5, load 8 to 20.
 
   Separate processes were useless at this load: the same comparison swung between -2 % and +15 %. The
   milliseconds are not comparable with the table of options (another text).
-- Findings: equal to 3203d33 on 12 526 texts (two seeds) on 3.12 and on 9 526 texts on 3.11 and on 3.14. All
+- Findings: equal to 7f5357b on 12 526 texts (two seeds) on 3.12 and on 9 526 texts on 3.11 and on 3.14. All
   1150 distinct patterns compile to the same code with and without the shortcut on 3.11 and 3.14 (3.12: the
   test).
 

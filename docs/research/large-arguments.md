@@ -1,7 +1,7 @@
 # Large tool arguments
 
 Measured 2026-12-04: one `tools/call` with about 20 MB of arguments through `mast serve`, on the tree after the
-question and non-finite changes below (base `3203d33`). macOS 15.5 arm64, Python 3.12.5, mcp 2.3.0, stub
+question and non-finite changes below (base `7f5357b`). macOS 15.5 arm64, Python 3.12.5, mcp 2.3.0, stub
 upstream, default (secure) policy, tainted session, confirmation accepted at once. **The host was not idle**
 (load average 17-26), so repeated runs differ by up to about 2x. Linux and mcp 1.x: untested.
 
