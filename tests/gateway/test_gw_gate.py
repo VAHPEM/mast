@@ -61,7 +61,7 @@ def test_gate_confirm_declined_denies(tmp_path, cb_factory):
         async with H.mast_session(H.write_policy(tmp_path, "", upstreams=CONSEQ), elicitation=cb) as s:
             await H.call(s, "echo", {"text": "x"})
             r = await H.call(s, "meta_trusted", {"text": "go"})
-            assert r["isError"] is True and "the user did not approve" in H.texts(r)[0]
+            assert r["isError"] is True and "too fast for a person" in H.texts(r)[0]  # answered at once
     anyio.run(main)
     assert len(cb.calls) == 1
 

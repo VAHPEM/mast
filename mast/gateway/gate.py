@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import importlib
 import inspect
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Literal, Protocol, runtime_checkable
 
 Action = Literal["allow", "deny", "confirm"]
@@ -95,4 +95,4 @@ async def run_check(gate: Any, ctx: CallContext) -> Decision:
         return Decision("deny", f"gate error: {type(e).__name__}: {e}")
     if not isinstance(d, Decision):
         return Decision("deny", f"gate returned {type(d).__name__}, not Decision")
-    return d
+    return replace(d, facts={}) if d.facts is None else d   # a plugin without facts

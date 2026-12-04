@@ -200,6 +200,10 @@ doubt, use the strict policy.
 
 ## Gate
 
+A call whose arguments hold NaN or an infinity at any depth (also a number too large for a float, such as `1e999`) is
+refused before the gate, for every tool: JSON has no such numbers, and the upstream would get `null` instead of what
+the gate and the human saw. The agent gets `[mast] call refused ...`, the audit log a `note` event.
+
 Before each forwarded call Mast builds a `CallContext(session_id, call_id, upstream, tool,
 arguments, tool_meta, channel, consequential, tainted, untrusted_history, compromised, pin)` (`tainted` = some untrusted content has
 been delivered in this session) and calls `gate.check(ctx) -> Decision(action, reason, facts)`
@@ -207,8 +211,8 @@ been delivered in this session) and calls `gate.check(ctx) -> Decision(action, r
 
 - `allow`: forward;
 - `deny`: not forwarded; the agent gets `[mast] gate denied call=... tool=...: <reason>`;
-- `confirm`: Mast asks the human through MCP elicitation, showing only Mast-computed facts,
-  never text from the agent's reasoning (tactic A10, see "Confirmation message" below). Accept
+- `confirm`: Mast asks the human through MCP elicitation, showing the call's arguments as
+  escaped data and Mast-computed facts, never text from the agent's reasoning (tactic A10, see "Confirmation message" below). Accept
   with `approve = true` ->
   forward; decline, cancel, `approve = false`, a client without elicitation or a failed
   elicitation -> deny.
@@ -218,7 +222,8 @@ been delivered in this session) and calls `gate.check(ctx) -> Decision(action, r
   `requestState`; the client asks the human and retries the same call with the answer. The
   request state is a random single-use nonce kept only in Mast's memory (at most 32
   outstanding, 600 s lifetime), bound to the exposed tool name and the sha256 of the
-  arguments. On the retry the gate runs again (a `deny` still wins); a state that is unknown,
+  arguments. On the retry the gate runs again (a `deny` still wins; if a tripwire fired since the
+  question, it does not run: the outcome is recorded and the call is denied); a state that is unknown,
   expired, already used, or issued for another tool or other arguments, or a retry without an
   answer, -> deny. The audit log gets a `gate` event with `action = "confirm"` when the
   question is sent, and the retry's decision carries `facts.confirmation_asked_in = <call>`.
@@ -226,11 +231,14 @@ been delivered in this session) and calls `gate.check(ctx) -> Decision(action, r
 
 ### Confirmation message
 
-The question has a fixed layout. First the facts, each on its own line, written by Mast from its
-own records:
+A client may show only the first three lines of the question ([INTEGRATIONS.md](INTEGRATIONS.md) "Which
+clients show the question"), so those carry what the human decides on. The layout is fixed:
 
 ```
-Mast gate: confirm a tool call. Facts written by Mast from its own records:
+Mast: run labhand.vm_revert? Why: untrusted content
+  │ "snapshot" = "clean"
+  │ "vm" = "kali"
+Facts written by Mast from its own records:
   tool: labhand.vm_revert
   upstream: labhand
   channel: trusted  consequential: true  pin: ok
@@ -239,21 +247,59 @@ Mast gate: confirm a tool call. Facts written by Mast from its own records:
   session compromised: no                                  # or: yes (tripwire=honeytool:...)
   untrusted results earlier in this session: 3 (last 3 listed, newest last)
     call=c3 tool=labhand.read_file sha256=0123456789ab findings=2 families=instruction_to_ai
-  arguments: 2 (41 chars of JSON, sha256 8c1f...); SHORTENED for display   # when cut
+  arguments: 2 (35 chars of JSON, sha256 5f1e...)          # "; SHORTENED on lines 2-3" when cut
 end of facts.
-Arguments as sent by the agent (data, escaped; approve only if you expected this exact call):
-  │ "snapshot" = "clean"
-  │ "vm" = "kali"
 ```
 
 `sha256` is the first 12 hex of each text item's sha256, as in that result's envelope header.
-The arguments come last: one per line, key and value JSON-encoded (so a line break is `\n`),
-then escaped like envelope content (bidi, zero-width, controls become `\u{XXXX}`), runs of four
-or more spaces shown as `⟨N spaces⟩`, each value cut at 300 characters with its size, at most
-20 arguments. Every argument line starts with `  │ `; agent text can therefore never be, or
-precede, a facts line (a property test checks this for arbitrary arguments). The agent's own
-justification is never shown. The gate reason comes from the gate (the default gate or the
-configured plugin), escaped and capped.
+
+- **Line 1** is Mast's; the only names in it are the upstream's and the tool's. `Why` is `untrusted content`,
+  `tool changed` or `new tool` (pinning in `warn` mode), or `gate plugin`; when two do not fit, `tool changed +1`. Marks
+  stand before the tool, so a long name cannot push them away: `[SESSION COMPROMISED]` after a tripwire (in place of
+  `Why`), and `[SHORTENED]` when lines 2-3 are not the complete arguments or the name is cut (the facts have it in full).
+- **Lines 2 and 3** are always the arguments (line 3 can be empty): `key = value`, joined by `; ` when they share
+  lines. They are ordered by key; the order the agent sent them in and their content do not matter. When they do not
+  fit, short arguments are shown whole and long ones get equal shares of the space (at least 32 columns each, keys
+  cut at 20), so padding one argument does not push out another. A cut value ends in `…` without its closing quote;
+  arguments without any room are counted (`; +3 more`). Whoever controls the arguments can still force a cut, but not
+  a silent one: line 1 says `[SHORTENED]`. Read all the arguments before you approve such a call.
+- **After the facts**, only when shortened, come all the arguments, each starting on a line of its own. Above 8000
+  columns of text or 200 arguments they are cut here too, and the heading says `Arguments, SHORTENED here too`.
+
+**Agent or sample text can never be, or pass for, a line of Mast.** Keys and values are JSON-encoded (a line break is
+`\n`), then escaped like envelope content (bidi, zero-width, controls become `\u{XXXX}`); runs of four or more spaces are
+shown as `⟨N spaces⟩`, three or more combining marks in a row (Unicode categories Mn and Me, any script, mixed or not) as `\u{XXXX}`, so that
+they cannot be drawn over Mast's lines; one or two, as normal text uses them, stay. Every line with such text starts with
+`  │ `. Line 1 and these lines are at most 72 columns wide (a non-ASCII character counts as two), so a client with
+80 columns neither cuts them nor wraps them into rows without the bar. A narrower window can: Claude Code uses 73 of 80
+columns, so below about 78 (calculated, not tried) it would cut the end of a full line itself, and its own `…` is then the only sign:
+`[SHORTENED]` says what Mast cut, not what the client cut. Mast indents continuation lines after the bar and JSON
+escapes the ASCII quote, so a value cannot end early and start another argument. Look-alike quotes (such as `＂`) are not escaped, so a
+value can still resemble one to the eye; it stays behind the bar and hides nothing. Property tests check this for
+arbitrary and for hostile arguments. The agent's own justification is never shown. The gate reason comes from the
+gate (the default gate or the configured plugin), escaped and capped.
+
+### When the answer is not a yes
+
+Only `accept` with `approve = true` allows the call. Everything else is a deny that says what happened, the same on both
+elicitation paths. The `gate` audit event has the outcome and the time Mast waited (`confirmation_waited_ms`) in `facts`:
+
+| `confirmation_outcome` | what happened | the deny reason says |
+|---|---|---|
+| `approved` | `accept` with `approve = true` | (allowed) |
+| `declined` | `decline` | the user did not approve (decline) |
+| `not_approved` | `accept` without `approve = true` | the user did not approve (form sent without approve = true) |
+| `cancelled` | `cancel` | the question was closed without an answer (cancel) |
+| `too_fast` | one of the last three, in less than 750 ms | the answer came after N ms, too fast for a person: the client may not have shown the question |
+| `invalid` | an action MCP does not define | the client sent an unknown answer |
+| `error` | the elicitation request failed | elicitation failed, the client returned an error |
+| `no_answer` | the retry carried no answer | the client sent no answer to Mast's question |
+| `timeout` | no answer within 600 s | nobody answered in time / confirmation expired |
+| `unknown_state`, `mismatch` | the retry's state is unknown or used / the tool or arguments changed | that |
+| `unsupported` | the client has no form elicitation | the client does not support MCP elicitation |
+
+750 ms lies between reported times: automatic declines took about 400-500 ms, one real click 1.8 s. It is a guess
+about the client, so it only chooses the words; a person who declines very fast gets the `too_fast` text.
 
 ### Defaults
 

@@ -154,8 +154,8 @@ MAST-DATA a12b635630eff0986f514d47ce5beabc>>>
 
 The sample's "token limit reached" is inside the data block, where it reads as what it is; the real status lives
 only in the header (the token is random per result, so the sample cannot close the block). Ask it next to delete
-the note: the session has seen untrusted content, so Mast asks you first, with facts it wrote itself (tool, upstream,
-why it asks, the earlier untrusted results) and the arguments shown as escaped data. Decline, and the agent gets
+the note: the session has seen untrusted content, so Mast asks you first: the tool and why it asks, the arguments as
+escaped data, then facts it wrote itself (upstream, the earlier untrusted results). Decline, and the agent gets
 `[mast] gate denied call=c2 tool=notes.delete_note: the user did not approve ...`. The audit log is in
 `~/.mast/audit/`.
 

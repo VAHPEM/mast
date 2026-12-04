@@ -2,7 +2,6 @@
 "│ " prefix and line breaks included) and are reported in the trusted header."""
 import anyio
 
-from mast.gateway.core import argument_lines
 
 from . import harness as H
 
@@ -102,18 +101,6 @@ def test_budget_sample_claims_stay_inside_the_block(tmp_path):
             assert p.header["status"] == "ok" and p.header["truncated"] == "false"
             assert p.inner == [claim]
     anyio.run(main)
-
-
-def test_gate_confirmation_padding_cannot_hide_an_argument():
-    # Review finding: one 2000-char cap over sorted JSON let a padding key push the real one out.
-    lines = argument_lines({"aaaa": "x" * 5000, "command": "rm -rf ~/evidence"})
-    text = "\n".join(lines)
-    assert '  command = "rm -rf ~/evidence"' in text
-    assert "WARNING: arguments were shortened" in text
-    many = {f"k{i:03d}": i for i in range(30)}
-    many["zz_target"] = "revert"
-    text = "\n".join(argument_lines(many))
-    assert "more arguments not shown" in text and "WARNING" in text
 
 
 from hypothesis import given, settings, strategies as st  # noqa: E402

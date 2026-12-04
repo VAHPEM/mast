@@ -37,7 +37,7 @@ after you started trusting them (rug pull, A16).
 ## Trust boundaries
 
 ```
- human ──(confirmations: MCP elicitation, facts computed by Mast only)──┐
+ human ──(confirmations: MCP elicitation, Mast's facts, args as data)───┐
                                                                         │
  MCP client + model ◄──stdio── Mast (trusted: policy, gate, audit) ◄──stdio── upstream MCP server ◄── sample
    (trusted, but steerable)        │                                         (trusted code, untrusted output)
@@ -63,7 +63,7 @@ These hold for any sample text, without relying on detection. Each is tested (pa
 | Sample text cannot forge Mast's framing: a boundary, a `[mast]` header, a status, "truncated", sizes. Escaping round-trips exactly. | G2, part of G1 | envelope ([ENVELOPE.md](ENVELOPE.md)), property tests |
 | Invisible characters (controls, bidi, zero-width, tag characters) are made visible. | G1, G2 | envelope escaping |
 | Unknown and new tools are untrusted and consequential. | G3 | channels and secure defaults ([POLICY.md](POLICY.md)) |
-| A consequential call after untrusted content needs the human's yes; the question shows Mast-computed facts only, never agent text; no elicitation or any plugin error means deny. | G3 | gate ([POLICY.md](POLICY.md) "Gate") |
+| A consequential call after untrusted content needs the human's yes; the question shows Mast-computed facts and the call's arguments as escaped, marked data, never the agent's justification, and no agent text can pass for a line of Mast; no elicitation or any plugin error means deny. | G3 | gate ([POLICY.md](POLICY.md) "Gate") |
 | A call to a honeytool or with a canary secret in its arguments is denied, the session is marked compromised and every later consequential call is denied. | G3, G4 | tripwires ([TRIPWIRES.md](TRIPWIRES.md)) |
 | A tool whose definition changed (or a new tool) is hidden until `mast pins accept`, also mid-session. | A16 | pinning ([POLICY.md](POLICY.md) "Pinning") |
 | A session cannot burn more than its budgets: characters, items, media, expansions; truncation is announced in the trusted header. | G2 (A13) | budgets |
@@ -100,7 +100,13 @@ and an adaptive attacker can evade each of them.
   true` for an upstream that lies, removes the protection for that tool. `mast config check` prints every tool's
   effective channel and consequential flag: read it.
 - **The human saying yes.** The gate asks; a human who approves a steered request (approval fatigue, A10) lets
-  it through. The question shows facts, not the agent's justification, to make this harder.
+  it through. The question shows the call and facts, not the agent's justification, to make this harder. It also
+  depends on the client: one shows three lines only, others are reported to decline without asking
+  ([INTEGRATIONS.md](INTEGRATIONS.md) "Which clients show the question"). So the tool, the reason and the arguments are
+  on the first three lines, and the first says `[SHORTENED]` when Mast did not fit them
+  there completely (what a window under about 78 columns cuts by itself, Mast cannot mark). An attacker who controls
+  the arguments can force that mark; a human who approves a shortened call unread approves what they did not see. Mast
+  cannot check that a person answered: an `accept` the client gives by itself is believed, however fast.
 - **Images.** With `untrusted_images = "pass"` screenshots reach the model with a trusted "untrusted content"
   note, but text inside the image is not escaped or scanned. Use `"drop"` if that is not acceptable.
 - **Paraphrase and short reuse** (G5): the taint store finds verbatim spans, not a payload retold in other words.

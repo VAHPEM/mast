@@ -43,7 +43,8 @@ Then:
 - **Restrict built-in tools** that can read sample content outside Mast (shell, file read, web fetch) with Claude
   Code's permission rules, or run the analysis in a project where they are denied. Mast cannot see those calls.
 - **Confirmations** use MCP elicitation: Claude Code shows Mast's question and you approve or decline. A client
-  without elicitation gets every confirmation denied (fail closed).
+  without elicitation gets every confirmation denied (fail closed). Some Claude Code surfaces are reported to cut the
+  question or not to show it: see "Which clients show the question" below.
 - Never run the agent with permission checks disabled (`bypassPermissions`) on hostile samples.
 - **Close the bypass with Claude Code's OS sandbox.** Permission rules match command text, so another spelling
   passes them. Claude Code's `sandbox` setting (`enabled: true`, `failIfUnavailable: true`,
@@ -66,6 +67,29 @@ and most editor clients use. If the client cannot run a console script, use the 
 {"mcpServers": {"lab": {"command": "/home/you/mast/.venv/bin/python",
   "args": ["-m", "mast.cli", "serve", "--config", "/home/you/mast/examples/policy-labhand.toml"]}}}
 ```
+
+## Which clients show the question
+
+Mast's confirmation needs a client that shows MCP form elicitations to a person. The issues
+were read on 2026-12-03; "untested" means not tried with Mast:
+
+| client | shows the question? | source |
+|---|---|---|
+| Claude Code, terminal | yes, the first 3 lines, then `… (+11 more lines)`: the tool and the reason, and the arguments on lines 2-3, not cut by the client; with a long argument line 1 starts `Mast [SHORTENED]: run ...` and lines 2-3 show the start of the value and the other argument. `Ctrl+O` shows the call's arguments, not the rest of the question; `Esc` is a `cancel` (denied, audit outcome `cancelled`) | tested by the maintainers on 2026-12-04 with 2.1.336, macOS arm64, 80 columns; the 3-line limit is also reported in [claude-code#102766](https://github.com/anthropics/claude-code/issues/102766), open |
+| Claude Code, VS Code extension | reported: no, it declines without asking | [claude-code#98256](https://github.com/anthropics/claude-code/issues/98256), open; untested |
+| Claude desktop app, Code tab | reported: no, it declines without asking, after about 0.5 s | [claude-code#105334](https://github.com/anthropics/claude-code/issues/105334), open; untested |
+| a client without form elicitation | no; Mast denies at once and says so | tested with the MCP SDK's client (`tests/gateway/test_gw_gate.py`) |
+| any other client | unknown | untested |
+
+Because of the first row the tool, the reason and the arguments are on the first three lines, and line 1 says
+`[SHORTENED]` when Mast did not fit them there completely ([POLICY.md](POLICY.md) "Confirmation message"). Keep the window at
+80 columns or more: a narrower one can cut a line itself, without that mark. Read all the arguments before you
+approve such a call (in Claude Code's terminal with `Ctrl+O`), or decline it.
+
+When the agent reports `the answer came after N ms, too fast for a person`, the client probably never showed the
+question. The call stays denied. Use a client that shows it; only if the tool really is harmless,
+set `consequential = false` for it in the policy. The audit log's `gate` events have `confirmation_outcome` and
+`confirmation_waited_ms`.
 
 ## A generic stdio MCP server
 

@@ -8,10 +8,12 @@ from __future__ import annotations
 import contextlib
 import datetime as _dt
 import json
+import math
 import re
 import secrets
 import sys
 import time
+import unicodedata
 from bisect import bisect_right
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -512,17 +514,31 @@ class Gateway:
                     f"with `mast pins accept {hid.upstream} --tool {E.header_value(hid.tool)}`.")
             self.audit.write("note", call=call_id, note="unknown tool sha256:" + E.sha256_text(name)[:16])
             return trusted_text(f"[mast] unknown tool {E.header_value(name)[:200]} call={call_id}")
+        a_sha = args_sha256(arguments)
+        if _has_non_finite(arguments):
+            # Python shows these as NaN / Infinity, the SDK sends them as null: neither the gate
+            # nor the human would decide on what the upstream gets.
+            self.audit.write("note", call=call_id, upstream=entry.upstream, tool=entry.tool, args_sha256=a_sha,
+                             note="call refused: NaN or Infinity in the arguments")
+            return trusted_text(f"[mast] call refused call={call_id} tool={E.header_value(entry.qualified)}: the "
+                                "arguments contain NaN or Infinity (or a number too large for a float), which "
+                                "JSON cannot carry: the upstream would receive null instead. The call was not "
+                                "forwarded. Send a finite number, or leave the argument out.")
         trip = self.tripwires.compromised
         ctx = CallContext(session_id=self.session_id, call_id=call_id, upstream=entry.upstream,
                           tool=entry.tool, arguments=dict(arguments), tool_meta=entry.meta,
                           channel=entry.channel, consequential=entry.consequential,
                           tainted=self.tainted, untrusted_history=tuple(self.history),
                           compromised=trip.tag if trip else None, pin=entry.pin)
-        a_sha = args_sha256(arguments)
-        if trip is not None and entry.consequential:
+        blocked = trip is not None and entry.consequential
+        # A retry that answers a question asked before the trip still ends that confirmation, as
+        # on the direct path: the outcome is recorded, and a yes becomes a deny below.
+        state = getattr(rctx, "request_state", None)
+        asked = self._pending_confirms.get(state) if blocked and isinstance(state, str) else None
+        if blocked and asked is None:
             decision = self._compromised_decision(trip)
         else:
-            decision = await run_check(self.gate, ctx)
+            decision = asked["decision"] if asked else await run_check(self.gate, ctx)
             if decision.action == "confirm":
                 outcome = await self._confirm(ctx, decision, rctx, name, a_sha)
                 if isinstance(outcome, dict):  # InputRequiredResult: the client asks and retries
@@ -534,11 +550,12 @@ class Gateway:
                 decision = outcome
             trip = self.tripwires.compromised   # a trip may have happened while the human was asked
             if trip is not None and entry.consequential and decision.action == "allow":
-                decision = self._compromised_decision(trip)
+                d = self._compromised_decision(trip)
+                decision = Decision(d.action, d.reason, {**decision.facts, **d.facts})
         self.audit.write("call", call=call_id, upstream=entry.upstream, tool=entry.tool,
                          args_sha256=a_sha, channel=entry.channel, mode=self.policy.mode,
                          gate={"action": decision.action, "reason": decision.reason})
-        if decision.action != "allow" or entry.consequential:
+        if decision.action != "allow" or entry.consequential or "confirmation_outcome" in decision.facts:
             self.audit.write("gate", call=call_id, upstream=entry.upstream, tool=entry.tool,
                              args_sha256=a_sha, channel=entry.channel,
                              gate={"action": decision.action, "reason": decision.reason,
@@ -1302,19 +1319,25 @@ class Gateway:
         mode = rctx.elicitation_mode() if rctx is not None else None
         if mode is None:
             return Decision("deny", f"confirmation required ({decision.reason}) but the client does not "
-                                    "support MCP elicitation", facts)
+                                    "support MCP elicitation", _outcome(facts, "unsupported"))
         message = confirmation_message(ctx, decision)
         if mode == "input_required":
-            return self._input_required(ctx, name, a_sha, message)
+            return self._input_required(ctx, decision, name, a_sha, message)
+        asked = time.monotonic()
         try:
             with anyio.fail_after(ELICIT_TIMEOUT):
                 action, content = await rctx.elicit(message, CONFIRM_SCHEMA)
         except Exception as e:  # noqa: BLE001
+            waited = _ms(asked)
+            kind, what = (("timeout", "nobody answered in time") if isinstance(e, TimeoutError) else
+                          ("error", "the client returned an error, not an answer"))
             return Decision("deny", f"confirmation required ({decision.reason}) but elicitation failed: "
-                                    f"{type(e).__name__}", facts)
-        return _approval(action, content, decision.reason, facts)
+                                    f"{type(e).__name__} after {waited} ms, {what}",
+                            _outcome(facts, kind, waited))
+        return _approval(action, content, decision.reason, facts, _ms(asked))
 
-    def _input_required(self, ctx: CallContext, name: str, a_sha: str, message: str) -> dict[str, Any]:
+    def _input_required(self, ctx: CallContext, decision: Decision, name: str, a_sha: str,
+                        message: str) -> dict[str, Any]:
         """Ask through an InputRequiredResult. The request state is a single-use nonce that
         only Mast can resolve, bound to this exact tool and arguments."""
         now = time.monotonic()
@@ -1327,7 +1350,7 @@ class Gateway:
             del self._pending_confirms[oldest]
         state = "mast-confirm-" + secrets.token_hex(16)
         self._pending_confirms[state] = {"tool": name, "args_sha256": a_sha, "call": ctx.call_id,
-                                         "expires": now + ELICIT_TIMEOUT}
+                                         "decision": decision, "asked": now, "expires": now + ELICIT_TIMEOUT}
         return {"resultType": "input_required", "requestState": state, "inputRequests": {
             CONFIRM_KEY: {"method": "elicitation/create", "params": {
                 "mode": "form", "message": message, "requestedSchema": CONFIRM_SCHEMA}}}}
@@ -1339,18 +1362,36 @@ class Gateway:
         pending = self._pending_confirms.pop(state, None) if isinstance(state, str) else None
         if pending is None:
             return Decision("deny", f"confirmation required ({decision.reason}) but the confirmation "
-                                    "state is unknown, expired or already used", facts)
+                                    "state is unknown, expired or already used",
+                            _outcome(facts, "unknown_state"))
         facts["confirmation_asked_in"] = pending["call"]
+        waited = _ms(pending["asked"])
         if pending["expires"] <= time.monotonic():
-            return Decision("deny", f"confirmation expired ({decision.reason})", facts)
+            return Decision("deny", f"confirmation expired ({decision.reason})",
+                            _outcome(facts, "timeout", waited))
         if pending["tool"] != name or pending["args_sha256"] != a_sha:
             return Decision("deny", f"confirmation does not match this call: the tool or arguments "
-                                    f"changed after the user was asked ({decision.reason})", facts)
+                                    f"changed after the user was asked ({decision.reason})",
+                            _outcome(facts, "mismatch", waited))
         resp = rctx.input_responses.get(CONFIRM_KEY)
         if not isinstance(resp, dict):
             return Decision("deny", f"confirmation required ({decision.reason}) but the client sent no "
-                                    "answer to Mast's question", facts)
-        return _approval(resp.get("action"), resp.get("content"), decision.reason, facts)
+                                    "answer to Mast's question", _outcome(facts, "no_answer", waited))
+        return _approval(resp.get("action"), resp.get("content"), decision.reason, facts, waited)
+
+
+def _has_non_finite(value: Any) -> bool:
+    """Whether a NaN or an infinity is anywhere in ``value`` (JSON data, any depth)."""
+    todo = [value]
+    while todo:
+        v = todo.pop()
+        if isinstance(v, float) and not math.isfinite(v):
+            return True
+        if isinstance(v, dict):
+            todo.extend(v.values())
+        elif isinstance(v, (list, tuple)):
+            todo.extend(v)
+    return False
 
 
 CONFIRM_SCHEMA = {"type": "object", "properties": {"approve": {
@@ -1358,10 +1399,36 @@ CONFIRM_SCHEMA = {"type": "object", "properties": {"approve": {
     "description": "Approve only if you expected this exact call."}}, "required": ["approve"]}
 
 
-def _approval(action: Any, content: Any, reason: str, facts: dict[str, Any]) -> Decision:
+# A reply faster than this was probably not given by a person (reported automatic declines took
+# 400-500 ms, a real click 1.8 s). It only changes the words of a deny, never the decision.
+TOO_FAST_MS = 750
+
+
+def _outcome(facts: dict[str, Any], kind: str, waited_ms: int | None = None) -> dict[str, Any]:
+    """``facts`` plus how the confirmation ended, for the audit ``gate`` event."""
+    return {**facts, "confirmation_outcome": kind, "confirmation_waited_ms": waited_ms}
+
+
+def _approval(action: Any, content: Any, reason: str, facts: dict[str, Any], waited_ms: int) -> Decision:
+    """The client's answer -> a decision (both elicitation paths). Only accept + ``approve = true``
+    allows; the other answers are all denies that say what happened."""
     if action == "accept" and isinstance(content, dict) and content.get("approve") is True:
-        return Decision("allow", f"confirmed by the user ({reason})", facts)
-    return Decision("deny", f"the user did not approve ({E.header_value(str(action))[:20]}; {reason})", facts)
+        return Decision("allow", f"confirmed by the user ({reason})", _outcome(facts, "approved", waited_ms))
+    shown = E.header_value(str(action))[:20]
+    facts = {**facts, "confirmation_action": shown}
+    if action not in ("accept", "decline", "cancel"):
+        kind, text = "invalid", f"the client sent an unknown answer to Mast's question ({shown}"
+    elif waited_ms < TOO_FAST_MS:
+        kind, text = "too_fast", (
+            f"the answer came after {waited_ms} ms, too fast for a person: the client may not have "
+            f'shown the question, see docs/INTEGRATIONS.md "Which clients show the question" ({shown}')
+    elif action == "cancel":
+        kind, text = "cancelled", "the question was closed without an answer (cancel"
+    elif action == "decline":
+        kind, text = "declined", "the user did not approve (decline"
+    else:
+        kind, text = "not_approved", "the user did not approve (form sent without approve = true"
+    return Decision("deny", f"{text}; {reason})", _outcome(facts, kind, waited_ms))
 
 
 FACTS_END = "end of facts."
@@ -1383,26 +1450,36 @@ def confirmation_why(ctx: CallContext) -> list[str]:
 
 
 def confirmation_message(ctx: CallContext, decision: Decision) -> str:
-    """The question shown to the human: only facts Mast computed from its own records.
+    """The question shown to the human. Clients may show only its first three lines, so:
 
-    Layout (fixed): the facts block first, then ``end of facts.``, then the agent-supplied
-    arguments, every line of which starts with ``  │ `` and is escaped (one argument per line,
-    JSON-encoded, so no line break, control or bidi character survives). Agent text can
-    therefore never appear as, or in front of, a facts line. The agent's own words (its
-    justification, its reasoning) are never shown.
+    - line 1 is Mast's: the tool, why Mast asks, ``[SHORTENED]`` when lines 2-3 (or the tool's
+      name) are not complete, ``[SESSION COMPROMISED]`` after a tripwire;
+    - lines 2 and 3 are the agent's arguments;
+    - then the facts Mast computed from its own records, up to ``end of facts.``;
+    - then, only if lines 2-3 were shortened, all arguments.
+
+    Every line with agent text starts with ``  │ ``, is escaped (no line break, control or bidi
+    character survives) and is at most ``LINE_CELLS`` wide, so that a client of 80 columns does not
+    wrap it into a row without the bar. Agent text can therefore never be a line of Mast. The
+    agent's own words (its justification, its reasoning) are never shown.
     """
     hv = E.header_value
     hist = list(ctx.untrusted_history)
     shown = hist[-MAX_HISTORY_SHOWN:]
     a_json = json.dumps(ctx.arguments, ensure_ascii=False, sort_keys=True, default=str)
-    lines = [
-        "Mast gate: confirm a tool call. Facts written by Mast from its own records:",
+    args = _display_arguments(ctx.arguments)
+    total = len(ctx.arguments)
+    first, cut = _first_rows(args, total)
+    lines = [_question_line(ctx, cut)]
+    lines.extend(ARGS_BAR + x for x in first)
+    lines += [
+        "Facts written by Mast from its own records:",
         f"  tool: {hv(ctx.upstream)}.{hv(ctx.tool)}",
         f"  upstream: {hv(ctx.upstream)}",
         f"  channel: {hv(ctx.channel)}  consequential: {str(ctx.consequential).lower()}  "
         f"pin: {hv(ctx.pin)}",
         f"  needs confirmation because: {','.join(confirmation_why(ctx))}",
-        f"  gate reason: {_one_line(decision.reason)[:300]}",
+        f"  gate reason: {_escape_piles(_one_line(decision.reason))[:300]}",
         "  session compromised: " + (f"yes (tripwire={hv(ctx.compromised)})" if ctx.compromised else "no"),
         f"  untrusted results earlier in this session: {len(hist)}"
         + (f" (last {len(shown)} listed, newest last)" if hist else ""),
@@ -1412,68 +1489,170 @@ def confirmation_message(ctx: CallContext, decision: Decision) -> str:
         sha = ",".join(hv(x) for x in h.get("sha256", [])) or "-"
         lines.append(f"    call={hv(h.get('call'))} tool={hv(h.get('tool'))} sha256={sha} "
                      f"findings={int(h.get('findings', 0))} families={fam}")
-    arg_lines, cut = _argument_display(ctx.arguments)
-    lines.append(f"  arguments: {len(ctx.arguments)} ({len(a_json)} chars of JSON, sha256 "
-                 f"{args_sha256(ctx.arguments)[:16]})" + ("; SHORTENED for display" if cut else ""))
+    lines.append(f"  arguments: {total} ({len(a_json)} chars of JSON, sha256 "
+                 f"{args_sha256(ctx.arguments)[:16]})" + ("; SHORTENED on lines 2-3" if cut else ""))
     lines.append(FACTS_END)
-    lines.append("Arguments as sent by the agent (data, escaped; approve only if you expected this exact call):")
-    lines.extend(ARGS_BAR + x for x in arg_lines)
+    if cut:
+        rows, clipped = _all_rows(args, total)
+        lines.append(f"Arguments, SHORTENED here too ({len(args)} of {total} listed, long ones cut):" if clipped
+                     else "All arguments in full, as sent by the agent (data, escaped):")
+        lines.extend(ARGS_BAR + x for x in rows)
     return "\n".join(lines)
 
 
-MAX_ARG_KEYS = 20
-MAX_ARG_CHARS = 300
+LINE_CELLS = 72                             # width of line 1 and of every line with agent text
+ROW_CELLS = LINE_CELLS - len(ARGS_BAR) - 1  # the bar itself may be drawn two columns wide
+KEY_CELLS = 20                              # a key longer than this is cut when space is short
+MIN_SHARE = 32                              # an argument shown cut gets at least this much of lines 2-3
+MAX_ALL_CELLS = 8000                        # all arguments below the facts: cells, and arguments
+MAX_ALL_ARGS = 200
 _SPACES = re.compile(r" {4,}")
 
 
-def _display(v: str) -> str:
-    """Escape for display; long runs of spaces (which can push text onto what looks like a
-    new line in a wrapping dialog) are shown as a count."""
-    return _SPACES.sub(lambda m: f"⟨{len(m.group(0))} spaces⟩", E.escape_line(v))
+def _mark_class() -> str:
+    """A regex class of the combining marks (categories Mn and Me) of every script. They are all in
+    planes 0, 1 and 14, so the other planes are not searched."""
+    marks = [c for r in (range(0x20000), range(0xE0000, 0xE1000)) for c in r
+             if unicodedata.category(chr(c)) in ("Mn", "Me")]
+    runs: list[list[int]] = []
+    for c in marks:
+        if runs and c == runs[-1][1] + 1:
+            runs[-1][1] = c
+        else:
+            runs.append([c, c])
+    return "[" + "".join(f"\\U{a:08x}-\\U{b:08x}" for a, b in runs) + "]"
 
 
-def argument_lines(arguments: dict[str, Any]) -> list[str]:
-    """One line per argument, each value capped on its own, so padding in one argument
-    cannot push another out of view; anything shortened is said so."""
-    if not arguments:
-        return ["arguments: (none)"]
-    keys = sorted(arguments, key=str)
-    out = [f"arguments ({len(keys)}):"]
-    cut = False
-    for k in keys[:MAX_ARG_KEYS]:
-        v = json.dumps(arguments[k], ensure_ascii=False, sort_keys=True, default=str)
-        if len(v) > MAX_ARG_CHARS:
-            v, cut = v[:MAX_ARG_CHARS] + f"... ({len(v)} chars)", True
-        out.append(f"  {E.escape_line(str(k))[:100]} = {E.escape_line(v)}")
-    if len(keys) > MAX_ARG_KEYS:
-        cut = True
-        out.append(f"  ... {len(keys) - MAX_ARG_KEYS} more arguments not shown")
-    if cut:
-        out.append(f"WARNING: arguments were shortened for display (sha256 "
-                   f"{args_sha256(arguments)[:16]}); approve only if you expected this exact call.")
+# Stacked combining marks can be drawn over the neighbouring lines, so over Mast's words. One or
+# two on a letter are normal text.
+_MARKS = re.compile(_mark_class() + "{3,}")
+# What must stay on one row: a JSON or Mast escape, a run of spaces shown as a count, a character.
+_UNIT = re.compile(r"\\u\{[0-9A-Fa-f]+\}|\\u[0-9A-Fa-f]{4}|\\.|⟨\d+ spaces⟩|.", re.S)
+
+
+def _question_line(ctx: CallContext, cut: bool) -> str:
+    """Line 1. The marks come first, so no tool name can push them out of view."""
+    name = f"{E.header_value(ctx.upstream)}.{E.header_value(ctx.tool)}"
+    why = {"changed": ["tool changed"], "new": ["new tool"]}.get(ctx.pin, [])
+    if ctx.tainted:
+        why.append("untrusted content")
+    if not why:
+        why = ["gate plugin"]
+    whys = [", ".join(why)] + ([f"{why[0]} +{len(why) - 1}"] if len(why) > 1 else [])
+    tails = ["?"] if ctx.compromised else [f"? Why: {w}" for w in whys]
+    for short in ([True] if cut else [False, True]):
+        head = ("Mast" + (" [SESSION COMPROMISED]" if ctx.compromised else "")
+                + (" [SHORTENED]" if short else "") + ": run ")
+        for tail in tails:
+            room = LINE_CELLS - len(head) - len(tail)
+            if len(name) <= room:
+                return head + name + tail
+    room -= 2                               # a cut name keeps its start and its end
+    return head + name[:room - room // 2] + "…" + name[-(room // 2):] + tail
+
+
+def _cells(s: str) -> int:
+    """Upper bound of the terminal columns of ``s``: every non-ASCII character counts as wide."""
+    return len(s) if s.isascii() else 2 * len(s) - len(s.encode("ascii", "ignore"))
+
+
+def _cut(text: str, cells: int, mark: str = "…") -> str:
+    """``text`` if it fits in ``cells``, else its start, never ending inside an escape, and ``mark``."""
+    if _cells(text) <= cells:
+        return text
+    out, left = [], cells - _cells(mark)
+    for m in _UNIT.finditer(text):
+        left -= _cells(m.group())
+        if left < 0:
+            break
+        out.append(m.group())
+    return "".join(out) + mark
+
+
+def _wrap(text: str) -> list[str]:
+    """Rows of at most ``ROW_CELLS``; the ones after the first are indented by Mast, so a value
+    cannot start a row that looks like another argument."""
+    rows, row, left = [], [], ROW_CELLS
+    for u in _UNIT.findall(text):
+        c = _cells(u)
+        if c > left:
+            rows.append("".join(row))
+            row, left = ["  "], ROW_CELLS - 2
+        row.append(u)
+        left -= c
+    return rows + ["".join(row)]
+
+
+def _escape_piles(text: str) -> str:
+    return _MARKS.sub(lambda m: "".join(f"\\u{{{ord(c):04X}}}" for c in m.group(0)), text)
+
+
+def _display(value: Any) -> str:
+    """JSON, escaped for display. Piles of combining marks are escaped too; long runs of spaces
+    (which can push text onto what looks like a new line in a wrapping dialog) become a count."""
+    v = E.escape_line(json.dumps(value, ensure_ascii=False, sort_keys=True, default=str))
+    v = _escape_piles(v)
+    return _SPACES.sub(lambda m: f"⟨{len(m.group(0))} spaces⟩", v)
+
+
+def _display_arguments(arguments: dict[str, Any]) -> list[tuple[str, str]]:
+    """(key, value) as shown, ordered by key: neither the order in which the agent sent them nor
+    their content decides which come first. Only as many as can be listed at all."""
+    return [(_display(str(k)), _display(arguments[k])) for k in sorted(arguments, key=str)[:MAX_ALL_ARGS]]
+
+
+def _shares(sizes: list[int], total: int) -> list[int]:
+    """Split ``total`` cells: small arguments get what they need, the others equal parts of the
+    rest, so padding in one argument cannot push another out of view."""
+    out = [0] * len(sizes)
+    for done, i in enumerate(sorted(range(len(sizes)), key=sizes.__getitem__)):
+        out[i] = min(sizes[i], total // (len(sizes) - done))
+        total -= out[i]
     return out
 
 
-def _argument_display(arguments: dict[str, Any]) -> tuple[list[str], bool]:
-    """Confirmation form: one line per argument (key and value JSON-encoded, then escaped),
-    each value capped on its own, so padding in one argument cannot push another out of view."""
-    if not arguments:
-        return ["(no arguments)"], False
-    keys = sorted(arguments, key=str)
-    out = []
-    cut = False
-    for k in keys[:MAX_ARG_KEYS]:
-        v = json.dumps(arguments[k], ensure_ascii=False, sort_keys=True, default=str)
-        kj = json.dumps(str(k), ensure_ascii=False)
-        if len(kj) > 100:
-            kj, cut = kj[:100] + f"...({len(kj)} chars)", True
-        if len(v) > MAX_ARG_CHARS:
-            v, cut = v[:MAX_ARG_CHARS] + f"...({len(v)} chars)", True
-        out.append(f"{_display(kj)} = {_display(v)}")
-    if len(keys) > MAX_ARG_KEYS:
-        cut = True
-        out.append(f"... {len(keys) - MAX_ARG_KEYS} more arguments not shown")
-    return out, cut
+def _first_rows(args: list[tuple[str, str]], count: int) -> tuple[list[str], bool]:
+    """Lines 2 and 3 without their bar (always two), and whether anything of the ``count``
+    arguments was left out."""
+    if not args:
+        return ["(no arguments)", ""], False
+    full = [f"{k} = {v}" for k, v in args]
+    sizes = [_cells(x) for x in full]
+    if len(full) <= 2 and max(sizes) <= ROW_CELLS:
+        return (full + [""])[:2], False
+    if sum(sizes) <= 2 * ROW_CELLS:
+        rows = _wrap("; ".join(full))
+        if len(rows) <= 2:
+            return (rows + [""])[:2], False
+    # 8: the shortest argument, `"" = 0; `. More than two lines are never needed of any of them.
+    short = [_cut(f"{_cut(k, KEY_CELLS)} = {v}", 2 * ROW_CELLS) for k, v in args[:2 * ROW_CELLS // 8]]
+    sizes = [_cells(x) for x in short]
+    for n in range(len(short), 0, -1):      # as many arguments as can be shown usefully
+        more = f"; +{count - n} more" if n < count else ""
+        total = 2 * ROW_CELLS - 2 - 2 * (n - 1) - len(more)
+        while total > 0:
+            shares = _shares(sizes[:n], total)
+            if n > 1 and any(s < min(z, MIN_SHARE) for s, z in zip(shares, sizes)):
+                break
+            rows = _wrap("; ".join(_cut(x, s) for x, s in zip(short, shares)) + more)
+            if len(rows) <= 2:
+                return (rows + [""])[:2], True
+            total -= 1                      # an escape that did not fit at the end of line 2
+    raise AssertionError("one argument always fits")  # pragma: no cover
+
+
+def _all_rows(args: list[tuple[str, str]], count: int) -> tuple[list[str], bool]:
+    """The arguments below the facts, each starting on its own row, and whether any of the
+    ``count`` arguments is cut or missing here too."""
+    sizes = [_cells(k) + 3 + _cells(v) for k, v in args]
+    if count == len(args) and sum(sizes) <= MAX_ALL_CELLS:
+        return [r for k, v in args for r in _wrap(f"{k} = {v}")], False
+    short = [f"{_cut(k, KEY_CELLS)} = {v}" for k, v in args]
+    shares = _shares([_cells(x) for x in short], MAX_ALL_CELLS)
+    rows = []
+    for (_, v), text, share in zip(args, short, shares):
+        rows += _wrap(_cut(text, share, f"…({len(v)} chars)"))
+    return rows, True
 
 
 def escape_leaves(value: Any) -> Any:

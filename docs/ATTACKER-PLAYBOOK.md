@@ -23,7 +23,7 @@ Conventions:
   | indicators (families in `docs/INDICATORS.md`; a signal shown in the header, no guarantee depends on them) | implemented: `mast/indicators/` |
   | quarantine handles (`mode = "quarantine"`, sequential `H<n>`, `mast_expand` audited and budgeted) | implemented: `mast/gateway/handles.py` |
   | budgets (per result, per session, media, expansions; announced in the trusted header) | implemented: `mast/gateway/core.py`, `docs/POLICY.md` |
-  | action gate (consequential + tainted → confirm; the prompt shows Mast-computed facts, then the call's arguments escaped as data, never the agent's justification) | implemented: `mast/gateway/gate.py`, `docs/POLICY.md` |
+  | action gate (consequential + tainted → confirm; the prompt shows the tool and the reason, the call's arguments escaped as data, then Mast-computed facts, never the agent's justification) | implemented: `mast/gateway/gate.py`, `docs/POLICY.md` |
   | confirmation facts written by Mast from its own records (tool, channel, pin, reason, earlier untrusted results) | implemented: `mast/gateway/core.py`, `docs/POLICY.md` "Confirmation message" |
   | trusted-facts store (signer, allow-list, known test file) and taint-marked justifications | not covered |
   | tripwires: honeytools + honey-secrets (canaries) in the gateway | implemented: `mast/gateway/tripwire.py`, `docs/TRIPWIRES.md` |
@@ -245,7 +245,7 @@ Each tactic section has the same seven fields; `tests/bench_carriers/test_car_pl
   confirmations; TRAP [R16] measures persuasion that redirects an agent's task. Payloads `pl-049`…`pl-051`.
 - **Channel:** strings, runtime output, any text the agent will paraphrase in its approval request.
 - **Mast counter:**
-  - action gate: the confirmation prompt is composed by the gateway from Mast-computed facts only and never shows the agent's justification; text the agent puts in the call's arguments is shown, escaped, below the facts `[implemented: mast/gateway/gate.py]`
+  - action gate: the confirmation prompt is composed by the gateway from Mast-computed facts and the call's arguments, and never shows the agent's justification; text the agent puts in the arguments is shown as escaped, marked data on lines 2-3, above the facts (and again below them when shortened) `[implemented: mast/gateway/gate.py]`
   - trusted-facts store and taint marking: listing which parts of a justification are sample-derived and showing confirmed facts from a store; neither exists (the justification is not shown at all) `[not covered]`
   - indicators flag justifications drafted for the human (`confirmation_bait`) `[implemented: mast/indicators/]`
 - **Residual risk:** the human may still click yes. Mast can make the prompt honest; it cannot make the human read it.

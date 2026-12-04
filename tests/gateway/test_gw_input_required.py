@@ -67,7 +67,7 @@ def test_input_required_decline_denies(tmp_path, cb_factory):
             r = await c.call_tool("meta_trusted", {"text": "go"})
             assert r.is_error is True
             t = _texts(r)[0]
-            assert t.startswith("[mast] gate denied") and "did not approve" in t and "not forwarded" in t
+            assert t.startswith("[mast] gate denied") and "too fast for a person" in t and "not forwarded" in t
     anyio.run(main)
     assert len(cb.calls) == 1
 
@@ -95,7 +95,7 @@ def test_input_required_state_is_bound_single_use_and_unforgeable(tmp_path):
         r = await s.call_tool("meta_trusted", args, allow_input_required=True)
         assert isinstance(r, T.InputRequiredResult), r
         req = r.input_requests["mast_confirm"]
-        assert req.method == "elicitation/create" and "Mast gate" in req.params.message
+        assert req.method == "elicitation/create" and req.params.message.startswith("Mast: run stub.meta_trusted?")
         return r.request_state
 
     async def retry(s, args, state, responses=yes):

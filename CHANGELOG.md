@@ -17,9 +17,22 @@ the audit log; such changes are listed under **Changed**).
   upstream could change them after approval with no pin event. Existing pin files migrate: an entry whose old
   hash still matches is upgraded (trust on first use for the added fields, noted in the audit log); a mismatch
   stays a change. `mast pins accept` refuses a pending record of an older Mast where the pin is already new.
+- A call whose arguments hold NaN or Infinity at any depth is refused before the gate, for every tool, with a `note` in
+  the audit log. The confirmation question showed `Infinity` while the upstream received `null`.
 
 ### Changed
 
+- The confirmation question starts with the call: line 1 has the tool, why Mast asks, and `[SHORTENED]` or
+  `[SESSION COMPROMISED]`; lines 2-3 have the arguments; then come the facts, and all arguments if they were shortened.
+  Claude Code's terminal shows three lines only (seen on 2.1.336), and the arguments used to come last. Every line
+  with agent text still starts with the bar, and is now at most 72 columns wide so that an 80-column client
+  neither cuts it nor wraps it into rows without one. Three or more combining marks in a row, of any script, are escaped.
+- A confirmation that did not end in a yes says what happened: declined, closed, form sent without approval, client
+  error, no answer, or an answer too fast for a person (under 750 ms: the client may not have shown the question).
+  All stay denies, and the time never allows anything. The audit log's `gate` event has the new facts
+  `confirmation_outcome`, `confirmation_waited_ms` and `confirmation_action`, and is now also written when a
+  non-consequential call was confirmed. Both elicitation paths record them, also when a tripwire fired while the human
+  was asked. `docs/INTEGRATIONS.md` lists which clients are reported to show the question.
 - `mast serve` no longer holds `tools/list` until the scan worker has compiled the rules. On a loaded host that
   took longer than clients wait (no tools in the session) and longer than the 30 s worker start limit (all
   metadata reported unscanned). Tools not scanned yet are listed with their upstream text and schemas withheld,

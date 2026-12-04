@@ -197,14 +197,14 @@ lone surrogates in values stay `\u` escapes and a record is always one line.
 | `session` | all | session id (`<UTC time>-<8 hex>`) |
 | `event` | all | `call` \| `result` \| `expand` \| `gate` \| `budget` \| `note` \| `tripwire` \| `pins` |
 | `call` | most | Mast call id |
-| `upstream`, `tool` | call, result, gate | where the call went |
-| `args_sha256` | call, gate | SHA-256 of the canonical JSON of the arguments (sorted keys) |
+| `upstream`, `tool` | call, result, gate, note (a refused call) | where the call went, or would have gone |
+| `args_sha256` | call, gate, note (a refused call) | SHA-256 of the canonical JSON of the arguments (sorted keys) |
 | `channel` | call, result, gate, expand | `trusted` \| `untrusted` |
 | `chars`, `shown`, `truncated` | result, expand, budget | as in the header (`shown` is a list of ranges when a result had several text items) |
 | `findings` | result, expand | `[{rule_id, family, offset, length, severity}]` |
 | `semantic` | result, expand | only with `[semantic]` on: `{model, quarantine_level, flag_level, findings: [{item, rule_id, family, offset, length, severity, line}], flagged, quarantined, errors: [{item, error}]}` (docs/POLICY.md, "Semantic layer"); quarantine-level findings also appear in `findings` |
 | `mode` | call, result, expand | `envelope` \| `quarantine` |
-| `gate` | call, gate | `{action, reason}` (`gate` events add `facts`) |
+| `gate` | call, gate | `{action, reason}` (`gate` events add `facts`; once a confirmation ended these include `confirmation_outcome` and `confirmation_waited_ms`, the milliseconds from the question to the answer (`null` if nobody was asked or the retry's state is unknown), `confirmation_action` when the client answered but did not allow the call, and on protocol 2026-07-28 `confirmation_asked_in`; values: [POLICY.md](POLICY.md) "When the answer is not a yes") |
 | `status` | result | `ok` \| `error` \| `timeout` \| `unavailable` \| `oversize` (discarded by `max_message_bytes`) |
 | `elapsed_ms` | result, expand | wall time of the call |
 | `handle`, `of_call` | expand | which handle, from which call |
@@ -215,8 +215,9 @@ lone surrogates in values stay `\u` escapes and a record is always one line.
 | `pin` | pins | `{status: changed\|new, mode}`; `pins` events are written when a tool is hidden or flagged, when a hidden tool is called, and when a pin file is unusable |
 
 A `gate` event is written for every consequential call and every call that is not plainly
-allowed. A tripping call writes a `tripwire` event (with `args_sha256`) and no `call` or `result`
-event: it is never forwarded. A session ended by `on_trip = "terminate"` ends with a `note`
+allowed (so also for one the human had to confirm). A tripping call writes a `tripwire` event (with `args_sha256`) and no `call` or `result`
+event: it is never forwarded. Neither does a call refused for NaN or Infinity in its arguments: it
+writes a `note` event `call refused: NaN or Infinity in the arguments`. A session ended by `on_trip = "terminate"` ends with a `note`
 event `session terminated by tripwire <kind>:<name>`. Consumers must ignore unknown keys; new keys may appear without a version bump, a
 change of meaning bumps `v`. Raw sample content is never logged unless `audit_content = true`
 (hashes and offsets only).
