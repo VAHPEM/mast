@@ -258,7 +258,8 @@ def test_packaging_sources_compile_on_minimum_python():
 
 # Files a source distribution must carry besides mast/ (README quick start, NOTICE / README links, docs).
 SDIST_REQUIRED = ("pyproject.toml", "README.md", "LICENSE", "NOTICE", "LICENSING.md", "CHANGELOG.md",
-                  "SECURITY.md", "CONTRIBUTING.md", "MANIFEST.in", "examples/policy-labhand.toml")
+                  "SECURITY.md", "CONTRIBUTING.md", "MANIFEST.in", "examples/policy-labhand.toml",
+                  "examples/policy-ida.toml")
 
 
 def _tree_files() -> list[str]:

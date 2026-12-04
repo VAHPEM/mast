@@ -201,33 +201,161 @@ consequential = false
 Tool names differ between GhidraMCP versions: run `mast config check` and adjust the list. A rule for a tool the
 server does not have is ignored; a tool the policy does not name stays untrusted and consequential.
 
+## Hex-Rays IDA MCP
+
+[HexRaysSA/ida-mcp](https://github.com/HexRaysSA/ida-mcp) is the official server and speaks stdio:
+`uvx ida-mcp stdio --agent=<label>`. Its README asks for Git, uv, and "IDA 9.4 or higher with idalib and Python
+3.11+". Release 20261028.0.3 has six tools:
+
+| tool | what it does | in `examples/policy-ida.toml` |
+|---|---|---|
+| `reference` | searches the IDA Python API documentation | not consequential |
+| `list_databases` | lists the open databases | not consequential |
+| `open_database` | loads a binary and analyses it | consequential |
+| `execute_python` | runs Python against the open database: all reading and all writing | consequential |
+| `save_database` | saves the database | consequential |
+| `close_database` | releases the database | consequential |
+
+The complete policy is [examples/policy-ida.toml](../examples/policy-ida.toml). It was **checked against a stub
+that serves the published tool list, not against IDA** (`tests/gateway/test_gw_ida_policy.py`; no licence here;
+the names were read from the release's source).
+Set `command` to the full path of your `uvx`. The first `uvx` run downloads the package, which can take longer
+than Mast waits for a server to start, so fetch it once before the first session:
+
+<!-- doc-test: skip downloads ida-mcp from PyPI -->
+```sh
+uvx ida-mcp@20261028.0.3 --help
+/home/you/mast/.venv/bin/mast config check /home/you/mast/examples/policy-ida.toml
+```
+
+**The limit of this setup.** `execute_python` is the only way to decompile, list functions or read strings, and it
+is the same tool that renames and patches. A policy decides per tool, so it cannot separate the two: once the
+session holds untrusted content, nearly every useful call asks the human. Do not mark `execute_python` as not
+consequential to get rid of the questions. Read the code before you approve it; a long script does not fit the
+question's first lines ("Which clients show the question").
+
+**Mast does not sandbox that Python.** Hex-Rays writes in its
+[announcement](https://hex-rays.com/blog/hex-rays-ida-mcp-server) (2026-09-25) that "because IDA does not yet
+isolate its Python interpreter from the wider system, the agent can evaluate scripts that reach beyond IDA’s
+database", and recommends "running the harness and IDA MCP in a sandboxed environment when dealing with untrusted
+data". Do that. Mast's gate is a question to a person, not a boundary around what approved code can do.
+
 ## ida-pro-mcp
 
-ida-pro-mcp runs as a plugin inside IDA and serves MCP over HTTP; Mast needs a stdio upstream, so use the
-package's stdio entry point that forwards to the plugin (see the ida-pro-mcp README for the command of your
-version). The same pattern as GhidraMCP applies: everything untrusted, reading tools not consequential, renaming,
-commenting, retyping and any tool that evaluates code (for example `py_eval`) consequential:
+[mrexodia/ida-pro-mcp](https://github.com/mrexodia/ida-pro-mcp) now says in its README: "I recommend using the
+[Official Hex-Rays IDA MCP Server](https://github.com/HexRaysSA/ida-mcp) instead!". If you use it anyway, its
+headless server `idalib-mcp --stdio` is a stdio upstream. It has separate reading tools, so Mast can ask less.
+
+The names below are from the repository's `main` branch on 2026-12-04 (commit `127f4da`, version 2.0.0), read
+from its source and **checked against a stub that serves the published tool list, not against IDA**. The latest
+release and the PyPI package (so `uvx ida-pro-mcp`) are 1.4.0 from 2025-10-06: its `idalib-mcp` has no `--stdio`
+and its tools have older names such as `decompile_function`. Install from the commit into its own venv
+and activate idalib as its README says:
+
+<!-- doc-test: skip downloads ida-pro-mcp from GitHub; needs IDA -->
+```sh
+/opt/ida-pro-mcp/.venv/bin/python -m pip install https://github.com/mrexodia/ida-pro-mcp/archive/127f4da7aaad8a5eceee98b28a82f7387d22cb4f.zip
+```
 
 ```toml
 [upstreams.ida]
-command = "/home/you/.local/bin/uvx"
-args = ["ida-pro-mcp"]
+command = "/opt/ida-pro-mcp/.venv/bin/idalib-mcp"
+args = ["--stdio"]                            # no --unsafe: it adds py_eval, py_exec_file and the debugger tools
 default_channel = "untrusted"
 default_consequential = true
-timeout = 600
+trust_upstream_meta = false
+timeout = 900
 
-[upstreams.ida.tools.decompile_function]
+[upstreams.ida.tools.idb_list]
 consequential = false
-[upstreams.ida.tools.disassemble_function]
+[upstreams.ida.tools.list_funcs]
 consequential = false
-[upstreams.ida.tools.list_functions]
+[upstreams.ida.tools.lookup_funcs]
 consequential = false
-[upstreams.ida.tools.list_strings]
+[upstreams.ida.tools.list_globals]
 consequential = false
-# rename_*, set_comment, set_*_type, py_eval: consequential (default)
+[upstreams.ida.tools.imports]
+consequential = false
+[upstreams.ida.tools.decompile]
+consequential = false
+[upstreams.ida.tools.disasm]
+consequential = false
+[upstreams.ida.tools.xrefs_to]
+consequential = false
+[upstreams.ida.tools.callees]
+consequential = false
+[upstreams.ida.tools.find_regex]
+consequential = false
+[upstreams.ida.tools.get_bytes]
+consequential = false
+[upstreams.ida.tools.get_string]
+consequential = false
+[upstreams.ida.tools.int_convert]
+consequential = false
+# idb_open, idb_close, idb_save, rename, patch, set_type, set_comments, py_eval, py_exec_file: consequential
 ```
 
-The tool names above are examples: `mast config check` prints the names your ida-pro-mcp serves.
+- Every analysis call takes `database=<session id>` (from `idb_open` or `idb_list`).
+- `idb_open` asks once the session holds untrusted content. It loads a sample and writes database files.
+- The other route, `ida-pro-mcp` over stdio to the plugin inside the IDA GUI, serves what the plugin has enabled.
+  An [open issue](https://github.com/mrexodia/ida-pro-mcp/issues/564) reports that the plugin registers the
+  code-execution tools by default, and in the same source new tools start enabled. Mast keeps them consequential
+  (the policy does not name them), but switch them off in the plugin's configuration if you do not need them. The
+  plugin's HTTP port is outside Mast: other local programs can call it directly.
+- `mast config check` prints the names your version serves; a tool the policy does not name stays untrusted and
+  consequential.
+
+## Servers that only speak HTTP
+
+Mast's upstreams are stdio only. For a server that offers only HTTP, a stdio-to-HTTP bridge can stand in between.
+This recipe uses [mcp-proxy](https://github.com/sparfenyuk/mcp-proxy) 0.15.2, the version that was checked; install
+it into its own venv:
+
+<!-- doc-test: skip downloads mcp-proxy from PyPI -->
+```sh
+python3 -m venv /opt/mcp-proxy
+/opt/mcp-proxy/bin/python -m pip install mcp-proxy==0.15.2
+```
+
+Start the HTTP server yourself, **bound to loopback** (`127.0.0.1`, never `0.0.0.0`), and point the bridge at its
+Streamable HTTP URL. The tool in this example is the toy one from the check:
+
+```toml
+[upstreams.web]
+command = "/opt/mcp-proxy/bin/mcp-proxy"
+args = ["--transport", "streamablehttp", "http://127.0.0.1:18431/mcp"]
+default_channel = "untrusted"
+default_consequential = true
+trust_upstream_meta = false
+timeout = 300
+
+[upstreams.web.tools.get_strings]             # the toy server's one reading tool
+consequential = false
+```
+
+**The bridge and the server run outside Mast's control.** Mast starts the bridge as the upstream command and sees
+only what the bridge writes on stdio. It does not see or restrict the bridge's HTTP traffic, does not start or
+check the HTTP server, and cannot stop other local programs from calling that server's port directly, without
+envelope, gate or audit log.
+
+**Pinning** (from Mast's code, not tried through a bridge): Mast pins the tool definitions that the bridge hands
+it, under the upstream's name (here `web`). The URL and the identity of the server behind it are not pinned: another
+server on that port with the same definitions passes. A changed or new definition is hidden when Mast lists the
+tools again (a new session, or a `list_changed` notification); whether the bridge forwards that notification is not
+tested.
+
+**Timeouts** (from Mast's code, not tried through a bridge): `timeout` (default 120 s) is how long Mast waits for a
+call before it answers `[mast] upstream timeout ...`. It says nothing about the HTTP server, which may go on working
+on the request and may still change its database: whether a cancellation reaches it is not tested. At startup Mast
+waits 60 s for the bridge to answer.
+
+**What was tested**, once, on 2026-12-03 with Mast at `b853fbc`, not repeated on later code
+([record](research/integration-ida-http.md)): one toy tool, `mcp-proxy` 0.15.2, Streamable HTTP, loopback, macOS,
+no login. The result arrived in Mast's envelope as untrusted content.
+
+**Not tested:** real HTTP-only RE servers, SSE, pinning and timeouts through the bridge, the confirmation question
+through it, a server that is down or goes away, large results, login (tokens, headers, OAuth), TLS, a server on
+another machine, Linux and Windows.
 
 ## Several servers behind one Mast
 
