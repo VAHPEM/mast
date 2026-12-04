@@ -164,7 +164,7 @@ Details in POLICY.md, "Tool metadata is untrusted text".
 ## Trusted messages
 
 Errors Mast produces itself (unknown tool, disabled tool, gate denial, upstream timeout, upstream
-not running, upstream result too large, budget refusal of `mast_expand`) are single `[mast] ...`
+not running, upstream result too large, arguments over `max_argument_bytes`, budget refusal of `mast_expand`) are single `[mast] ...`
 text items with `isError: true` and no envelope. They carry only Mast's own words and values
 (tool names are validated, the rest is escaped); a failed upstream start shows only the error
 type unless the OS wrote the text (the full text is on stderr).
@@ -217,7 +217,10 @@ lone surrogates in values stay `\u` escapes and a record is always one line.
 A `gate` event is written for every consequential call and every call that is not plainly
 allowed (so also for one the human had to confirm). A tripping call writes a `tripwire` event (with `args_sha256`) and no `call` or `result`
 event: it is never forwarded. Neither does a call refused for NaN or Infinity in its arguments: it
-writes a `note` event `call refused: NaN or Infinity in the arguments`. A session ended by `on_trip = "terminate"` ends with a `note`
+writes a `note` event `call refused: NaN or Infinity in the arguments`. So do a call with a tool name over
+1024 characters, one whose canary search passes its work limit (TRIPWIRES.md), and a call over
+`max_argument_bytes` (`call refused: arguments of N bytes over max_argument_bytes=M`, without
+`args_sha256`; `upstream` and `tool` only for a known tool). A session ended by `on_trip = "terminate"` ends with a `note`
 event `session terminated by tripwire <kind>:<name>`. Consumers must ignore unknown keys; new keys may appear without a version bump, a
 change of meaning bumps `v`. Raw sample content is never logged unless `audit_content = true`
 (hashes and offsets only).

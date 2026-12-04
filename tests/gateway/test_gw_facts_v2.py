@@ -1,7 +1,9 @@
 """Trusted-facts confirmations (tactic A10): the human sees only Mast-computed facts."""
 from __future__ import annotations
 
+import json
 import re
+import sys
 from types import SimpleNamespace
 
 import anyio
@@ -10,7 +12,9 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 
 from mast import envelope as E
-from mast.gateway.core import ARGS_BAR, FACTS_END, Gateway, _display, confirmation_message
+from mast.audit import args_sha256
+from mast.gateway.core import (ARGS_BAR, FACTS_END, HUGE_JSON_CHARS, MAX_ALL_CELLS, Gateway, _display,
+                               _has_non_finite, confirmation_message)
 from mast.gateway.gate import CallContext, Decision
 from mast.policy import parse_policy
 
@@ -174,6 +178,75 @@ def test_facts_v2_confirm_hostile_args_property(args):
     _check(confirmation_message(_ctx(args), Decision("confirm", "r")), args)
 
 
+# Longer than HUGE_JSON_CHARS: only a start of such a value is escaped.
+N = HUGE_JSON_CHARS + 50_000
+HUGE = {
+    "plain": "x" * N,
+    "backslashes": "\\" * N,
+    "bidi": "\u202e" * N,
+    "marks": "\u0653" * N,
+    "marks_across_the_cut": "a" * 7900 + "\u0301" * N,
+    "boundary_words": "MAST-DATA <|x|> \\u{41} " * (N // 20),
+    "spaces_across_the_cut": "a" * 7900 + " " * N + "b" * 20_000,
+    "nested": [["\n\x1b"]] * (N // 8),
+    "wide": "漢" * N,
+}
+
+
+def _huge_checks(args):
+    """The layout of a huge call; returns the rows below the facts, unwrapped."""
+    msg = confirmation_message(_ctx(args), Decision("confirm", "r"))
+    _check(msg, args)
+    one, _, facts, rest = _split(msg)
+    assert "[SHORTENED]" in one
+    assert any(f.endswith(f"sha256 {args_sha256(args)[:16]}); SHORTENED on lines 2-3") for f in facts)
+    assert len(msg) < 60_000
+    return _unwrap(rest[1:])
+
+
+@pytest.mark.parametrize("name", sorted(HUGE))
+def test_facts_v2_huge_value_is_cut_safely_and_shows_its_start(name):
+    value = HUGE[name]
+    args = {"v": value, "z": 1}
+    got = _huge_checks(args)
+    whole = f'"v" = {_display(value)}'       # the same escaping of the whole value
+    m = re.fullmatch(r"(.*)…\((\d+) chars\)", got[0])
+    shown = m.group(1)
+    assert whole.startswith(shown) and len(shown) > 1000
+    assert int(m.group(2)) == len(json.dumps(value, ensure_ascii=False, sort_keys=True))
+    # the cut is between two units: none of an escape is left over at the end
+    assert re.fullmatch(r"(?:\\u\{[0-9A-F]+\}|\\u[0-9a-f]{4}|\\.|⟨\d+ spaces⟩|[^\\⟨])*", shown, re.S)
+    assert not re.search("[\u0300-\u036f\u0653]{3}", shown)
+    changed = {"v": value[:-1] + type(value)(["other"] if isinstance(value, list) else "Q"), "z": 1}
+    assert args_sha256(changed)[:16] not in confirmation_message(_ctx(args), Decision("confirm", "r"))
+
+
+def test_facts_v2_huge_run_of_spaces_across_the_cut_is_counted_in_full():
+    got = _huge_checks({"v": HUGE["spaces_across_the_cut"]})
+    assert f"a⟨{N} spaces⟩bbb" in got[0] and "    " not in got[0]
+
+
+def test_facts_v2_huge_value_that_is_one_count_still_says_shortened():
+    got = _huge_checks({"v": " " * N, "w": "after"})
+    assert got == [f'"v" = "⟨{N} spaces⟩"', '"w" = "after"']
+
+
+def test_facts_v2_huge_key_and_many_huge_values():
+    got = _huge_checks({"k" * N: 1})
+    assert got == ['"' + "k" * 17 + "… = 1"]
+    got = _huge_checks({f"k{i:03}": "y" * 5000 for i in range(200)} | {"a": "first"})
+    assert got[0] == '"a" = "first"' and all(r.endswith("…(5002 chars)") for r in got[1:])
+
+
+def test_facts_v2_huge_arguments_are_not_escaped_whole(monkeypatch):
+    seen = []
+    real = E.escape_line
+    monkeypatch.setattr(E, "escape_line", lambda s: seen.append(len(s)) or real(s))
+    confirmation_message(_ctx({"v": "x" * 2_000_000, "k" * 2_000_000: ["y"] * 200_000}),
+                         Decision("confirm", "r"))
+    assert sum(seen) < 10 * MAX_ALL_CELLS
+
+
 def _first3(args, **kw):
     return confirmation_message(_ctx(args, **kw), Decision("confirm", "r")).split("\n")[:3]
 
@@ -297,6 +370,19 @@ def test_non_finite_numbers_are_refused_before_the_gate(tmp_path, wrap, value, c
 
 
 CONSEQ = H.upstream_block("stub", extra='[upstreams.stub.tools.meta_trusted]\nconsequential = true\n')
+
+
+def test_non_finite_search_of_huge_arguments_does_not_walk_them_in_python():
+    calls = []
+    value = {"a": [1.5, "x"] * 100_000, "b": [{"c": 1}]}
+    sys.setprofile(lambda frame, event, arg: calls.append(1) if event in ("call", "c_call") else None)
+    try:
+        assert _has_non_finite(value) is False
+    finally:
+        sys.setprofile(None)
+    assert len(calls) < 100
+    value["b"][0]["c"] = [float("-inf")]
+    assert _has_non_finite(value) is True and _has_non_finite({float("nan"): 1}) is True
 
 
 def test_facts_v2_end_to_end_elicitation_shows_result_hashes_not_prose(tmp_path):

@@ -25,6 +25,7 @@ result_media = 8             # untrusted images/audio passed per result
 session_media = 200          # ... per session
 result_media_chars = 4000000 # base64 chars of passed media per result
 session_media_chars = 40000000  # ... per session
+max_argument_bytes = 4000000 # largest tool call: UTF-8 bytes of its arguments' JSON (cannot be switched off)
 
 [quarantine]
 max_inline_chars = 512       # longer lines become handles
@@ -265,6 +266,12 @@ end of facts.
   a silent one: line 1 says `[SHORTENED]`. Read all the arguments before you approve such a call.
 - **After the facts**, only when shortened, come all the arguments, each starting on a line of its own. Above 8000
   columns of text or 200 arguments they are cut here too, and the heading says `Arguments, SHORTENED here too`.
+  There, a cut value ends in `…(N chars)`: N counts the characters of the value as shown.
+- **Huge arguments** (over 256000 characters of JSON in all), so that building the question does not hold up other
+  calls: line 1 always says `[SHORTENED]`, even if a count of spaces made lines 2-3 complete; of a long key or value
+  only a start is escaped, still more than the question can show (a run of spaces counted there is counted in full);
+  and N in `…(N chars)` is the length of the value's JSON, before the escaping for display. The size and sha256 in
+  the facts always cover all the arguments, and all of them are forwarded.
 
 **Agent or sample text can never be, or pass for, a line of Mast.** Keys and values are JSON-encoded (a line break is
 `\n`), then escaped like envelope content (bidi, zero-width, controls become `\u{XXXX}`); runs of four or more spaces are
@@ -344,6 +351,23 @@ plus a `budget` audit event; later smaller items may still fit. Media dropped by
 `untrusted_images = "drop"` or without base64 data cost nothing. Within one result only the
 first drop of each kind and reason gets its own line; the others are counted in one
 `[mast] note N more image items dropped (<reason>) tool=... call=...` line.
+
+`max_argument_bytes` (default 4000000) limits what the agent can send in one call, and so bounds the
+parts of the work and memory that grow with its size (not all of the time one call can keep the others
+waiting: see below). It is the number of UTF-8 bytes of
+the arguments as compact JSON (no spaces, characters not turned into `\u` escapes, quotes and
+backslashes escaped), one value for all upstreams and every tool, Mast's own included. A positive
+integer: it cannot be switched off, only raised. A call over it is refused before anything else is
+done with it: not forwarded, not shown to the gate or the human, not searched for canaries (so a
+canary in it does not trip, and it does not change what the tripwires remember of earlier calls). A
+honeytool call over it still trips. The agent gets `[mast] call refused ...` with the size and the
+limit, and the audit log a `note` event with both and nothing of the content. It does not save the MCP
+SDK's reading and parsing of the message, which happen before Mast sees the call.
+
+The tool name is not counted: a name over 1024 characters (no tool Mast exposes comes near) is
+refused the same way, unread. With a canary configured, the search of a call within the limit can
+still take seconds, and a call with very many encoded-looking strings is refused
+([TRIPWIRES.md](TRIPWIRES.md) "What is not searched").
 
 Untrusted images and audio are validated before they are forwarded (a malformed media block can
 wedge a conversation, since model APIs reject it and every later request replays it; and the

@@ -22,6 +22,17 @@ MIN_CANARY_CHARS = 8        # normalised, separators removed
 DECODE_DEPTH = 2            # base64 / hex layers looked through in each argument string
 MAX_LEAVES = 10_000         # argument leaves inspected (bounds work on a hostile argument tree)
 MAX_DEPTH = 64
+# The decoder's limits are per string, and a call has up to MAX_LEAVES of them. So the work of one
+# call's strings together, not counting the costliest one, is limited too: one string is never
+# refused, however costly. Work = budget units of ``decode_layers`` plus CANDIDATE_WORK for each
+# candidate it charges (the fixed cost of a short blob). The limit is 0.5-2 s of CPU (macOS arm64).
+CANDIDATE_WORK = 256
+MAX_SEARCH_WORK = 32_000_000
+
+
+class SearchTooCostly(Exception):
+    """The canary search of one call passed MAX_SEARCH_WORK before it finished: the call must
+    not be forwarded, since part of it was not searched."""
 
 
 def compact(s: str) -> str:
@@ -153,8 +164,13 @@ class Tripwires:
     def find_canary(self, name: str, arguments: Any) -> Canary | None:
         """The first canary present in a call (tool name + every argument leaf), after
         normalisation, through base64/hex layers, and split across the leaves of this call or
-        across consecutive calls. Every call is fed through here, so the cross-call tail is
-        complete."""
+        across consecutive calls.
+
+        The gateway feeds every call through here that it may forward, so the cross-call tail has
+        the values of every forwarded call. It does not feed a call over ``max_argument_bytes`` or
+        with a too long unknown name (both refused). Raises SearchTooCostly when the strings'
+        decoding work passes MAX_SEARCH_WORK and no canary was found up to there; the tail is then
+        left as it was, as that call is not forwarded either."""
         if not self.canaries:
             return None
         leaves: list[str] = [name]
@@ -165,9 +181,21 @@ class Tripwires:
         # Whole canaries: in the name, a key or a value, or split over several values of
         # this call (values joined in a stable order), or inside a base64/hex layer.
         hay = [compact(x) for x in leaves] + [vals]
+        spent: list[tuple[int, int]] = []
+        total = largest = 0
         for leaf in leaves:
-            for _, _, _, plain in decode_layers(leaf, depth=DECODE_DEPTH):
+            for _, _, _, plain in decode_layers(leaf, depth=DECODE_DEPTH, spent=spent):
                 hay.append(compact(plain))
+            units, candidates = spent.pop()
+            work = units + CANDIDATE_WORK * candidates
+            total, largest = total + work, max(largest, work)
+            if total - largest > MAX_SEARCH_WORK:
+                # A canary already in view still trips; "split across calls" is not judged, so a
+                # call that is not forwarded never completes one.
+                for c in self.canaries:
+                    if any(c.compact in h for h in hay):
+                        return c
+                raise SearchTooCostly
         tail, self._tail = self._tail, (self._tail + vals)[-self._tail_len:] if self._tail_len else ""
         for c in self.canaries:
             if any(c.compact in h for h in hay):

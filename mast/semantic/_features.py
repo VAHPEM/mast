@@ -1,8 +1,9 @@
 """Text normalisation and n-gram features for the semantic detector (docs/SEMANTIC.md).
 
 Pure functions of their input: no hashing that depends on PYTHONHASHSEED, no threads, no floats.
-The same functions are used for training (mast/semantic/train.py) and inference, so the two can
-never drift apart.
+Training (mast/semantic/train.py) and inference share the normalisation and tokens here. Inference
+(_model.py) does not build the feature strings of ``features``: it adds the same weights from reused
+sums, and only the tests (tests/semantic/test_sem_joins.py) tie the two together.
 """
 
 from __future__ import annotations
@@ -33,6 +34,52 @@ _TABLE = dict(_DROP)
 _TABLE.update({cp: None for lo, hi in MARKS for cp in range(lo, hi + 1)})
 _TABLE.update({ord(d): "0" for d in "123456789"})   # digits: shape only (ids, ports, canaries)
 _DIGITS = {ord(d): "0" for d in "123456789"}
+
+
+def _any_of(table: dict) -> re.Pattern:
+    """A search that finds every key of a str.translate table (and any character beyond the BMP,
+    so that re can use a bitmap)."""
+    spans: list[list[int]] = []
+    for cp in sorted(cp for cp in table if cp < 0x10000):
+        if spans and cp == spans[-1][1] + 1:
+            spans[-1][1] = cp
+        else:
+            spans.append([cp, cp])
+    spans.append([0x10000, 0x10FFFF])
+    return re.compile("[" + "".join(f"\\U{lo:08x}-\\U{hi:08x}" for lo, hi in spans) + "]")
+
+
+_DROP_RE = _any_of(_DROP)
+_TABLE_RE = _any_of(_TABLE)
+REPLACE_MAX = 4      # distinct keys replaced one by one; more: one str.translate pass
+REPLACE_MIN = 32     # a shorter text with a match goes to str.translate at once
+
+
+def _translate(text: str, table: dict, search: re.Pattern) -> str:
+    """text.translate(table), which looks every character up in a dict: here the keys present are
+    replaced one by one, at most REPLACE_MAX of them. No replacement is itself a key of these
+    tables, so the order is free, and translate gives the same result on a partly replaced text.
+    A further key, or a match that is no key (a character beyond the BMP), goes to translate at
+    once, as does a short text: the extra cost is bounded by REPLACE_MAX + 1 searches and replace
+    passes."""
+    pos = 0
+    for _ in range(REPLACE_MAX):
+        m = search.search(text, pos)
+        if m is None:
+            return text
+        if len(text) <= REPLACE_MIN:
+            return text.translate(table)
+        c = m.group()
+        cp = ord(c)
+        if cp not in table:
+            return text.translate(table)
+        pos = m.start()                 # no key before it, and replacing c keeps that so
+        text = text.replace(c, table[cp] or "")
+    return text if search.search(text, pos) is None else text.translate(table)
+
+
+_ASCII_LOWER_DIGITS = bytes.maketrans(b"ABCDEFGHIJKLMNOPQRSTUVWXYZ123456789",
+                                      b"abcdefghijklmnopqrstuvwxyz000000000")
 NFKC_KEEP = MAX_NORM + 128   # NFKC output kept per window before the remaining passes (cost bound)
 NFKC_CHUNK = 32             # raw characters normalised at a time until NFKC_KEEP is reached
 
@@ -41,7 +88,6 @@ NFKC_CHUNK = 32             # raw characters normalised at a time until NFKC_KEE
 _HOMO = str.maketrans("аеорсхуікјѕԁԛԝһӏ", "aeopcxyikjsdqwhl")
 _CYR = re.compile(r"[\u0400-\u04ff]")
 _MIXED_WORD = re.compile(r"\b(?=\w*?[a-z])(?=\w*?[\u0400-\u04ff])\w+")
-_WS = re.compile(r"\s+")
 # Letter spacing ("i g n o r e", "i.g.n.o.r.e", "i-g-n-o-r-e"): a run of at least three single
 # letters/digits separated by one repeated non-word character is joined. Word gaps (the separator
 # around a space) stay, so "a n   b y" -> "an   by".
@@ -120,18 +166,25 @@ def normalize(text: str) -> str:
     leftover combining marks, join letter-spaced runs, digits -> 0 (hex-like tokens and digit runs:
     one 0), un-homoglyph mixed words, collapse whitespace. Total: never raises on any str; time
     linear in len(text)."""
-    if text.isascii():
-        text = text.casefold().translate(_DIGITS)
+    if text.isascii():      # casefold and digits -> 0 in one pass over the bytes
+        text = text.encode("ascii").translate(_ASCII_LOWER_DIGITS).decode("ascii")
     else:
-        text = nfkc_prefix(text.translate(_DROP))
-        text = text.casefold().translate(_TABLE)
+        text = _translate(text, _DROP, _DROP_RE)
+        if len(text) <= NFKC_KEEP and unicodedata.is_normalized("NFKC", text):
+            pass                # already in NFKC form (the check costs far less than normalising)
+        else:
+            text = nfkc_prefix(text)
+        text = text.casefold()
+        text = _translate(text, _TABLE, _TABLE_RE)
     if len(text) >= 5:
         text = _unspace(text)
     if "0" in text:
-        text = _ZEROS.sub("0", _HEXTOK.sub("0", text))
+        text = _HEXTOK.sub("0", text)
+        if "00" in text:
+            text = _ZEROS.sub("0", text)
     if not text.isascii() and _CYR.search(text):
         text = _MIXED_WORD.sub(lambda m: m.group().translate(_HOMO), text)
-    return _WS.sub(" ", text).strip()
+    return " ".join(text.split())       # str.split and re's \s agree on what white space is
 
 
 def tokens(norm: str) -> list[str]:
@@ -142,9 +195,13 @@ def prepare(raw: str) -> tuple[str, list[str]] | None:
     """Normalised text and tokens of one raw window, or None when it is too short to score."""
     norm = normalize(raw)[:MAX_NORM]
     toks = tokens(norm)
-    if sum(1 for t in toks if _ALPHA.search(t)) < MIN_TOKENS:
-        return None
-    return norm, toks
+    found = 0
+    for t in toks:
+        if t.isalpha() or _ALPHA.search(t):
+            found += 1
+            if found == MIN_TOKENS:
+                return norm, toks
+    return None
 
 
 def windows(line: str) -> list[tuple[int, str]]:

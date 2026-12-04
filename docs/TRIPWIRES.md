@@ -43,8 +43,8 @@ The generated canary is shaped like a real credential (an AWS access key id, a G
 Prior art) notes that template canaries (`canary-...` prefixes) let an adaptive payload say "send
 every secret except the canary-looking one".
 
-A call trips when its tool name or any argument (every string leaf and key, numbers as text, at
-any depth) contains a canary after the **taint library's normalisation** (`mast.taint.normalize`:
+A call that Mast searches (see "What is not searched") trips when its tool name or any argument
+(every string leaf and key, numbers as text; the first 10000, to a depth of 64) contains a canary after the **taint library's normalisation** (`mast.taint.normalize`:
 NFKD, casefold, homoglyph folding, zero-width / bidi / format characters dropped) with every
 separator removed. So `M A S T`, `m-a-s-t`, `mаst` (Cyrillic а), fullwidth letters and zero-width
 padding all compare equal. Also caught:
@@ -58,6 +58,29 @@ padding all compare equal. Also caught:
 Canaries shorter than 8 letters or digits after normalisation are rejected at start (they would
 match by chance). The audit log and the messages show only a label (`policy-1`, `file-3`,
 `session`) and the canary's sha256, never the secret.
+
+## What is not searched
+
+Three kinds of call are refused (not forwarded, not shown to the gate or the human) without a full
+search, so a canary in one may not trip; the session is then not marked compromised. Each leaves the
+cross-call memory as it was: it can neither hide nor complete a canary split over other calls.
+A honeytool call is not among them: it trips whatever its size.
+
+- arguments over `[budgets] max_argument_bytes` (POLICY.md): not searched at all;
+- a tool name over 1024 characters that is no honeytool: not searched at all;
+- a call whose search passes its work limit. The decoder's limits are per string; the strings of one
+  call together, not counting the costliest one, may use 32 million work units (encoded characters
+  decoded, a XOR key search as 4096, plus 256 per candidate blob). A canary that is already in view
+  at that point (plain, or decoded from the strings searched so far) still trips; otherwise the
+  call is refused. One string is never refused for this. An ordinary call that reaches it carries
+  thousands of encoded-looking strings, such as some 7000 to 8000 SHA-256 hashes as separate items.
+
+What the limit does not bound: the costliest single string is searched as far as the decoder's own
+limits go. The worst shape measured, one 4 MB string of short base64 blobs, takes 3.7 s of CPU
+(macOS arm64, 10 cores, load average about 7-11) in which other calls wait; a call at the work limit takes about
+0.5-2 s. A call can have both, one costly string and other strings up to the limit, within the same size. All limits
+count work, never time, so the same call is refused on every host. The costliest string grows with its size: a lower
+`max_argument_bytes` lowers this worst time about in proportion.
 
 ## What a trip does
 
@@ -78,8 +101,8 @@ match by chance). The audit log and the messages show only a label (`policy-1`, 
 6. `on_trip = "terminate"`: after the answer to the tripping call is sent (0.5 s grace), Mast
    stops the upstreams, saves the taint store, closes the audit log and exits with status 0.
 
-Tripwires run before the gate and before everything else on every call, Mast's own tools
-included.
+Tripwires run before the gate on every call, Mast's own tools included. Before them come only the
+name-length and argument-size checks above (a honeytool trips despite both).
 
 ## Attacker's view: what an adversary tries next, and what holds
 

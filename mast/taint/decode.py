@@ -405,13 +405,15 @@ def _xor_text(data: bytes, keys: list[bytes], brute: bool, budget: "_Budget",
 
 
 class _Budget:
-    __slots__ = ("left", "brutes")
+    __slots__ = ("left", "brutes", "takes")
 
     def __init__(self, n: int):
         self.left = n
         self.brutes = XOR_BRUTE_MAX
+        self.takes = 0  # candidates charged (or refused): each has a fixed cost whatever its size
 
     def take(self, n: int) -> bool:
+        self.takes += 1
         if n > self.left:
             return False
         self.left -= n
@@ -653,11 +655,14 @@ def _find_joined(text: str, budget: _Budget, out: list[Decoded]) -> None:
             i = j + 1
 
 
-def decode_layers(text: str, *, depth: int, budget: int = DEFAULT_BUDGET) -> list[tuple[int, int, str, str]]:
+def decode_layers(text: str, *, depth: int, budget: int = DEFAULT_BUDGET,
+                  spent: list[tuple[int, int]] | None = None) -> list[tuple[int, int, str, str]]:
     """Every readable decoding of ``text`` up to ``depth`` nested layers (base64 of hex of ...).
 
     Returns ``(start, end, suffix, plaintext)``: ``start``/``end`` are offsets of the outermost
-    encoded run in ``text``; ``suffix`` names the layers outermost first, e.g. ``"+b64+hex"``."""
+    encoded run in ``text``; ``suffix`` names the layers outermost first, e.g. ``"+b64+hex"``.
+    ``spent``, if given, gets one ``(budget units used, candidates charged)`` pair appended: what
+    this call cost, for a caller that limits several calls together. It changes nothing else."""
     b = _Budget(budget)
     out: list[tuple[int, int, str, str]] = []
 
@@ -671,4 +676,6 @@ def decode_layers(text: str, *, depth: int, budget: int = DEFAULT_BUDGET) -> lis
 
     if depth > 0:
         walk(text, 0, None, "")
+    if spent is not None:
+        spent.append((budget - b.left, b.takes))
     return out
