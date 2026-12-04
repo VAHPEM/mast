@@ -6,6 +6,13 @@ the audit log; such changes are listed under **Changed**).
 
 ## [Unreleased]
 
+### Added
+
+- Docs and an example policy for IDA: `docs/INTEGRATIONS.md` "Hex-Rays IDA MCP" with `examples/policy-ida.toml`,
+  and a corrected "ida-pro-mcp" section (the old tool names are those of its 1.4.0 release). Both checked against a
+  stub that serves the published tool names, not against IDA. New section "Servers that only speak HTTP": a
+  loopback bridge recipe with `mcp-proxy` 0.15.2, from one toy-tool check on macOS of 2026-12-03.
+
 ### Security
 
 - Gateway: the `outputSchema` of a trusted tool reached the agent as the upstream wrote it, not scanned by the

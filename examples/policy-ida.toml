@@ -1,0 +1,31 @@
+# Mast policy for the Hex-Rays IDA MCP server (https://github.com/HexRaysSA/ida-mcp), tool names of
+# release 20261028.0.3. See docs/INTEGRATIONS.md "Hex-Rays IDA MCP".
+#
+# Checked against a stub that serves the published tool list, not against IDA.
+#
+#   mast config check examples/policy-ida.toml     # after setting `command` to your uvx
+#
+# The server's one analysis tool, execute_python, both reads and writes the database by running
+# Python, and that Python can reach beyond the database. It stays consequential. Mast asks before
+# such a call; it does not sandbox the Python. Run the server in a VM or another sandbox.
+
+mode = "envelope"
+pinning = "enforce"            # changed or new tools are hidden until `mast pins accept ida`
+audit_content = false          # hashes and offsets only; never raw sample text
+
+[upstreams.ida]
+command = "/home/you/.local/bin/uvx"          # absolute path; Mast passes a minimal environment
+args = ["ida-mcp@20261028.0.3", "stdio", "--agent=mast"]
+default_channel = "untrusted"
+default_consequential = true
+trust_upstream_meta = false    # the server's readOnlyHint cannot relax a tool by itself
+timeout = 900                  # the server's own limits: 300 s to open, 360 s per Python run
+
+# Only pure reading tools are relaxed. Their results stay untrusted.
+[upstreams.ida.tools.reference]               # searches the IDA Python API documentation
+consequential = false
+[upstreams.ida.tools.list_databases]          # lists the databases that are open
+consequential = false
+
+# Left consequential (secure default): open_database (loads a sample, runs analysis, writes database
+# files), execute_python, save_database, close_database, and any tool a later release adds.
