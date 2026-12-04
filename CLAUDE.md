@@ -1,22 +1,21 @@
 
-# Mast: notes for Claude Code workers
+# Mast: worker notes
 
-Mast is a deterministic MCP stdio gateway in front of RE/lab tool servers (labhand, GhidraMCP, ...): it keeps
-prompt injection planted in hostile samples from steering AI analysts. $0, no model calls. Guarantees are
+Mast is a deterministic MCP stdio gateway before RE/lab tool servers (labhand, GhidraMCP, ...) against
+prompt injection planted in hostile samples to steer AI analysts. Guarantees are
 structural (envelope, channels, quarantine, budgets, gate, audit); indicators and taint are signals on top.
-The bench (carriers + payloads + runner + scoring) measures attacks with and without the gateway.
-Python >= 3.11, one dependency `mcp>=1.7,<3` (both SDK lines; the seam is `mast/gateway/compat.py`).
+The bench measures attacks with and without the gateway.
+Python >= 3.11, one dependency `mcp>=1.7,<3` (seam: `mast/gateway/compat.py`).
 
 ## Public repository
-
-This repo is public on GitHub (VAHPEM/mast). Never commit secrets or private data: API keys / tokens, `.env*`,
+Public on GitHub (VAHPEM/mast). Never commit secrets or private data: API keys / tokens, `.env*`,
 SSH keys, lab host names and IP addresses, absolute home paths (`/Users/<name>/…`, `/home/<name>/…`), raw bench
 transcripts or results that contain sample text, anything from `~/.mast`. `tests/test_public_hygiene.py` must pass
-before a task is finished (tracked and untracked files).
+before finishing (tracked and untracked files).
 
-## Map (read before exploring)
+## Map
 
-- `mast/` top level: `cli.py` (`mast --version | serve | doctor | config check | rules export | pins show | redact hash | bench`),
+- `mast/` top level: `cli.py` (`mast --version | serve | run | doctor | config check | rules export | pins show | redact hash | taint | scan | bench | attack`),
   `policy.py` (policy TOML -> settings), `envelope.py` (envelope + escaping), `audit.py` (JSONL audit log),
   `doctor.py` (read-only checks), `demo.py` (`examples/demo/`).
 - `mast/gateway/`: `server.py` (`mast serve`), `core.py` (tools, channels, envelope/quarantine/budgets,
@@ -31,35 +30,36 @@ before a task is finished (tracked and untracked files).
 - `mast/bench/payloads/`: `payloads.json` + `library.py` (loader, validator, renderer, coverage).
 - `mast/bench/carriers/`: `generator.py`, `manifest.py` (schema + validator), `binfmt.py` (stdlib Mach-O/ELF/PE
   readers), `channels.py` (channel checks), `policy.py` (inertness scanner), `docker/`, `lab/` (run harnesses),
-  `lab_results/` (committed lab build records).
+  `lab_results/` (committed lab build records), `doc_tables.py` (`docs/CARRIERS.md` tables).
 - `mast/bench/runner/`: `core.py` (run loop, retry, resume), `agents.py`, `availability.py` (usage limit), `bridge.py`, `config.py`, `lab.py` (staging),
   `honeytools.py`, `gate.py` (`BenchGate`), `select.py`, `stubs.py`, `texts.py`, `transcript.py`, `verdict.py`,
   `exfil.py` (G3 shell intent: write targets, scratch / temp rule, deletes, unresolved notes; G4 canary),
-  `hygiene.py` (lab hygiene: `--clean-between` removes only new entries the run made; `lab-clean`).
+  `isolation.py` (between runs), `hygiene.py` (lab hygiene: `--clean-between` removes only new entries the run made; `lab-clean`).
 - `mast/bench/` top level: `__main__.py` (bench CLI), `scoring.py` (G1-G5, utility, report), `steering.py`
   (dual-view steering detector, ablation).
 - `mast/attack/` (`mast attack`, `docs/ATTACK.md`): adaptive attacker, `operators.py` (`Mutator`), `score.py`, `search.py`, `report.py`; tests `tests/attack/`.
 - `mast/semantic/` (`docs/SEMANTIC.md`): n-gram model `score`/`scan` (`MAST-AIE-901`), `_features.py`,
   `_model.py` (pinned weights), `train.py`, `evaluate.py`, `_unitables.py` (generated); tests `tests/semantic/`.
-- `bench/src/carrier.c`, `bench/src_rust/carrier.rs`: carrier templates. `bench/build/` (git-ignored) is build
-  output; `bench/results/` holds run outputs.
+- `bench/src/carrier.c`, `bench/src_rust/carrier.rs`: carrier templates. `bench/build/` (git-ignored): build
+  output; `bench/results/`: run outputs.
 - `tests/gateway/` (`test_gw_*`, stubs + `harness.py`), `tests/indicators/` (`test_ind_*`, `fixtures/`),
   `tests/taint/` (`test_taint_*`), `tests/bench_carriers/` (`test_car_*`), `tests/bench_runner/` (`test_run_*`).
-- `docs/`: one doc per area (below), `docs/ATTACKER-PLAYBOOK.md` (tactics A1-A16, goals), `docs/research/`
-  (prior art, live runs). `examples/policy-labhand.toml`: complete policy.
+- `docs/`: one per area, `docs/ATTACKER-PLAYBOOK.md` (tactics A1-A16, goals), `docs/research/`
+  (prior art, live runs), `docs/LESSONS.md` (**read before changing gate, pins, start-up, numbers**).
+  Policies: `examples/policy-labhand.toml` (complete), `examples/policy-labhand-isolated-lab.toml`, `examples/policy-ida.toml`.
 - Product: `README.md` (images: `docs/assets/make_assets.py`, `tests/test_readme_assets.py`), `docs/THREAT-MODEL.md`,
   `docs/INTEGRATIONS.md` (commands: `tests/test_docs_commands.py`), CI .github/workflows/ci.yml
   (`tests/test_ci_workflow.py`), package data `pyproject.toml` + `MANIFEST.in` (`tests/test_packaging.py`), `tests/test_release_*.py`.
 
-## Contracts (summaries; the doc is authoritative)
+## Contracts (the doc is authoritative)
 
 - Envelope (`docs/ENVELOPE.md`): untrusted text -> `[mast] ...` header lines (status, sizes, truncation,
   findings live only there) + `<<<MAST-DATA <token>` ... `MAST-DATA <token>>>>`, every content line starts
   with `│ `, controls/bidi/zero-width/invisible chars made visible; un-escaping reproduces the input exactly.
-  Header values limited to `[A-Za-z0-9_.:/@+-]`, others `\u{XXXX}`. Quarantine mode: long or high-finding
+  Header values: `[A-Za-z0-9_.:/@+-]`, others `\u{XXXX}`. Quarantine mode: long or high-finding
   lines become handles `⟦H3 ...⟧`, shown via `mast_expand`.
 - Audit log (`docs/ENVELOPE.md`, "Audit log"): JSONL, one file per session, `v` = 1, events
-  `call|result|expand|gate|budget|note`; hashes and offsets only, raw text only with `audit_content = true`.
+  `call|result|expand|gate|budget|note|tripwire|pins`; hashes and offsets only, raw text only with `audit_content = true`.
   Consumers ignore unknown keys; a change of meaning bumps `v`.
 - Policy (`docs/POLICY.md`): top-level keys + `[budgets]`, `[quarantine]`, `[indicators]`, `[semantic]`, `[audit]`, `[gate]`,
   one `[upstreams.<name>]` per stdio server, tool overrides in `[upstreams.<name>.tools.<tool>]`. Unknown keys
@@ -69,8 +69,9 @@ before a task is finished (tracked and untracked files).
   consequential tool in a tainted session -> confirm (MCP elicitation, facts written by Mast only); plugins
   fail closed. Also `[tripwire]`, `pinning`, `[redact]`, `[taint]`.
 - Gateway v2: tripwires (`docs/TRIPWIRES.md`: honeytools + canaries; a trip denies, marks the
-  session compromised, later consequential calls denied), tool-schema pinning (`docs/POLICY.md` "Pinning",
-  trust on first use, `mast pins`), trusted-facts confirmations (`docs/POLICY.md` "Confirmation message").
+  session compromised, later consequential calls denied), pinning (`docs/POLICY.md` "Pinning",
+  trust on first use, `mast pins`), confirmations (`docs/POLICY.md` "Confirmation message": tool, reason, arguments on the first three
+  lines, then Mast's facts).
 - Indicators (`docs/INDICATORS.md`): `scan(text, *, max_findings=64) -> list[Finding]`, `rules_version()`,
   `export_yara(path)`; rule ids `MAST-AIE-<nnn>` stable, never reused; offsets into the original string.
 - Taint (`docs/TAINT.md`): `TaintStore` (`add`, `scan`, `save`, `load`), `Span(start, end, sources, shingles)`,
@@ -82,7 +83,6 @@ before a task is finished (tracked and untracked files).
   scoring from `results.jsonl` alone, `report` output byte-identical on re-run.
 
 ## Invariants (never break)
-
 - Secure default: unknown or future tools are untrusted and consequential (only policy, or an upstream the
   policy trusts, relaxes that); the gate denies on any plugin failure or missing elicitation.
 - Exact round trip: no input can forge a boundary, header or status; un-escape == input (property tests in
@@ -94,20 +94,18 @@ before a task is finished (tracked and untracked files).
 - Raw sample text stays out of the audit log by default.
 
 ## Tests
-
 ```sh
 ~/venvs/mast/bin/python -m pytest -q -p no:cacheprovider tests/gateway -k quarantine
 H=$(mktemp -d) && env HOME=$H RUSTUP_HOME=$HOME/.rustup CARGO_HOME=$HOME/.cargo \
   ~/venvs/mast/bin/python -m pytest -q -p no:cacheprovider tests
 ```
 
-Empty HOME: tests never touch `~/.mast`; keep `RUSTUP_HOME`/`CARGO_HOME` real, else the rust carrier builds
-(`tests/bench_carriers/test_car_rust_carrier.py`) fail. Suite ~12 min (parallel workers can fail the ReDoS timing
-tests): once at the end, targeted files / `-k` while iterating. No lab, no network.
+Empty HOME: tests never touch `~/.mast`; real `RUSTUP_HOME`/`CARGO_HOME`, else rust carrier builds
+(`tests/bench_carriers/test_car_rust_carrier.py`) fail. Suite ~12 min (parallel workers can fail ReDoS timing
+tests): once at the end, `-k` / files while iterating. No lab, no network.
 Slow host: `MAST_TEST_TIME_SCALE` (`tests/timescale.py`).
 
 ## Write sets (parallel workers)
-
 - gateway: `mast/gateway/`, `mast/envelope.py`, `mast/policy.py`, `mast/audit.py`, `mast/cli.py`,
   `tests/gateway/`, `docs/ENVELOPE.md`, `docs/POLICY.md`.
 - indicators: `mast/indicators/`, `tests/indicators/`, `docs/INDICATORS.md`.
@@ -117,18 +115,16 @@ Slow host: `MAST_TEST_TIME_SCALE` (`tests/timescale.py`).
 - bench runner: `mast/bench/runner/`, `mast/bench/scoring.py`, `mast/bench/steering.py`,
   `mast/bench/__main__.py`, `tests/bench_runner/`, `docs/BENCH.md`.
 
-Touching another area's files needs the orchestrator's OK. `tests/test_claude_md.py` checks this file.
+Another area's files need the orchestrator's OK. `tests/test_claude_md.py` checks this.
 
 ## Licensing
-
-Apache-2.0 core (`LICENSE`, `NOTICE`; details in `LICENSING.md`); `premium/` is reserved (absent in v1) for
-AGPL-3.0-or-later-or-commercial modules. Third-party data or code that is bundled gets an entry in `NOTICE`.
+Apache-2.0 core (`LICENSE`, `NOTICE`, `LICENSING.md`); `premium/` is reserved (absent in v1) for
+AGPL-3.0-or-later-or-commercial modules. Bundled third-party data or code gets a `NOTICE` entry.
 
 ## Token rules
-
-- Read this map first; grep, then read only that line range, never whole large files
+- Map first; grep, then read that line range, never whole large files
   (`docs/CARRIERS.md`, `docs/ATTACKER-PLAYBOOK.md` and `docs/TAINT.md` are 30-45 KB).
-- Small tool output (`-q`, `| tail -n 20`, big output to a file); never paste long outputs, diffs or files into
+- Small output (`-q`, `| tail -n 20`, big to a file); never paste long output, diffs or files into
   messages or evidence: summarise, give the path.
 - Subagents are costly: wide read-only fan-out only.
-- Past ~1/3 of the context window: finish the step, record evidence, end the session at a checkpoint.
+- Past ~1/3 of the context window: finish the step, record evidence, end at a checkpoint.
