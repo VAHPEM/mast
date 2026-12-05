@@ -6,16 +6,12 @@ the audit log; such changes are listed under **Changed**).
 
 ## [Unreleased]
 
-### Added
+## [0.1.2] - 2026-12-05
 
-- Docs and an example policy for IDA: `docs/INTEGRATIONS.md` "Hex-Rays IDA MCP" with `examples/policy-ida.toml`,
-  and a corrected "ida-pro-mcp" section (the old tool names are those of its 1.4.0 release). Both checked against a
-  stub that serves the published tool names, not against IDA. New section "Servers that only speak HTTP": a
-  loopback bridge recipe with `mcp-proxy` 0.15.2, from one toy-tool check on macOS of 2026-12-03.
-- Example policy for GhidraMCP: `examples/policy-ghidramcp.toml` names all 30 tools of its bridge 2.0.0 (22 reading, 8
-  writing). Run against the real plugin in the Ghidra 12.1.3 GUI on ARM64 Kali; confirmations, latency and failures are in
-  `docs/research/integration-ghidramcp.md`. Other hosts are untested. It starts the bridge from a venv installed at a
-  pinned commit, the form that was run.
+**Before you upgrade:** with the default settings a call over `max_argument_bytes` (4000000 bytes of arguments) or
+with a tool name over 1024 characters is now refused (honeytool calls still trip). Existing pin files migrate. Taint
+session files have the new format 3, which older versions of Mast do not read. `scan_queue` is a new reason for an
+unscanned result.
 
 ### Security
 
@@ -38,6 +34,17 @@ the audit log; such changes are listed under **Changed**).
 - A call whose arguments hold NaN or Infinity at any depth is refused before the gate, for every tool, with a `note` in
   the audit log. The confirmation question showed `Infinity` while the upstream received `null`.
 
+### Added
+
+- Docs and an example policy for IDA: `docs/INTEGRATIONS.md` "Hex-Rays IDA MCP" with `examples/policy-ida.toml`,
+  and a corrected "ida-pro-mcp" section (the old tool names are those of its 1.4.0 release). Both checked against a
+  stub that serves the published tool names, not against IDA. New section "Servers that only speak HTTP": a
+  loopback bridge recipe with `mcp-proxy` 0.15.2, from one toy-tool check on macOS of 2026-12-03.
+- Example policy for GhidraMCP: `examples/policy-ghidramcp.toml` names all 30 tools of its bridge 2.0.0 (22 reading, 8
+  writing). Run against the real plugin in the Ghidra 12.1.3 GUI on ARM64 Kali; confirmations, latency and failures are in
+  `docs/research/integration-ghidramcp.md`. Other hosts are untested. It starts the bridge from a venv installed at a
+  pinned commit, the form that was run.
+
 ### Changed
 
 - The session's taint store is no longer written whole after every result; new hashes are appended. The cost per call does
@@ -59,11 +66,8 @@ the audit log; such changes are listed under **Changed**).
 - Gateway: building the confirmation question for huge arguments (over 256000 characters of JSON) no longer escapes
   the whole of every value, which for 20 MB took about 3 s in which other calls waited. Such a question always says
   `[SHORTENED]`, and `…(N chars)` counts the value's JSON (`docs/POLICY.md` "Confirmation message"). The text for
-  smaller arguments is unchanged.
-- Gateway: the NaN / Infinity check of the arguments is faster for long lists (`docs/research/large-arguments.md`).
-- `tools/list` waits for the metadata scan until 15 s after the start of `mast serve`, not 5 s. On an idle ARM64 VM the
-  first list took 4.7 to 5.0 s, so 3 of 8 starts withheld descriptions, and a client that ignores `list_changed` kept
-  them withheld. If the scan takes longer, the list still comes with the unscanned text withheld.
+  smaller arguments is not changed by this (their new layout is described below). See
+  `docs/research/large-arguments.md`.
 - The confirmation question starts with the call: line 1 has the tool, why Mast asks, and `[SHORTENED]` or
   `[SESSION COMPROMISED]`; lines 2-3 have the arguments; then come the facts, and all arguments if they were shortened.
   Claude Code's terminal shows three lines only (seen on 2.1.336), and the arguments used to come last. Every line
@@ -77,9 +81,10 @@ the audit log; such changes are listed under **Changed**).
   was asked. `docs/INTEGRATIONS.md` lists which clients are reported to show the question.
 - `mast serve` no longer holds `tools/list` until the scan worker has compiled the rules. On a loaded host that
   took longer than clients wait (no tools in the session) and longer than the 30 s worker start limit (all
-  metadata reported unscanned). Tools not scanned yet are listed with their upstream text and schemas withheld,
-  and `notifications/tools/list_changed` follows (the server now declares `tools.listChanged`; on protocol
-  2026-07-28 it serves the `subscriptions/listen` stream, needing mcp 2.x). A call is not
+  metadata reported unscanned). `tools/list` now waits for the metadata scan until 15 s after the start of
+  `mast serve` (on an idle ARM64 VM the first list took 4.7 to 5.0 s). Tools not scanned by then are listed with
+  their upstream text and schemas withheld, and `notifications/tools/list_changed` follows (the server now declares
+  `tools.listChanged`; on protocol 2026-07-28 it serves the `subscriptions/listen` stream, needing mcp 2.x). A call is not
   forwarded upstream until the scanners are ready or given up, and a call cancelled while it waits is never
   forwarded. Getting a scanner ready has one limit of 180 s over all attempts; one start is shared by everything
   that waits, and a cancelled call does not stop it. A timed-out scan of one definition is not repeated, and one
@@ -221,6 +226,7 @@ First public release, tagged `v0.1.0` on GitHub (not on PyPI: install from sourc
   wall-clock deadlines on slow or emulated hosts (`CONTRIBUTING.md`); the gateway tests close their scan workers
   (no leaked worker processes).
 
-[Unreleased]: https://github.com/VAHPEM/mast/compare/v0.1.1...HEAD
+[Unreleased]: https://github.com/VAHPEM/mast/compare/v0.1.2...HEAD
+[0.1.2]: https://github.com/VAHPEM/mast/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/VAHPEM/mast/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/VAHPEM/mast/releases/tag/v0.1.0

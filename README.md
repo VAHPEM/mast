@@ -5,7 +5,7 @@
 [![CI](https://github.com/VAHPEM/mast/actions/workflows/ci.yml/badge.svg)](https://github.com/VAHPEM/mast/actions/workflows/ci.yml)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 [![Python 3.11 | 3.12 | 3.13](https://img.shields.io/badge/python-3.11%20%7C%203.12%20%7C%203.13-blue.svg)](pyproject.toml)
-[![Status: 0.1.1 alpha](https://img.shields.io/badge/status-0.1.1%20alpha-orange.svg)](CHANGELOG.md)
+[![Status: 0.1.2 alpha](https://img.shields.io/badge/status-0.1.2%20alpha-orange.svg)](CHANGELOG.md)
 
 <p align="center">
   <img src="docs/assets/demo.gif" width="800" alt="Terminal recording of python -m mast.demo: a hostile tool result comes back enveloped with indicator findings in the [mast] header, the injection line is quarantined and opened with mast_expand, the gate denies run_cmd, a honeytool call trips the tripwire, and the audit log holds hashes and offsets only">
@@ -54,7 +54,7 @@ job. Full model: [docs/THREAT-MODEL.md](docs/THREAT-MODEL.md).
 
 ## Install
 
-Version 0.1.1 (alpha). Python 3.11 or newer, macOS or Linux. One dependency: the official MCP SDK
+Version 0.1.2 (alpha). Python 3.11 or newer, macOS or Linux. One dependency: the official MCP SDK
 (`mcp>=1.7,<3`, both SDK lines). **Mast is not published on PyPI**: install it from a source checkout.
 
 <!-- doc-test: skip needs network; the same install is tested by tests/test_packaging.py and the CI packaging job -->
@@ -267,10 +267,12 @@ running them needs a lab. See [docs/BENCH.md](docs/BENCH.md) and [docs/CARRIERS.
 - Set `MAST_DEBUG=1` to get the full Python traceback instead of the one-line message, for example
   `MAST_DEBUG=1 mast config check policy.toml`; include it when you report a bug.
 - Argument mistakes (an unknown option, a missing required option) print argparse's usage and one error line.
-- `mast serve` answers the client's handshake at once; `tools/list` and `tools/call` wait until the scan
-  workers are warm (the rule compile takes a few seconds, longer on a slow or emulated host) and the upstreams
-  are up (each gets 60 s to connect). The stderr line `mast <version>: session ..., N tools from k/n upstreams`
-  marks the gateway ready. If the start fails, waiting calls get the error `mast: gateway failed to start: ...`,
+- `mast serve` answers the client's handshake at once; `tools/list` waits for the upstreams (each gets 60 s to
+  connect), then for the scan of the tool metadata until 15 s after the start. A tool not scanned by then is listed
+  with its text and schemas withheld, and `notifications/tools/list_changed` follows. A call of an upstream tool is
+  not forwarded until the scanners are ready or given up (the rule compile takes a few seconds, longer on a slow or
+  emulated host). The stderr line `mast <version>: session ..., N tools from k/n upstreams` marks the point from
+  which tool lists are answered. If the start fails, waiting calls get the error `mast: gateway failed to start: ...`,
   the same line goes to stderr and `mast serve` exits with status 1.
 
 ## Docs
@@ -288,13 +290,13 @@ running them needs a lab. See [docs/BENCH.md](docs/BENCH.md) and [docs/CARRIERS.
 
 ## Status
 
-0.1.1, alpha: the policy format, the envelope and the audit log are documented and tested, but may still change
+0.1.2, alpha: the policy format, the envelope and the audit log are documented and tested, but may still change
 before 1.0 (a change of meaning in the audit log bumps its `v`). Not on PyPI; changes are listed in
 [CHANGELOG.md](CHANGELOG.md), security reports go by [SECURITY.md](SECURITY.md).
 
 ## Licence
 
 Open core. Everything in this repository outside `premium/` is Apache-2.0 ([LICENSE](LICENSE), [NOTICE](NOTICE)):
-use it in closed-source and commercial products. `premium/` (absent in 0.1.1) is reserved for future modules under
+use it in closed-source and commercial products. `premium/` (absent in 0.1.2) is reserved for future modules under
 AGPL-3.0-or-later or a commercial licence. The guarantees above are, and will stay, in the Apache-2.0 core. See
 [LICENSING.md](LICENSING.md).
