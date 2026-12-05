@@ -10,3 +10,9 @@
 - `tests/indicators/fixtures/`, `bench/results/`, `mast/semantic/model/`: search, never read whole.
 - Long tests or CI: one blocking or background wait with a timeout, not repeated status checks; run the
   targeted files, not the suite.
+- Bound output by bytes too, since a few long lines (JSON, JSONL, transcripts, `rg` hits in them) can fill
+  30k chars: pipe to `| head -c 6000`, or use `cut -c1-200` / `rg -M 200`. Print only the JSON keys needed.
+- Long tasks: treat about 120k tokens of context, or about 80 turns if the size is not visible, as the point
+  to finish the step, record evidence and end at a checkpoint (stricter than "1/3 of the window").
+- Deferred tools: load all those the task will need (e.g. the beacon set) in one `ToolSearch` `select:` call.
+- Beacon: call `ledger_view` at the start or after losing context, not after each node.
