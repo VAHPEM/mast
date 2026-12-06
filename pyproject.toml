@@ -1,5 +1,5 @@
 [project]
-name = "mast"
+name = "mast-gateway"
 version = "0.1.2"
 description = "Deterministic MCP gateway that keeps prompt injection planted in hostile samples from steering AI analysts."
 readme = "README.md"

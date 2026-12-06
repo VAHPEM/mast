@@ -51,7 +51,7 @@ def wheel(tmp_path_factory) -> Path:
     r = subprocess.run([sys.executable, "-m", "pip", "wheel", str(src), "--no-deps", "--no-build-isolation",
                         "--no-index", "-q", "-w", str(out)], capture_output=True, text=True, timeout=300)
     assert r.returncode == 0, r.stdout + r.stderr
-    wheels = list(out.glob("mast-*.whl"))
+    wheels = list(out.glob("mast_gateway-*.whl"))
     assert len(wheels) == 1, wheels
     return wheels[0]
 
@@ -82,7 +82,7 @@ def _metadata(wheel: Path) -> email.message.Message:
 
 def test_packaging_pyproject_metadata_complete():
     p = _pyproject()["project"]
-    assert p["name"] == "mast"
+    assert p["name"] == "mast-gateway"
     from mast import __version__
     assert p["version"] == __version__
     assert p["description"] and len(p["description"]) < 200
@@ -110,7 +110,7 @@ def test_packaging_pyproject_metadata_complete():
 
 def test_packaging_wheel_metadata(wheel):
     md = _metadata(wheel)
-    assert md["Name"] == "mast" and md["Version"] == _pyproject()["project"]["version"]
+    assert md["Name"] == "mast-gateway" and md["Version"] == _pyproject()["project"]["version"]
     assert md["Requires-Python"] == ">=3.11"
     assert md["License-Expression"] == "Apache-2.0"
     assert md["Summary"]
@@ -122,6 +122,21 @@ def test_packaging_wheel_metadata(wheel):
     assert md["Description-Content-Type"].startswith("text/markdown")
     body = md.get_payload()
     assert body.strip().startswith("# Mast")
+
+
+def test_packaging_mast_gateway_distribution_name(wheel, installed):
+    """The distribution is mast-gateway; the import package and the command stay mast."""
+    version = _pyproject()["project"]["version"]
+    assert wheel.name.startswith(f"mast_gateway-{version}-"), wheel.name
+    md = _metadata(wheel)
+    assert md["Name"] == "mast-gateway"
+    names = zipfile.ZipFile(wheel).namelist()
+    assert f"mast_gateway-{version}.dist-info/METADATA" in names
+    assert "mast/__init__.py" in names and not [n for n in names if n.startswith("mast_gateway/")]
+    ep = next(n for n in names if n.endswith(".dist-info/entry_points.txt"))
+    assert "mast = mast.cli:main" in zipfile.ZipFile(wheel).read(ep).decode()
+    r = _run_installed(installed, ["--version"], installed)
+    assert r.returncode == 0 and r.stdout.strip() == f"mast {version}", r.stdout + r.stderr
 
 
 # --- contents ------------------------------------------------------------------------------------------
@@ -142,7 +157,7 @@ def test_packaging_wheel_ships_every_runtime_file(wheel):
 def test_packaging_wheel_has_no_stray_files(wheel):
     names = zipfile.ZipFile(wheel).namelist()
     tops = {n.split("/", 1)[0] for n in names}
-    assert tops == {"mast", "mast-" + _pyproject()["project"]["version"] + ".dist-info"}, tops
+    assert tops == {"mast", "mast_gateway-" + _pyproject()["project"]["version"] + ".dist-info"}, tops
     assert not [n for n in names if "__pycache__" in n or n.endswith(".pyc") or n.endswith(".DS_Store")]
     # no secrets / local wiring / build output
     for bad in (".env", "_ed25519", ".pem", ".mcp.json", "bench/build/"):
@@ -300,7 +315,7 @@ def _sdist_names(sdist: Path) -> set[str]:
 
 def test_packaging_sdist_has_docs_examples_and_license_files(sdist):
     names = _sdist_names(sdist)
-    assert sdist.name == f"mast-{_pyproject()['project']['version']}.tar.gz", sdist.name
+    assert sdist.name == f"mast_gateway-{_pyproject()['project']['version']}.tar.gz", sdist.name
     missing = [f for f in SDIST_REQUIRED if f not in names]
     assert not missing, f"missing from the sdist: {missing}"
 

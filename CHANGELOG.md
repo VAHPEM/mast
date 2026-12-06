@@ -6,6 +6,11 @@ the audit log; such changes are listed under **Changed**).
 
 ## [Unreleased]
 
+### Changed
+
+- Packaging: the distribution is now named `mast-gateway` (wheel and sdist file names `mast_gateway-<version>-*`).
+  The import package and the console command stay `mast`. Not published on PyPI yet.
+
 ## [0.1.2] - 2026-12-05
 
 **Before you upgrade:** with the default settings a call over `max_argument_bytes` (4000000 bytes of arguments) or

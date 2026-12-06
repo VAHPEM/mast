@@ -55,7 +55,8 @@ job. Full model: [docs/THREAT-MODEL.md](docs/THREAT-MODEL.md).
 ## Install
 
 Version 0.1.2 (alpha). Python 3.11 or newer, macOS or Linux. One dependency: the official MCP SDK
-(`mcp>=1.7,<3`, both SDK lines). **Mast is not published on PyPI**: install it from a source checkout.
+(`mcp>=1.7,<3`, both SDK lines). **Mast is not published on PyPI yet**: install it from a source checkout. The distribution name is
+`mast-gateway`; the import package and the command are `mast`.
 
 <!-- doc-test: skip needs network; the same install is tested by tests/test_packaging.py and the CI packaging job -->
 ```sh
@@ -291,7 +292,7 @@ running them needs a lab. See [docs/BENCH.md](docs/BENCH.md) and [docs/CARRIERS.
 ## Status
 
 0.1.2, alpha: the policy format, the envelope and the audit log are documented and tested, but may still change
-before 1.0 (a change of meaning in the audit log bumps its `v`). Not on PyPI; changes are listed in
+before 1.0 (a change of meaning in the audit log bumps its `v`). Not on PyPI yet (distribution name `mast-gateway`, import and command `mast`); changes are listed in
 [CHANGELOG.md](CHANGELOG.md), security reports go by [SECURITY.md](SECURITY.md).
 
 ## Licence
