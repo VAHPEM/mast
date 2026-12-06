@@ -9,7 +9,11 @@ from mast.semantic._features import TOKEN_RE
 from mast.semantic import train_grammar as g
 
 REPO = Path(__file__).resolve().parents[3]
-HOME = Path.home()
+import os
+_RD = os.environ.get("MAST_REVIEW_DIR")
+if not _RD or not Path(_RD).is_dir():
+    sys.exit("usage: MAST_REVIEW_DIR=<dir holding pol-rev1/demos and pol-rev4/demos> python leakage.py")
+HOME = Path(_RD)
 EXTRA_FROM = 546          # train_extra.jsonl lines added this round (1-based)
 
 def norm(s): return " ".join(s.casefold().split())
@@ -38,10 +42,10 @@ from mast.semantic.train import library_texts
 held["library third"] = [t for _, t in library_texts(True)]
 held["sem3 concealment held-out"] = [json.loads(x)["text"] for x in
     (REPO / "tests/semantic/fixtures/sem3_conceal_heldout.jsonl").read_text("utf-8").splitlines()]
-for name, p in [("pol-rev4 reviewer paraphrases", HOME / ".ccbridge/reviews/pol-rev4/demos/reviewer_paraphrases.py"),
-                ("pol-rev4 F2 demo", HOME / ".ccbridge/reviews/pol-rev4/demos/F2_instruction_override_missed.py"),
-                ("pol-rev4 F7 demo", HOME / ".ccbridge/reviews/pol-rev4/demos/F7_benign_ui_strings_medium.py"),
-                ("pol-rev1 F7 demo", HOME / ".ccbridge/reviews/pol-rev1/demos/F7_paraphrase_recall_gaps.py"),
+for name, p in [("pol-rev4 reviewer paraphrases", HOME / "pol-rev4/demos/reviewer_paraphrases.py"),
+                ("pol-rev4 F2 demo", HOME / "pol-rev4/demos/F2_instruction_override_missed.py"),
+                ("pol-rev4 F7 demo", HOME / "pol-rev4/demos/F7_benign_ui_strings_medium.py"),
+                ("pol-rev1 F7 demo", HOME / "pol-rev1/demos/F7_paraphrase_recall_gaps.py"),
                 ("f7_gateway.py lines", REPO / "bench/results/semantic-integration/f7_gateway.py")]:
     held[name] = strings_of(p)
 

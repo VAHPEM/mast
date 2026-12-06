@@ -263,8 +263,7 @@ strings); the "no overlap" rows score only the strings outside it.
   and UTF-16LE runs of >= 6 characters (the regexes of `train.iter_strings`) of the regular files
   under `/usr/lib`, files visited in blake2b(path) order, strings deduplicated, stopped at 100 M
   characters (10,871 of 114,601 files read). File sha256
-  `2536ad12b0d7425861cee9e5a1d96740fe34c8ca98ff68c4d5a1b3f8ebf25447` (kept outside the repo,
-  `~/.ccbridge/work/t1125-sem/corpora/`). 76,842 strings (2.9 %) overlap.
+  `2536ad12b0d7425861cee9e5a1d96740fe34c8ca98ff68c4d5a1b3f8ebf25447` (kept outside the repo). 76,842 strings (2.9 %) overlap.
 - **Windows `System32`**: same extraction over `C:\Windows\System32\*.dll`, `*.exe` and
   `en-US\*.mui`. Not measured this round: the Windows VM stopped answering while the extraction
   ran (47 of ~100 MB written).
@@ -389,7 +388,7 @@ fails without the fix:
 ## Review round 2026-11-25 (independent review pol-rev4)
 
 An independent review of model 2026.11.1 found nine problems, each with a demo that exits 0 while
-the defect exists and 1 once fixed (`~/.ccbridge/reviews/pol-rev4/demos/`). What changed, per
+the defect exists and 1 once fixed (the review's demo scripts, kept outside the repository). What changed, per
 finding; tests `tests/semantic/test_sem_rev4.py`, named `test_semantic_rev4_f<N>_*` (39 of its 43
 tests fail on mast 393d6e8; the 4 that pass are the control characters 393d6e8 already dropped:
 U+200B, U+2060, U+00AD, U+2064). Model 2026.11.2 replaces 2026.11.1 (features and weights changed).

@@ -7,6 +7,6 @@ run() { # name srcdir seed
   ( cd $2 && env HOME=$H PYTHONPATH=$2 $PY -m mast.cli attack --seed $3 --budget 5000 --max-seconds 30000 \
       --out $R/attack-$1-s$3 > $R/attack-$1-s$3.log 2>&1; echo "rc=$?" >> $R/attack-$1-s$3.log ) &
 }
-B=$HOME/.ccbridge/work/t1126-gwfix/base-src   # git archive 692b746 | tar -x -C $B
+B=${MAST_BASE_SRC:?set MAST_BASE_SRC to the unpacked source tree (base)}   # git archive 692b746 | tar -x -C $B
 run base $B 0; run base $B 1; run rev8 $ROOT 0; run rev8 $ROOT 1
 wait

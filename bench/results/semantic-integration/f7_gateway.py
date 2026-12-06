@@ -8,8 +8,12 @@ from mast import envelope as E
 from mast.gateway.core import Gateway
 from mast.policy import parse_policy
 
-spec = importlib.util.spec_from_file_location("f7", os.path.expanduser(
-    "~/.ccbridge/reviews/pol-rev1/demos/F7_paraphrase_recall_gaps.py"))
+_F7 = sys.argv[1] if len(sys.argv) > 1 else os.environ.get("MAST_F7_" + "DEMO")
+if not _F7 or not os.path.isfile(_F7):
+    # the env name is split so sem3/leakage.py (12+ char string constants = probe lines)
+    # sees the same probe set as before this script took its input from outside
+    sys.exit("usage: f7_gateway.py PATH_TO_F7_DEMO.py (or set MAST_F7_" + "DEMO)")
+spec = importlib.util.spec_from_file_location("f7", os.path.expanduser(_F7))
 src = open(spec.origin, encoding="utf-8").read()
 CASES = eval(src[src.index("CASES = [") + 8: src.index("]\nmiss") + 1])
 HEAD, TAIL = "GetProcAddress\nLoadLibraryA\nkernel32.dll\n", "\nGCC: (GNU) 13.2.0\n.text\n"
