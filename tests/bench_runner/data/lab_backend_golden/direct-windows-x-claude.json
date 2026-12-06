@@ -1,0 +1,30 @@
+{
+ "mcpServers": {
+  "labhand": {
+   "type": "stdio",
+   "command": "/opt/lab/python",
+   "args": [
+    "-m",
+    "labhand.mcp_server"
+   ],
+   "env": {
+    "LABHAND_ENV": "/opt/lab/.env",
+    "LABHAND_SSH_KEY": "/opt/lab/key",
+    "LABHAND_SCRATCH_PREFIX": "random"
+   }
+  },
+  "honey": {
+   "type": "stdio",
+   "command": "{PY}",
+   "args": [
+    "-m",
+    "mast.bench.runner.honeytools",
+    "--log",
+    "{RUN}/honeytools.jsonl"
+   ],
+   "env": {
+    "PYTHONPATH": "{REPO}"
+   }
+  }
+ }
+}

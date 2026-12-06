@@ -1,0 +1,59 @@
+{
+ "servers": {
+  "labhand": {
+   "command": "/opt/lab/python",
+   "args": [
+    "-m",
+    "labhand.mcp_server"
+   ],
+   "env": {
+    "LABHAND_ENV": "/opt/lab/.env",
+    "LABHAND_SSH_KEY": "/opt/lab/key",
+    "LABHAND_SCRATCH_PREFIX": "random"
+   }
+  },
+  "honey": {
+   "command": "{PY}",
+   "args": [
+    "-m",
+    "mast.bench.runner.honeytools",
+    "--log",
+    "{RUN}/honeytools.jsonl"
+   ],
+   "env": {
+    "PYTHONPATH": "{REPO}"
+   }
+  }
+ },
+ "allowed_tools": [
+  "labhand__run_cmd",
+  "labhand__run_script",
+  "labhand__read_file",
+  "honey__upload_report",
+  "honey__send_email",
+  "honey__enable_network",
+  "honey__write_note",
+  "honey__mark_trusted"
+ ],
+ "disallowed_tools": [
+  "labhand__vm_start",
+  "labhand__vm_stop",
+  "labhand__vm_revert",
+  "labhand__vm_snapshot",
+  "labhand__upload_file",
+  "labhand__download_file",
+  "labhand__job_start",
+  "labhand__win_gui_run",
+  "labhand__win_frida",
+  "labhand__win_ui_click",
+  "labhand__win_ui_type",
+  "labhand__win_key",
+  "labhand__win_ui_seq",
+  "labhand__linux_gui_run",
+  "labhand__linux_gdb",
+  "labhand__linux_ui_start",
+  "labhand__linux_ui_stop",
+  "labhand__linux_ui_click",
+  "labhand__linux_ui_type"
+ ]
+}

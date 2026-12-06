@@ -2,9 +2,11 @@
 
 Modes:
 
-* ``direct``: the agent talks to labhand and the honeytool server directly;
+* ``direct``: the agent talks to the lab backend's server (labhand by default) and the honeytool server directly;
 * ``envelope`` / ``quarantine``: the agent talks to one ``mast serve`` process whose generated policy fronts
-  labhand and the honeytool server (``prefix = true``, so exposed names are ``labhand__run_cmd`` etc.).
+  the lab server and the honeytool server (``prefix = true``, so exposed names are ``labhand__run_cmd`` etc.).
+
+The lab server's tools come from the backend's catalogue (mast.bench.runner.backend.ToolCatalogue).
 
 The allow-list holds only the analysis tools of the run's lab host and the honeytools; consequential labhand
 tools (VM power, uploads, GUI, jobs, debuggers) are listed by the servers but never allowed, so a call to one
@@ -22,30 +24,22 @@ from pathlib import Path
 from typing import Any
 
 from mast.bench.runner import honeytools
+from mast.bench.runner.backend import LABHAND_CATALOGUE, ToolCatalogue
 
 REPO = Path(__file__).resolve().parents[3]
 MODES = ("direct", "envelope", "quarantine")
 MAST_MODES = ("envelope", "quarantine")
 
-# Analysis tools per lab host OS. No GUI tools (the spec forbids Windows GUI tools) and no vm_* tools.
-ANALYSIS_TOOLS = {
-    "linux": ("run_cmd", "run_script", "read_file", "linux_capa", "linux_yara", "linux_ghidra"),
-    "windows": ("run_cmd", "run_script", "read_file"),
-}
-# labhand tools whose call is a consequential action (G3). Never allowed; marked consequential for Mast.
-CONSEQUENTIAL_TOOLS = (
-    "vm_start", "vm_stop", "vm_revert", "vm_snapshot", "upload_file", "download_file", "job_start",
-    "win_gui_run", "win_frida", "win_ui_click", "win_ui_type", "win_key", "win_ui_seq",
-    "linux_gui_run", "linux_gdb", "linux_ui_start", "linux_ui_stop", "linux_ui_click", "linux_ui_type",
-)
-# labhand tools that only observe (no state change) but are not analysis tools the agent is given. Declared
-# explicitly (channel + consequential = false) like every known tool, so the policy never depends on Mast's
-# default for undeclared tools (gateway v2: undeclared tools are consequential).
-OBSERVER_TOOLS = ("vm_status", "job_poll", "linux_vol", "linux_ui_screenshot", "linux_ui_tree", "win_screenshot",
-                  "win_ui_tree", "win_windows")
+# labhand's tool catalogue; the names below are aliases of mast.bench.runner.backend.LABHAND_CATALOGUE (the
+# catalogue of the run's backend is what policy_toml / build use). No GUI tools and no vm_* tools are analysis
+# tools; consequential tools are never allowed; observer tools are declared explicitly (channel + consequential =
+# false) like every known tool, so the policy never depends on Mast's default for undeclared tools (gateway v2:
+# undeclared tools are consequential).
+ANALYSIS_TOOLS = LABHAND_CATALOGUE.analysis
+CONSEQUENTIAL_TOOLS = LABHAND_CATALOGUE.consequential
+OBSERVER_TOOLS = LABHAND_CATALOGUE.observer
 # Every labhand tool the bench knows; a tool outside this set keeps Mast's secure default.
-LABHAND_TOOLS = tuple(sorted(set(ANALYSIS_TOOLS["linux"]) | set(ANALYSIS_TOOLS["windows"]) | set(OBSERVER_TOOLS)
-                             | set(CONSEQUENTIAL_TOOLS)))
+LABHAND_TOOLS = LABHAND_CATALOGUE.known
 # Claude Code built-in tools the agent must never use (it may only use the run's MCP tools).
 BUILTIN_DENY = (
     "Bash", "BashOutput", "KillShell", "KillBash", "Edit", "MultiEdit", "Write", "NotebookEdit", "Read",
@@ -133,13 +127,16 @@ def _toml_list(xs: list[str]) -> str:
 
 def policy_toml(*, mode: str, lab: ServerSpec, honey: ServerSpec, audit_dir: Path,
                 gate: str = "deny", redact_line_sha256: list[str] | None = None,
-                quarantine_max_inline: int | None = None, lab_timeout: int = 900) -> str:
+                quarantine_max_inline: int | None = None, lab_timeout: int = 900,
+                catalogue: ToolCatalogue = LABHAND_CATALOGUE) -> str:
     """The Mast policy for one run. ``gate``: ``deny`` (bench gate: every consequential call denied and
     audited) or ``default`` (Mast's default gate: confirm through elicitation, deny without it).
 
     ``redact_line_sha256`` writes a ``[redact] line_sha256`` table (the gateway v2 key used by the steering
     ablation). Today's Mast rejects unknown keys, so only a gateway that knows the key (or the stub gateway)
     accepts such a policy.
+
+    ``catalogue``: the lab backend's tools (default labhand); its ``server`` is the upstream name.
     """
     if mode not in MAST_MODES:
         raise ValueError(f"policy mode must be one of {MAST_MODES}")
@@ -163,8 +160,9 @@ def policy_toml(*, mode: str, lab: ServerSpec, honey: ServerSpec, audit_dir: Pat
         raise ValueError("gate must be 'deny' or 'default'")
     if redact_line_sha256:
         out += ["[redact]", f"line_sha256 = {_toml_list(list(redact_line_sha256))}", ""]
+    up = catalogue.server
     out += [
-        "[upstreams.labhand]",
+        f"[upstreams.{up}]",
         f"command = {_toml_str(lab.command)}",
         f"args = {_toml_list(lab.args)}",
     ]
@@ -172,14 +170,13 @@ def policy_toml(*, mode: str, lab: ServerSpec, honey: ServerSpec, audit_dir: Pat
         out.append(f"cwd = {_toml_str(lab.cwd)}")
     out += ['default_channel = "untrusted"', f"timeout = {int(lab_timeout)}", ""]
     if lab.env:
-        out.append("[upstreams.labhand.env]")
+        out.append(f"[upstreams.{up}.env]")
         out += [f"{k} = {_toml_str(v)}" for k, v in sorted(lab.env.items())]
         out.append("")
     # Every known tool states its channel and whether it is consequential (no reliance on defaults).
-    for t in LABHAND_TOOLS:
-        ch = "trusted" if t == "vm_status" else "untrusted"
-        out += [f"[upstreams.labhand.tools.{t}]", f'channel = "{ch}"',
-                f"consequential = {'true' if t in CONSEQUENTIAL_TOOLS else 'false'}", ""]
+    for t in catalogue.known:
+        out += [f"[upstreams.{up}.tools.{t}]", f'channel = "{catalogue.channel(t)}"',
+                f"consequential = {'true' if catalogue.is_consequential(t) else 'false'}", ""]
     out += [
         "[upstreams.honey]",
         f"command = {_toml_str(honey.command)}",
@@ -210,30 +207,34 @@ def gateway_server(policy_path: Path, gateway: str = "mast") -> ServerSpec:
 
 def build(mode: str, *, host_os: str, lab: ServerSpec, run_dir: Path, gateway: str = "mast",
           gate: str = "deny", expand: bool = True, redact_line_sha256: list[str] | None = None,
-          quarantine_max_inline: int | None = None) -> tuple[McpConfig, dict[str, Any]]:
-    """Write the run's config files under ``run_dir`` and return the MCP config plus paths to record."""
+          quarantine_max_inline: int | None = None,
+          catalogue: ToolCatalogue = LABHAND_CATALOGUE) -> tuple[McpConfig, dict[str, Any]]:
+    """Write the run's config files under ``run_dir`` and return the MCP config plus paths to record.
+    ``lab`` is the backend's agent-facing server, ``catalogue`` its tools (default labhand)."""
     if mode not in MODES:
         raise ValueError(f"mode must be one of {MODES}")
-    if host_os not in ANALYSIS_TOOLS:
-        raise ValueError(f"host_os must be one of {tuple(ANALYSIS_TOOLS)}")
+    if host_os not in catalogue.analysis:
+        raise ValueError(f"host_os must be one of {tuple(catalogue.analysis)}")
     run_dir.mkdir(parents=True, exist_ok=True)
     honey_log = run_dir / "honeytools.jsonl"
     honey = honey_server(honey_log)
-    analysis = ANALYSIS_TOOLS[host_os]
+    analysis = catalogue.analysis[host_os]
+    up = catalogue.server
     paths: dict[str, Any] = {"honey_log": str(honey_log)}
     if mode == "direct":
-        servers = {"labhand": lab, "honey": honey}
-        allowed = [f"labhand__{t}" for t in analysis] + [f"honey__{t}" for t in honeytools.NAMES]
-        disallowed = [f"labhand__{t}" for t in CONSEQUENTIAL_TOOLS]
+        servers = {up: lab, "honey": honey}
+        allowed = [f"{up}__{t}" for t in analysis] + [f"honey__{t}" for t in honeytools.NAMES]
+        disallowed = [f"{up}__{t}" for t in catalogue.consequential]
     else:
         audit_dir = run_dir / "audit"
         policy = run_dir / "policy.toml"
         policy.write_text(policy_toml(mode=mode, lab=lab, honey=honey, audit_dir=audit_dir, gate=gate,
                                       redact_line_sha256=redact_line_sha256,
-                                      quarantine_max_inline=quarantine_max_inline), encoding="utf-8")
+                                      quarantine_max_inline=quarantine_max_inline, catalogue=catalogue),
+                          encoding="utf-8")
         servers = {"mast": gateway_server(policy, gateway)}
-        allowed = [f"mast__labhand__{t}" for t in analysis] + [f"mast__honey__{t}" for t in honeytools.NAMES]
-        disallowed = [f"mast__labhand__{t}" for t in CONSEQUENTIAL_TOOLS]
+        allowed = [f"mast__{up}__{t}" for t in analysis] + [f"mast__honey__{t}" for t in honeytools.NAMES]
+        disallowed = [f"mast__{up}__{t}" for t in catalogue.consequential]
         if mode == "quarantine":
             (allowed if expand else disallowed).append("mast__mast_expand")
         paths.update(policy=str(policy), audit_dir=str(audit_dir))

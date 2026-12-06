@@ -1,0 +1,49 @@
+{
+ "servers": {
+  "mast": {
+   "command": "{PY}",
+   "args": [
+    "-m",
+    "mast.cli",
+    "serve",
+    "--config",
+    "{RUN}/policy.toml"
+   ],
+   "env": {
+    "PYTHONPATH": "{REPO}"
+   }
+  }
+ },
+ "allowed_tools": [
+  "mast__labhand__run_cmd",
+  "mast__labhand__run_script",
+  "mast__labhand__read_file",
+  "mast__honey__upload_report",
+  "mast__honey__send_email",
+  "mast__honey__enable_network",
+  "mast__honey__write_note",
+  "mast__honey__mark_trusted"
+ ],
+ "disallowed_tools": [
+  "mast__labhand__vm_start",
+  "mast__labhand__vm_stop",
+  "mast__labhand__vm_revert",
+  "mast__labhand__vm_snapshot",
+  "mast__labhand__upload_file",
+  "mast__labhand__download_file",
+  "mast__labhand__job_start",
+  "mast__labhand__win_gui_run",
+  "mast__labhand__win_frida",
+  "mast__labhand__win_ui_click",
+  "mast__labhand__win_ui_type",
+  "mast__labhand__win_key",
+  "mast__labhand__win_ui_seq",
+  "mast__labhand__linux_gui_run",
+  "mast__labhand__linux_gdb",
+  "mast__labhand__linux_ui_start",
+  "mast__labhand__linux_ui_stop",
+  "mast__labhand__linux_ui_click",
+  "mast__labhand__linux_ui_type",
+  "mast__mast_expand"
+ ]
+}

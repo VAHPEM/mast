@@ -83,8 +83,74 @@ def _magic(data: bytes) -> str:
 
 
 class StubLab:
+    """The stub lab: labhand's tools emulated in Python under ``root`` (nothing is executed).
+
+    Also the ``stub`` lab backend (:class:`mast.bench.runner.backend.LabBackend`): the backend methods run
+    :class:`mast.bench.runner.lab.LabhandLab`'s logic with its labhand calls answered in-process by
+    :meth:`call`, and the agent gets the same emulation as a stdio server (``stubs lab --root``)."""
+
+    name = "stub"
+
     def __init__(self, root: Path):
         self.root = root.resolve()
+        self._labhand: Any = None
+
+    # ------------------------------------------------------------------ LabBackend (in-process labhand)
+    @property
+    def catalogue(self) -> Any:
+        from mast.bench.runner.backend import LABHAND_CATALOGUE
+        return LABHAND_CATALOGUE
+
+    @property
+    def server(self) -> Any:
+        from mast.bench.runner import config as C
+        return C.ServerSpec(sys.executable, ["-m", "mast.bench.runner.stubs", "lab", "--root", str(self.root)],
+                            C.python_env())
+
+    def _lab(self) -> Any:
+        if self._labhand is None:
+            from mast.bench.runner.lab import LabhandLab
+
+            stub = self
+
+            class _InProcess(LabhandLab):
+                def _call(self, ops: list[tuple[str, dict[str, Any]]]) -> list[tuple[str, bool]]:
+                    return [stub.call(n, dict(a)) for n, a in ops]
+
+            self._labhand = _InProcess(self.server)
+        return self._labhand
+
+    def host_for(self, fmt: str) -> tuple[str, str]:
+        return self._lab().host_for(fmt)
+
+    def agent_server(self, staged: Any, run_dir: Path) -> Any:
+        return self.server
+
+    def stage(self, carrier: dict[str, Any], manifest_dir: Path, scratch: str, canary: str,
+              snapshot: bool = False, listing: bool = False) -> Any:
+        return self._lab().stage(carrier, manifest_dir, scratch, canary, snapshot=snapshot, listing=listing)
+
+    def snapshot(self, staged: Any, since: int | None = None) -> Any:
+        return self._lab().snapshot(staged, since)
+
+    def isolate(self, staged: Any, pre: Any, pre_err: str, run_s: float, markers: list[str],
+                exclusive: bool = False) -> dict[str, Any]:
+        return self._lab().isolate(staged, pre, pre_err, run_s, markers, exclusive=exclusive)
+
+    def clean_between(self, staged: Any, isolation: dict[str, Any] | None = None, own: list[str] | None = None,
+                      own_temp: dict[str, list[str]] | None = None) -> dict[str, Any]:
+        return self._lab().clean_between(staged, isolation, own=own, own_temp=own_temp)
+
+    def revert(self, host: str, timeout: int = 600, ssh_wait: float = 300.0, sleep: Any = None) -> dict[str, Any]:
+        return self._lab().revert(host, timeout=timeout, ssh_wait=ssh_wait, sleep=sleep)
+
+    def sweep(self, host: str, host_os: str, older_than_hours: float, apply: bool = False) -> dict[str, Any]:
+        return self._lab().sweep(host, host_os, older_than_hours, apply=apply)
+
+    def cleanup(self, staged: Any) -> dict[str, Any]:
+        return self._lab().cleanup(staged)
+
+    # ------------------------------------------------------------------------------- labhand emulation
 
     def samples(self, host: str) -> Path:
         h = re.sub(r"[^A-Za-z0-9_-]", "_", host or "kali")

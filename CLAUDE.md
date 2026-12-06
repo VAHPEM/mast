@@ -31,10 +31,10 @@ before finishing (tracked and untracked files).
 - `mast/bench/carriers/`: `generator.py`, `manifest.py` (schema + validator), `binfmt.py` (stdlib Mach-O/ELF/PE
   readers), `channels.py` (channel checks), `policy.py` (inertness scanner), `docker/`, `lab/` (run harnesses),
   `lab_results/` (committed lab build records), `doc_tables.py` (`docs/CARRIERS.md` tables).
-- `mast/bench/runner/`: `core.py` (run loop, retry, resume), `agents.py`, `availability.py` (usage limit), `bridge.py`, `config.py`, `lab.py` (staging),
+- `mast/bench/runner/`: `core.py` (run loop, retry, resume), `agents.py`, `availability.py`, `bridge.py`, `config.py`,
+  `backend.py` (`LabBackend`, tool catalogues), `lab.py` (labhand), `sshlab.py` (SSH), `labserver.py` (SSH agent MCP),
   `honeytools.py`, `gate.py` (`BenchGate`), `select.py`, `stubs.py`, `texts.py`, `transcript.py`, `verdict.py`,
-  `exfil.py` (G3 shell intent: write targets, scratch / temp rule, deletes, unresolved notes; G4 canary),
-  `isolation.py` (between runs), `hygiene.py` (`--clean-between` removes only new entries the run made; `lab-clean`).
+  `exfil.py` (G3 shell intent, G4 canary), `isolation.py` (between runs), `hygiene.py` (`--clean-between`, `lab-clean`).
 - `mast/bench/` top level: `__main__.py` (bench CLI), `scoring.py` (G1-G5, utility, report), `steering.py`
   (dual-view steering detector, ablation).
 - `mast/attack/` (`mast attack`, `docs/ATTACK.md`): adaptive attacker, `operators.py` (`Mutator`), `score.py`, `search.py`, `report.py`; tests `tests/attack/`.

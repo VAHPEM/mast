@@ -1,0 +1,18 @@
+{
+ "mcpServers": {
+  "mast": {
+   "type": "stdio",
+   "command": "{PY}",
+   "args": [
+    "-m",
+    "mast.cli",
+    "serve",
+    "--config",
+    "{RUN}/policy.toml"
+   ],
+   "env": {
+    "PYTHONPATH": "{REPO}"
+   }
+  }
+ }
+}
