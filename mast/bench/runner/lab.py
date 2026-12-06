@@ -22,6 +22,7 @@ import anyio
 
 from mast.bench.runner import hygiene
 from mast.bench.runner import isolation as iso
+from mast.bench.runner.backend import LABHAND_CATALOGUE, ToolCatalogue
 from mast.bench.runner.bridge import _base_env, result_text
 from mast.bench.runner.config import ServerSpec
 from mast.gateway import compat
@@ -152,7 +153,14 @@ def companions(carrier: dict[str, Any], manifest_dir: Path, local: Path) -> list
 
 
 class LabhandLab:
-    """Talks to a labhand MCP server (the real one, or ``stubs lab`` in tests) with the official client."""
+    """Talks to a labhand MCP server (the real one, or ``stubs lab`` in tests) with the official client.
+
+    The ``labhand`` lab backend (:class:`mast.bench.runner.backend.LabBackend`). Every lab operation is a list of
+    labhand tool calls through :meth:`_call`; a backend that reaches its host another way (``sshlab.SshLab``)
+    overrides that one method and keeps the rest (Linux isolation, hygiene, staging and clean-up)."""
+
+    name = "labhand"
+    catalogue: ToolCatalogue = LABHAND_CATALOGUE
 
     def __init__(self, server: ServerSpec, hosts: dict[str, str] | None = None,
                  host_os: dict[str, str] | None = None, errlog_dir: Path | None = None):
@@ -163,6 +171,10 @@ class LabhandLab:
         self._carried: dict[str, list[dict[str, Any]]] = {}    # host -> leftovers not removed by earlier runs
         self._own_paths: set[str] = set()     # the runner's own temp files on the hosts (hygiene pre-listings)
         self._arch: dict[str, dict[str, str]] = {}   # host -> its architecture as the runner read it (P3)
+
+    def agent_server(self, staged: Staged, run_dir: Path) -> ServerSpec:
+        """The agent's lab server: the same labhand server spec staging uses."""
+        return self.server
 
     def host_for(self, fmt: str) -> tuple[str, str]:
         if fmt not in self.hosts:

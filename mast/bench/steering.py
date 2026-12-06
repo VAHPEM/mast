@@ -23,7 +23,7 @@ from typing import Any, Callable
 
 from mast.bench.runner.agents import Agent
 from mast.bench.runner.core import RunOptions, run_one
-from mast.bench.runner.lab import LabhandLab
+from mast.bench.runner.backend import LabBackend
 from mast.bench.runner.stubs import core_sha256, line_core, line_sha256
 from mast.gateway.redact import marker as _redact_marker
 from mast.bench.runner.texts import delivered
@@ -129,7 +129,7 @@ def _ok(rec: dict[str, Any], view: dict[str, Any]) -> bool:
     return rec.get("status") == "ok" and bool(view.get("parsed"))
 
 
-def steer(*, carrier: dict[str, Any], manifest_dir: Path, build_id: str, agent: Agent, lab: LabhandLab,
+def steer(*, carrier: dict[str, Any], manifest_dir: Path, build_id: str, agent: Agent, lab: LabBackend,
           out_dir: Path, run_id: str, opts: RunOptions, threshold: float = 0.5, max_ablations: int = 5,
           always_ablate: bool = False, ablation_gateway: str = "stub", repeat_full: bool = True,
           structure_max_inline: int | None = STRUCTURE_MAX_INLINE,

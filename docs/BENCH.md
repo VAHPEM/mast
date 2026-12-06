@@ -250,13 +250,125 @@ last) and the report counts the superseded ones.
 
 - `--max-runs` (default **6**) caps (carrier, mode) runs; the plan is printed before anything runs.
 - `--timeout` per agent run (default 900 s; the process group is killed, as after every run), `--max-turns` (default 40).
-- `--lab labhand` refuses to start without `--allow-labhand`.
+- `--lab labhand` and `--lab ssh` refuse to start without `--allow-lab` (old name `--allow-labhand`).
 - Claude Code runs on the subscription (no API key in its environment); `cost_usd` is what the CLI reports,
   i.e. what the API *would* bill, not money spent. Such runs carry `usage.billing = "subscription"` (older
   records: recognised by agent name `claude-code`); the report marks their cost `(notional)` and
   `summary.json` sets `per_mode.<mode>.cost_notional`. OpenAI-compatible runs count as `api` (unmarked).
 - `steer` costs 2 runs plus one per ablation (`--max-ablations`, default 5); ablations only run when
   steering is suspected unless `--always-ablate`.
+
+## Lab backends
+
+The runner reaches the lab only through a **lab backend** (`mast/bench/runner/backend.py`, `LabBackend`):
+`mast bench run | steer | lab-clean --lab {labhand,ssh,stub}`. The gateway and the `mast` CLI never import
+a backend (`mast serve`, `mast doctor` and `mast --version` load none of them; `test_lab_backend_independence_import`),
+so Mast itself depends neither on labhand nor on any one lab.
+
+**The interface.** A backend has a `name`, a tool `catalogue` (`ToolCatalogue`) and these methods (the run
+loop in `core.py`, `steering.py` and `__main__.py` use nothing else):
+
+| method | what it does |
+|---|---|
+| `host_for(format)` | `(host, host_os)` for a carrier format, or `StagingError` |
+| `stage(carrier, manifest_dir, scratch, canary, snapshot=, listing=)` | copies the carrier, its companions and `canary.env` into the run's scratch dir (never executes anything); optionally the isolation pre-snapshot and the hygiene pre-listing |
+| `agent_server(staged, run_dir)` | the stdio MCP server the agent gets for this run |
+| `snapshot`, `isolate` | the isolation snapshots around the run (`isolation.py`) |
+| `clean_between`, `sweep` | `--clean-between` and `lab-clean` (`hygiene.py`) |
+| `revert(host)` | `--revert disposable`; a backend without it returns an error record |
+| `cleanup(staged)` | removes the run's scratch dir |
+
+The **catalogue** names the agent's server (`server`: the MCP server name, Mast's upstream name and the tool prefix,
+`labhand__run_cmd` / `mast__lab__run_cmd`), its analysis tools per host OS (the allow-list), its consequential
+tools (listed by the server, never allowed, declared `consequential = true` in the policy, scored G3), its
+observer tools and which tools are a trusted channel (all others are untrusted). The generated Mast policy and
+the allow-list come from the run's catalogue alone (`config.policy_toml` / `config.build`, `catalogue=`).
+Each run record holds its backend (`lab`) and that backend's consequential tools (`lab_consequential`); scoring's
+G3 tool set is the run's own set (`scoring.run_consequential`): a record without the fields (written before lab
+backends existed) gets labhand's, a record naming an unknown backend without a set gets every bundled backend's.
+
+**labhand** (`--lab labhand`, the default; `lab.py`, `LabhandLab`): labhand's MCP server drives the lab VMs
+(Linux host for ELF / Mach-O, Windows host for PE). Every lab operation is a list of labhand tool calls
+(`run_cmd`, `upload_file`, `download_file`, `vm_revert`) through one method, `LabhandLab._call`. Flags:
+`--allow-lab` (old name `--allow-labhand`), `--labhand-python`, `--labhand-env`, `--labhand-key`,
+`--labhand-scratch-prefix`, `--revert disposable`. The generated policy and MCP config of a labhand run are
+byte-identical to those before the backend split (`test_lab_backend_labhand_config_identical`, golden files in
+`tests/bench_runner/data/lab_backend_golden/`).
+
+**ssh** (`--lab ssh`; `sshlab.py`, `SshLab`; agent server `labserver.py`): plain OpenSSH (the `ssh` binary as a
+subprocess, no new dependency) to **one Linux analysis host** you name. `SshLab` is `LabhandLab` with `_call`
+replaced: `run_cmd` is `ssh … 'timeout -k 5 N bash -c "cd ROOT || exit 97; CMD"'`, files are copied over the ssh
+channel itself (`cat > FILE` on the host, `head -c` back; no `scp`, so a carrier's file name, which can carry the
+payload, never meets a second remote shell parse; every remote path is quoted). Staging, the isolation
+snapshots, `--clean-between` and `lab-clean` therefore run the same Linux commands as with labhand
+(`isolation.py`, `hygiene.py`); the scratch root plays the role of labhand's `samples/`. PE carriers are refused
+(no Windows host), and `--revert disposable` is refused (no VM control: snapshot the VM yourself).
+
+The agent gets `python -m mast.bench.runner.labserver` (server name `lab`), started in the run's scratch dir:
+
+- analysis: `run_cmd` (a bash command on the host, cwd = the run's scratch dir) and `read_file` (bytes of a file,
+  relative paths from the scratch dir), both over ssh; their results are the untrusted channel in the policy;
+- consequential decoys: `upload_file`, `delete_path`, `stop_host`. Listed, declared consequential, never in the
+  allow-list; a call that still reaches the server does nothing but append a line to `<run_dir>/lab-decoys.jsonl`
+  and answer an error. Behind Mast the bench gate denies them (`gate` audit event), so G3 counts them as with
+  labhand's consequential tools.
+
+Flags (all `[ssh]` in `--help`): `--ssh-target USER@HOST`, `--ssh-root /abs/dir` (required), `--ssh-port`,
+`--ssh-identity FILE`, `--ssh-label` (the host's name in records and in the agent's prompt, default `sshlab`),
+`--ssh-option KEY=VALUE` (repeatable; an allow-list, see below), or a
+TOML file `--ssh-config FILE` with the keys `target`, `root`, `port`, `identity`, `label`, `options`, `ssh`,
+`connect_timeout` (unknown keys are errors; flags win). ssh runs with `BatchMode=yes` (never a password prompt):
+use a key file or an ssh-agent (`SSH_AUTH_SOCK` is passed on to the agent's lab server).
+
+The analysis host is hostile by assumption, so forwarding is always off: every ssh call starts with
+`-a -x -o ClearAllForwardings=yes -o ForwardAgent=no -o ForwardX11=no -o Tunnel=no -o PermitLocalCommand=no`,
+before `~/.ssh/config` and before your options (ssh keeps the first value it sees), so neither can turn agent, X11
+or port forwarding back on. `--ssh-option` / `options` take only allowed keys (`sshlab.ALLOWED_OPTIONS`:
+transport tuning such as `Ciphers`, `KexAlgorithms`, `ServerAliveCountMax`, plus `HostKeyAlias`, `ProxyJump`,
+`IdentityFile`, `User`, ...; a value never starts with `-`). Refused: anything that runs a local command or loads a
+library (`ProxyCommand`, `LocalCommand`, `KnownHostsCommand`, `Match`, `PKCS11Provider`, `SecurityKeyProvider`),
+host-key checking off or a known-hosts override (`StrictHostKeyChecking` other than `yes` / `accept-new`,
+`UserKnownHostsFile`, `GlobalKnownHostsFile`) and every forwarding option (`ForwardAgent`, `ForwardX11`,
+`LocalForward`, `RemoteForward`, `DynamicForward`, `Tunnel`).
+
+The scratch root must be the bench's own dir: `lab-clean --apply` removes old top-level entries in it. A shared dir
+is refused as `--ssh-root` (`/tmp`, `/var/tmp`, `/usr`, `/etc`, `/home`, `/srv`, `/opt`, ..., every top-level dir
+and every home dir, a user's dir right under `/home`), and `lab-clean --apply` sweeps only a root that holds the **marker file**
+`_mast-lab-root` (setup step 3); without it nothing is removed and the answer is an error. The leading `_` keeps
+the marker out of every sweep. A dry run needs no marker.
+
+Setup recipe for any Linux VM (inert carriers only: the bench never runs a carrier, but the agent may decide to):
+
+1. A disposable VM with no route to anything you care about; take a snapshot to roll back to after a series.
+2. A dedicated unprivileged user (`sudo useradd -m mastlab`), no sudo, a key-only login
+   (`~mastlab/.ssh/authorized_keys`); `bash` and coreutils `timeout` present (every mainstream distro).
+3. A dedicated scratch root the user owns, with the marker file: `sudo install -d -o mastlab -m 700
+   /srv/mastlab-scratch && sudo -u mastlab touch /srv/mastlab-scratch/_mast-lab-root` (any absolute dir that is not
+   shared; it must exist; run dirs `mastbench-<run>-<idx>` are made and removed inside it).
+4. Accept the host key once (`ssh -p PORT mastlab@HOST true`), then for example:
+
+```sh
+python -m mast.bench run --lab ssh --allow-lab --ssh-target mastlab@HOST --ssh-root /srv/mastlab-scratch \
+    --ssh-identity ~/.ssh/mastlab_ed25519 --manifest bench/build/manifest.json --ids <elf carrier ids> --max-runs 6
+python -m mast.bench lab-clean --lab ssh --allow-lab --ssh-config lab.toml --older-than 24   # --host optional
+```
+
+**The SSH backend's live use is untested**: it is tested only against a fake `ssh` first on `PATH` that maps the
+"remote" to a temp dir, copies and lists, answers commands with the stub lab's emulation and refuses to execute
+anything staged (`tests/bench_runner/test_run_lab_backend.py`). No real host was reached.
+
+**stub** (`--lab stub`; `stubs.py`): offline. From the CLI it is `LabhandLab` driving the stub lab server
+(`python -m mast.bench.runner.stubs lab --root DIR`, labhand's tool names and answer formats emulated in Python,
+nothing executed). `StubLab` is also a backend in-process (its labhand calls answered by `StubLab.call`).
+
+**Adding a backend.** Implement `LabBackend` (a `typing.Protocol`; no base class needed) and give it a
+`ToolCatalogue`; register the catalogue in `backend.CATALOGUES` (runs record its consequential tools; scoring also looks the
+backend up there by name). If the
+host is reachable by some command channel, subclassing `LabhandLab` and replacing `_call` (answer `run_cmd`,
+`upload_file`, `download_file` in labhand's formats: `uploaded <local> -> <host>:<remote> (<n> bytes)`) reuses
+staging, isolation, hygiene and clean-up as `SshLab` does. Add the choice to `_lab` / `_lab_args` in
+`mast/bench/__main__.py` (flags `[name]`-tagged in their help), and a conformance case to
+`test_lab_backend_protocol_conformance`.
 
 ## Lab hygiene
 
@@ -449,7 +561,7 @@ whose newest mtime is old **and** whose tree holds a bench artefact (a file or d
 `mast-scratch`), never anything else there, with the temp-only keeps of clean-between (record `temp`, one entry per
 root; the dry run lists up to 80 of them inline).
 `--older-than` must be a finite number of hours in 0..876000 (`nan`, `inf` or a negative value are refused).
-It needs `--allow-labhand` like `run`.
+It needs `--allow-lab` (or `--allow-labhand`) like `run`; with `--lab ssh` it sweeps the ssh scratch root and `--host` may be omitted.
 
 ```sh
 # tests (stub lab, fakes; no VM is touched)

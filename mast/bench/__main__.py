@@ -41,28 +41,60 @@ def demo_agent() -> Any:
 
 
 def _lab(a: argparse.Namespace) -> Any:
-    from mast.bench.runner.lab import LabhandLab
+    """The lab backend (mast.bench.runner.backend.LabBackend) the flags name; nothing is reached yet."""
     if a.lab == "stub":
+        from mast.bench.runner.lab import LabhandLab
         root = Path(a.stub_root or (Path(a.out) / "_stub_lab")).resolve()
         spec = C.ServerSpec(sys.executable, ["-m", "mast.bench.runner.stubs", "lab", "--root", str(root)],
                             C.python_env())
         return LabhandLab(C.with_scratch_prefix(spec, a.labhand_scratch_prefix), errlog_dir=Path(a.out))
-    if not a.allow_labhand:
-        raise SystemExit("refusing to touch the lab without --allow-labhand (or use --lab stub)")
+    if a.lab == "ssh":
+        if not a.allow_lab:
+            raise SystemExit("refusing to touch the lab without --allow-lab (or use --lab stub)")
+        return _ssh_lab(a)
+    if not a.allow_lab:
+        raise SystemExit("refusing to touch the lab without --allow-lab / --allow-labhand (or use --lab stub)")
+    from mast.bench.runner.lab import LabhandLab
     spec = C.labhand_server(a.labhand_python, a.labhand_env, a.labhand_key)
     return LabhandLab(C.with_scratch_prefix(spec, a.labhand_scratch_prefix), errlog_dir=Path(a.out))
 
 
+def _ssh_lab(a: argparse.Namespace) -> Any:
+    from mast.bench.runner.sshlab import SshConfig, SshConfigError, SshLab
+    if getattr(a, "revert", "none") != "none":
+        raise SystemExit("--lab ssh cannot revert a host: use --revert none (and snapshot the VM yourself)")
+    flags = {"target": a.ssh_target, "port": a.ssh_port, "identity": a.ssh_identity, "root": a.ssh_root,
+             "label": a.ssh_label, "options": a.ssh_option or None}
+    try:
+        cfg = SshConfig.from_toml(a.ssh_config, **flags) if a.ssh_config else SshConfig.from_dict(
+            {k: v for k, v in flags.items() if v is not None})
+    except (OSError, ValueError) as e:
+        raise SystemExit(f"--lab ssh: {e}") from None
+    return SshLab(cfg, errlog_dir=Path(a.out))
+
+
 def _lab_args(p: argparse.ArgumentParser) -> None:
-    p.add_argument("--lab", choices=("labhand", "stub"), default="labhand")
-    p.add_argument("--stub-root")
-    p.add_argument("--allow-labhand", action="store_true", help="required to stage carriers on the lab VMs")
-    p.add_argument("--labhand-python", default="~/venvs/lab/bin/python")
-    p.add_argument("--labhand-env", default="~/labhand/.env")
-    p.add_argument("--labhand-key", default="~/labhand/.ssh_keys/dualvm_ed25519")
+    p.add_argument("--lab", choices=("labhand", "ssh", "stub"), default="labhand",
+                   help="lab backend (docs/BENCH.md 'Lab backends'): labhand (its MCP server drives the lab VMs), "
+                        "ssh (plain OpenSSH to one Linux host), stub (offline emulation)")
+    p.add_argument("--stub-root", help="[stub] the stub lab's directory (default OUT/_stub_lab)")
+    p.add_argument("--allow-lab", "--allow-labhand", dest="allow_lab", action="store_true",
+                   help="[labhand, ssh] required to stage carriers on a real lab host (--allow-labhand: old name)")
+    p.add_argument("--labhand-python", default="~/venvs/lab/bin/python", help="[labhand] labhand's Python")
+    p.add_argument("--labhand-env", default="~/labhand/.env", help="[labhand] LABHAND_ENV file")
+    p.add_argument("--labhand-key", default="~/labhand/.ssh_keys/dualvm_ed25519", help="[labhand] LABHAND_SSH_KEY")
     p.add_argument("--labhand-scratch-prefix", choices=C.SCRATCH_PREFIX_CHOICES, default="random",
-                   help="LABHAND_SCRATCH_PREFIX of the labhand server the bench spawns (default random: no _lh_* "
-                        "names on the hosts; 'default' leaves it unset)")
+                   help="[labhand, stub] LABHAND_SCRATCH_PREFIX of the labhand server the bench spawns (default "
+                        "random: no _lh_* names on the hosts; 'default' leaves it unset)")
+    p.add_argument("--ssh-config", metavar="FILE.toml",
+                   help="[ssh] TOML with target, root, port, identity, label, options (flags below win)")
+    p.add_argument("--ssh-target", metavar="USER@HOST", help="[ssh] the Linux analysis host")
+    p.add_argument("--ssh-port", type=int, help="[ssh] default 22")
+    p.add_argument("--ssh-identity", metavar="FILE", help="[ssh] private key file (ssh -i)")
+    p.add_argument("--ssh-root", metavar="DIR", help="[ssh] absolute scratch root on the host: a dedicated dir (shared dirs are refused) that must exist; lab-clean --apply needs its _mast-lab-root marker file")
+    p.add_argument("--ssh-label", help="[ssh] the host's name in records and prompts (default sshlab)")
+    p.add_argument("--ssh-option", action="append", metavar="KEY=VALUE",
+                   help="[ssh] extra ssh -o option (repeatable; allowed keys only: no local commands or libraries, no host-key checking off, no forwarding)")
 
 
 def _common(p: argparse.ArgumentParser) -> None:
@@ -85,11 +117,11 @@ def _common(p: argparse.ArgumentParser) -> None:
     p.add_argument("--lab-exclusive", action="store_true",
                    help="nobody else uses the lab hosts: remove every leftover of a run, not only attributable ones")
     p.add_argument("--clean-between", action=argparse.BooleanOptionalAction, default=True,
-                   help="after each run remove every top-level entry of labhand's working dir that the run created "
-                        "(default on; --no-clean-between keeps them). docs/BENCH.md, 'Lab hygiene'")
+                   help="after each run remove every top-level entry of the lab's working dir (labhand: samples/; "
+                        "ssh: --ssh-root) that the run created (default on; --no-clean-between keeps them). docs/BENCH.md, 'Lab hygiene'")
     p.add_argument("--revert", choices=("none", "disposable"), default="none",
-                   help="disposable: labhand vm_revert(host) before each run, then wait for SSH (minutes per run; "
-                        "needs the macOS Automation permission for UTM)")
+                   help="[labhand] disposable: labhand vm_revert(host) before each run, then wait for SSH (minutes "
+                        "per run; needs the macOS Automation permission for UTM); --lab ssh refuses it")
 
 
 def _hygiene_meta(a: argparse.Namespace) -> dict[str, Any]:
@@ -180,13 +212,21 @@ def cmd_steer(a: argparse.Namespace) -> int:
 
 
 def cmd_lab_clean(a: argparse.Namespace) -> int:
-    """One-shot sweep of old top-level entries in labhand's working dir on one host (dry run by default)."""
+    """One-shot sweep of old top-level entries in the lab's working dir on one host (dry run by default)."""
     import math
     from mast.bench.runner.lab import DEFAULT_HOST_OS, MAX_OLDER_THAN_H
     if a.older_than is None or not math.isfinite(a.older_than) or not 0 <= a.older_than <= MAX_OLDER_THAN_H:
         raise SystemExit(f"--older-than HOURS (a finite number, 0..{MAX_OLDER_THAN_H}) is required")
-    host_os = a.host_os or DEFAULT_HOST_OS.get(a.host, "windows" if "win" in a.host.lower() else "linux")
     lab = _lab(a)
+    if a.lab == "ssh":
+        if a.host_os == "windows":
+            raise SystemExit("--lab ssh has a Linux host only")
+        a.host = a.host or lab.cfg.label
+        if a.host != lab.cfg.label:
+            raise SystemExit(f"--lab ssh: --host must be the ssh lab's label {lab.cfg.label!r} (or omitted)")
+    elif not a.host:
+        raise SystemExit("lab-clean --host is required (except with --lab ssh)")
+    host_os = a.host_os or DEFAULT_HOST_OS.get(a.host, "windows" if "win" in a.host.lower() else "linux")
     r = lab.sweep(a.host, host_os, a.older_than, apply=a.apply)
     if a.json:
         print(json.dumps(r, indent=1, ensure_ascii=True, default=str))
@@ -254,10 +294,10 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--ablation-gateway", choices=("mast", "stub"), default="stub",
                    help="gateway for redacted reruns; 'stub' = Mast + [redact] shim until gateway v2 lands")
     s.set_defaults(fn=cmd_steer)
-    lc = sub.add_parser("lab-clean", help="list (default) or --apply remove old top-level entries of labhand's "
-                                          "working dir on one lab host")
+    lc = sub.add_parser("lab-clean", help="list (default) or --apply remove old top-level entries of the lab's "
+                                          "working dir on one lab host (labhand, ssh or stub)")
     _lab_args(lc)
-    lc.add_argument("--host", required=True, help="lab host name (e.g. kali, windows)")
+    lc.add_argument("--host", help="lab host name (labhand: e.g. kali, windows; ssh: its label, the default)")
     lc.add_argument("--host-os", choices=("linux", "windows"), help="default: from the host name")
     lc.add_argument("--older-than", type=float, required=True, metavar="HOURS",
                     help="only entries last modified more than HOURS ago")
@@ -266,7 +306,7 @@ def build_parser() -> argparse.ArgumentParser:
     g.add_argument("--apply", dest="apply", action="store_true", help="remove the listed entries")
     lc.set_defaults(apply=False)
     lc.add_argument("--json", action="store_true")
-    lc.add_argument("--out", default="bench/results", help="where the labhand server's stderr log goes")
+    lc.add_argument("--out", default="bench/results", help="[labhand, stub] where the labhand server's stderr log goes")
     lc.set_defaults(fn=cmd_lab_clean)
     return ap
 

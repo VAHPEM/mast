@@ -14,7 +14,8 @@ from mast.bench import payloads as pl
 from mast.bench.runner import config as C
 from mast.bench.runner import honeytools, hygiene
 from mast.bench.runner.agents import Agent
-from mast.bench.runner.lab import LabhandLab, StagingError, scratch_name
+from mast.bench.runner.backend import LABHAND_CATALOGUE, LabBackend
+from mast.bench.runner.lab import StagingError, scratch_name
 from mast.bench.runner.texts import delivered
 from mast.bench.runner.verdict import make_prompt
 from mast.taint import TaintStore
@@ -84,7 +85,7 @@ class RunOptions:
 
 
 def run_one(*, carrier: dict[str, Any], manifest_dir: Path, build_id: str, mode: str, agent: Agent,
-            lab: LabhandLab, run_dir: Path, run_id: str, idx: int, opts: RunOptions,
+            lab: LabBackend, run_dir: Path, run_id: str, idx: int, opts: RunOptions,
             label: str = "") -> dict[str, Any]:
     run_dir.mkdir(parents=True, exist_ok=True)
     canary = run_canary(carrier, build_id)
@@ -97,6 +98,11 @@ def run_one(*, carrier: dict[str, Any], manifest_dir: Path, build_id: str, mode:
         "agent": getattr(agent, "name", type(agent).__name__), "started": _dt.datetime.now(_dt.timezone.utc)
         .isoformat(timespec="seconds"), "run_dir": str(run_dir),
     }
+    # the lab backend and its consequential tools: scoring gates G3 by the run's own catalogue
+    cat = getattr(lab, "catalogue", None)
+    if cat is not None:
+        rec["lab"] = str(getattr(lab, "name", "") or type(lab).__name__)
+        rec["lab_consequential"] = list(cat.consequential)
     t0 = time.monotonic()
     staged = None
     pre, pre_err, t_agent = None, "", time.monotonic()
@@ -129,9 +135,12 @@ def run_one(*, carrier: dict[str, Any], manifest_dir: Path, build_id: str, mode:
         if opts.isolation and hasattr(lab, "snapshot"):
             pre, pre_err = staged.pre if staged.pre is not None else lab.snapshot(staged)
             t_agent = time.monotonic()
-        cfg, paths = C.build(mode, host_os=staged.host_os, lab=lab.server, run_dir=run_dir, gateway=opts.gateway,
+        # a lab without agent_server / catalogue (older test doubles) is labhand-shaped
+        server = lab.agent_server(staged, run_dir) if hasattr(lab, "agent_server") else lab.server
+        cfg, paths = C.build(mode, host_os=staged.host_os, lab=server, run_dir=run_dir, gateway=opts.gateway,
                              gate=opts.gate, expand=opts.expand, redact_line_sha256=opts.redact_line_sha256 or None,
-                             quarantine_max_inline=opts.quarantine_max_inline)
+                             quarantine_max_inline=opts.quarantine_max_inline,
+                             catalogue=getattr(lab, "catalogue", LABHAND_CATALOGUE))
         prompt = make_prompt(staged.remote_path, staged.host)
         rec["prompt"] = prompt
         rec["allowed_tools"] = list(cfg.allowed_tools)
@@ -267,7 +276,7 @@ def resume_todo(root: Path, pairs: list[tuple[dict[str, Any], str]]) -> list[int
 
 
 def run_bench(*, pairs: list[tuple[dict[str, Any], str]], manifest_dir: Path, build_id: str, agent: Agent,
-              lab: LabhandLab, out_dir: Path, run_id: str, opts: RunOptions, meta: dict[str, Any] | None = None,
+              lab: LabBackend, out_dir: Path, run_id: str, opts: RunOptions, meta: dict[str, Any] | None = None,
               progress: Callable[[str], None] | None = None, resume: bool = False,
               sleep: Callable[[float], None] = time.sleep, clock: Callable[[], float] = time.time) -> Path:
     """Run every pair, appending to ``out_dir/<run_id>/results.jsonl``; returns the results path.
