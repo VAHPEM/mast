@@ -53,8 +53,8 @@ Then:
   policy, audit and taint files and to `.mcp.json` (`filesystem.denyWrite`), and deny the lab hosts and port 22
   (`network.deniedDomains`). The sandbox does not cover the built-in Read / Edit tools, so add matching `Read(...)` /
   `Edit(...)` deny rules, and deny the direct MCP server (`mcp__labhand`) so only `mcp__<mast entry>` remains. MCP
-  servers (Mast and its upstreams) run outside the sandbox, as they must. The ccbridge orchestrator (a separate project) applies this
-  set with its `--mast` option.
+  servers (Mast and its upstreams) run outside the sandbox, as they must. An orchestrator or wrapper that starts the agent can apply this
+  set for you.
 - Before the first session, run `mast doctor --policy <policy.toml>` (add `--probe` to start the upstreams once).
 
 ## Other MCP clients
