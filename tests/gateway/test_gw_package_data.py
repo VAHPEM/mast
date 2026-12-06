@@ -2,9 +2,11 @@
 from __future__ import annotations
 
 import importlib.util
+import re
 import shutil
 import subprocess
 import sys
+import tomllib
 import zipfile
 
 import pytest
@@ -25,8 +27,9 @@ def test_package_data_wheel_contains_indicator_rules_and_they_load(tmp_path):
     r = subprocess.run([sys.executable, "-m", "pip", "wheel", str(src), "--no-deps", "--no-build-isolation",
                         "--no-index", "-w", str(out)], capture_output=True, text=True, timeout=300)
     assert r.returncode == 0, r.stdout + r.stderr
-    wheels = list(out.glob("mast-*.whl"))
-    assert len(wheels) == 1
+    dist = tomllib.loads((H.REPO / "pyproject.toml").read_text(encoding="utf-8"))["project"]["name"]
+    wheels = list(out.glob(f"{re.sub(r'[-_.]+', '_', dist)}-*.whl"))  # PEP 427 normalisation
+    assert len(wheels) == 1, list(out.iterdir())
     names = zipfile.ZipFile(wheels[0]).namelist()
     want = sorted(f"mast/indicators/rules/{p.name}" for p in (H.REPO / "mast/indicators/rules").glob("*.toml")
                   if not p.name.startswith("."))
