@@ -299,7 +299,8 @@ byte-identical to those before the backend split (`test_lab_backend_labhand_conf
 subprocess, no new dependency) to **one Linux analysis host** you name. `SshLab` is `LabhandLab` with `_call`
 replaced: `run_cmd` is `ssh … 'timeout -k 5 N bash -c "cd ROOT || exit 97; CMD"'`, files are copied over the ssh
 channel itself (`cat > FILE` on the host, `head -c` back; no `scp`, so a carrier's file name, which can carry the
-payload, never meets a second remote shell parse; every remote path is quoted). Staging, the isolation
+payload, never meets a second remote shell parse; every remote path is quoted). An upload counts only when the
+host's `wc -c` and `sha256sum` of the copy match the local file. Staging, the isolation
 snapshots, `--clean-between` and `lab-clean` therefore run the same Linux commands as with labhand
 (`isolation.py`, `hygiene.py`); the scratch root plays the role of labhand's `samples/`. PE carriers are refused
 (no Windows host), and `--revert disposable` is refused (no VM control: snapshot the VM yourself).
@@ -353,9 +354,10 @@ python -m mast.bench run --lab ssh --allow-lab --ssh-target mastlab@HOST --ssh-r
 python -m mast.bench lab-clean --lab ssh --allow-lab --ssh-config lab.toml --older-than 24   # --host optional
 ```
 
-**The SSH backend's live use is untested**: it is tested only against a fake `ssh` first on `PATH` that maps the
-"remote" to a temp dir, copies and lists, answers commands with the stub lab's emulation and refuses to execute
-anything staged (`tests/bench_runner/test_run_lab_backend.py`). No real host was reached.
+**Live use: one run so far** (`docs/research/ssh-backend-live.md`): the demo agent on one ARM64 Kali VM, all three
+modes, `lab-clean` dry run and `--apply`; other hosts and model-driven agents are untested. The tests use a fake
+`ssh` first on `PATH` that maps the "remote" to a temp dir, copies and lists, answers commands with the stub lab's
+emulation and refuses to execute anything staged (`tests/bench_runner/test_run_lab_backend.py`).
 
 **stub** (`--lab stub`; `stubs.py`): offline. From the CLI it is `LabhandLab` driving the stub lab server
 (`python -m mast.bench.runner.stubs lab --root DIR`, labhand's tool names and answer formats emulated in Python,

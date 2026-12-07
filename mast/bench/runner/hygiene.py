@@ -622,11 +622,30 @@ _LINUX_TEMPLATE_TAG = (
     "done < \"$T/at\"; printf '%s/%s\\0' \"$t\" \"$x\"; done")
 
 
-def linux_post_command(path: str, sha: str, own: str = "", own_sha: str = "", root: str = "") -> str:
+RUNNER_NAME_RE = re.compile(r"\.wd-[0-9a-f]{12}(?:\.ids)?")
+
+
+def runner_temp_names(paths: Iterable[str | None]) -> list[str]:
+    """The top-level ``/tmp`` names of the runner's own pre-listing files (``/tmp/.wd-<hex>`` and ``.ids``)."""
+    out: list[str] = []
+    for p in paths:
+        if p and PRE_RE.fullmatch(p):
+            b = p.rsplit("/", 1)[1]
+            out += [b, b + ".ids"]
+    return sorted(set(out))
+
+
+def linux_post_command(path: str, sha: str, own: str = "", own_sha: str = "", root: str = "",
+                       runner: Iterable[str] = ()) -> str:
     """The removal after the run: ``own`` is the uploaded own-names file (relative to the working dir, see
-    :func:`own_list_name`) with its sha256; without it nothing is the run's (every new entry is kept)."""
+    :func:`own_list_name`) with its sha256; without it nothing is the run's (every new entry is kept).
+    ``runner`` (temp roots only): the runner's own pre-listing file names (:func:`runner_temp_names`); they and
+    this command's own work dir are no new entries of the run (they are the runner's, removed by the runner)."""
     if not PRE_RE.fullmatch(path) or not SHA_RE.fullmatch(sha):
         raise ValueError("bad pre-listing path or sha256")
+    runner = sorted(set(runner))
+    if any(not RUNNER_NAME_RE.fullmatch(n) for n in runner):
+        raise ValueError("bad runner temp name")
     if own and (not re.fullmatch(r"mastbench-[A-Za-z0-9]{1,40}-[0-9]{1,6}/\.mast-own-[0-9a-f]{12}", own)
                 or not SHA_RE.fullmatch(own_sha)):
         raise ValueError("bad own-names file or sha256")
@@ -650,6 +669,9 @@ def linux_post_command(path: str, sha: str, own: str = "", own_sha: str = "", ro
         tag = (f"{{ LC_ALL=C comm -z -12 \"$T/n\" \"$T/a\" | {_LINUX_TAG.format(t='R')}; "
                f"LC_ALL=C comm -z -23 \"$T/n\" \"$T/a\" | {_LINUX_TAG.format(t='K')}; }} "
                f"| {{ {_LINUX_LOOP_ENV}AR=; {_LINUX_REMOVE_LOOP}; }}; ")
+    # temp roots: the runner's own working files there (pre-listings, this command's $T) are not the run's
+    drop = ((f"printf '%s\\0' {' '.join(runner)} \"${{T##*/}}\" | LC_ALL=C sort -z -u > \"$T/sk\"; "
+             f"LC_ALL=C comm -z -23 \"$T/n\" \"$T/sk\" > \"$T/n1\" && mv -f -- \"$T/n1\" \"$T/n\"; ") if root else "")
     return (f"( S1={sha}; S2={own_sha or '-'}; {a_path}P={path}; {rin}"
             f"{_LINUX_TMP_SWEEP}T=$(umask 077; mktemp -d \"/tmp/.wdp-$pp-XXXXXXXXXX\" 2>/dev/null); I=$T/i; "
             f"if [ -z \"$T\" ] || [ -L \"$T\" ] || [ ! -d \"$T\" ]; then echo \"MASTRM{_Q}-ERR no-temp-dir\"; "
@@ -661,7 +683,7 @@ def linux_post_command(path: str, sha: str, own: str = "", own_sha: str = "", ro
             f"{_LINUX_LIST} > \"$T/q\"; {_LINUX_IDS} > \"$T/qi\"; "
             f"LC_ALL=C comm -23 \"$I\" \"$T/qi\" > \"$T/v\"; "
             f"fa=(); nv=0; while IFS= read -r v; do vi=${{v#*:}}; fa+=(-o -inum \"${{vi%%:*}}\"); nv=$((nv+1)); done < \"$T/v\"; V=$T/v; "
-            f"LC_ALL=C comm -z -13 \"$T/p\" \"$T/q\" > \"$T/n\"; "
+            f"LC_ALL=C comm -z -13 \"$T/p\" \"$T/q\" > \"$T/n\"; {drop}"
             f"{tag}fi; {_LINUX_RECOVER}"
             f"rm -f -- \"$P\" \"$P.ids\"; case \"$T\" in /tmp/.wdp-?*) rm -rf -- \"$T\";; esac; {rout}"
             f"echo MASTRM{_Q}-END )")
@@ -940,10 +962,11 @@ def pre_command(host_os: str, token: str, scratch: str = "", root: str = "") -> 
     return linux_pre_command(path, scratch, root), path
 
 
-def post_command(host_os: str, token: str, sha: str, own: str = "", own_sha: str = "", root: str = "") -> str:
+def post_command(host_os: str, token: str, sha: str, own: str = "", own_sha: str = "", root: str = "",
+                 runner: Iterable[str] = ()) -> str:
     if host_os == "windows":
         return windows_post_command(token, sha, own, own_sha, root)
-    return linux_post_command(f"/tmp/.wd-{token}", sha, own, own_sha, root)
+    return linux_post_command(f"/tmp/.wd-{token}", sha, own, own_sha, root, runner)
 
 
 def temp_drop_command(host_os: str, token: str, path: str = "") -> str:

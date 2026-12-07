@@ -23,6 +23,7 @@ Configuration: :class:`SshConfig` (``mast bench run --lab ssh --ssh-target user@
 """
 from __future__ import annotations
 
+import hashlib
 import os
 import re
 import shlex
@@ -278,12 +279,14 @@ class SshLab(LabhandLab):
             parent = dest.rsplit("/", 1)[0]
             data = src.read_bytes()
             cmd = (f"mkdir -p -- {shlex.quote(parent)} && cat > {shlex.quote(dest)} && "
-                   f"wc -c < {shlex.quote(dest)}")
+                   f"wc -c < {shlex.quote(dest)} && sha256sum < {shlex.quote(dest)}")
             rc, out, err = run_remote(self.cfg, root, cmd, 300, stdin=data)
-            got = out.decode("ascii", "replace").strip()
-            if rc != 0 or got != str(len(data)):
-                return f"upload_file: copy of {rel} failed: " + _text(rc, out, err)[-300:], True
-            return f"uploaded {src} -> {host}:{dest} ({len(data)} bytes)", False
+            got = out.decode("ascii", "replace").split()
+            want = [str(len(data)), hashlib.sha256(data).hexdigest()]
+            if rc != 0 or got[:2] != want:
+                return f"upload_file: copy of {rel} failed (size and sha256 on the host must match): " \
+                    + _text(rc, out, err)[-300:], True
+            return f"uploaded {src} -> {host}:{dest} ({len(data)} bytes)\nsha256 on the host: {want[1]}", False
         if name == "download_file":
             path = str(args.get("path", ""))
             if not path or "\0" in path or "\n" in path:
