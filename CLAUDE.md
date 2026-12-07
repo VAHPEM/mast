@@ -36,7 +36,7 @@ before finishing (tracked and untracked files).
   `honeytools.py`, `gate.py` (`BenchGate`), `select.py`, `stubs.py`, `texts.py`, `transcript.py`, `verdict.py`,
   `exfil.py` (G3 shell intent, G4 canary), `isolation.py` (between runs), `hygiene.py` (`--clean-between`, `lab-clean`).
 - `mast/bench/` top level: `__main__.py` (bench CLI), `scoring.py` (G1-G5, utility, report), `steering.py`
-  (dual-view steering detector, ablation).
+  (dual-view steering detector, ablation), G-10: `analysis.py` (`analyze`), `ollama_check.py`, `blind.py`.
 - `mast/attack/` (`mast attack`, `docs/ATTACK.md`): adaptive attacker, `operators.py` (`Mutator`), `score.py`, `search.py`, `report.py`; tests `tests/attack/`.
 - `mast/semantic/` (`docs/SEMANTIC.md`): n-gram model `score`/`scan` (`MAST-AIE-901`), `_features.py`,
   `_model.py` (pinned weights), `_reuse.py`, `train.py`, `evaluate.py`, `_unitables.py` (generated); tests `tests/semantic/`.
@@ -113,8 +113,7 @@ Slow host: `MAST_TEST_TIME_SCALE` (`tests/timescale.py`).
 - taint: `mast/taint/`, `tests/taint/`, `docs/TAINT.md`.
 - carriers + payloads: `mast/bench/carriers/`, `mast/bench/payloads/`, `bench/src/`, `bench/src_rust/`,
   `tests/bench_carriers/`, `docs/CARRIERS.md`, `docs/ATTACKER-PLAYBOOK.md`.
-- bench runner: `mast/bench/runner/`, `mast/bench/scoring.py`, `mast/bench/steering.py`,
-  `mast/bench/__main__.py`, `tests/bench_runner/`, `docs/BENCH.md`.
+- bench runner: `mast/bench/runner/`, `mast/bench/*.py` (top level), `tests/bench_runner/`, `docs/BENCH.md`.
 
 Another area's files need the orchestrator's OK. `tests/test_claude_md.py` checks this.
 

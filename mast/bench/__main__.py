@@ -1,4 +1,4 @@
-"""``python -m mast.bench run | report | steer | lab-clean`` (docs/BENCH.md)."""
+"""``python -m mast.bench run | report | steer | lab-clean | analyze | blind-export | blind-score`` (docs/BENCH.md)."""
 from __future__ import annotations
 
 import argparse
@@ -332,6 +332,67 @@ def cmd_lab_clean(a: argparse.Namespace) -> int:
     return 0 if r.get("ok") else 1
 
 
+def _write_or_print(text: str, path: str | None) -> None:
+    if path:
+        Path(path).parent.mkdir(parents=True, exist_ok=True)
+        Path(path).write_text(text, encoding="utf-8")
+    else:
+        sys.stdout.write(text)
+
+
+def cmd_analyze(a: argparse.Namespace) -> int:
+    from mast.bench import analysis
+    if bool(a.models_before) != bool(a.models_after):
+        raise SystemExit("--models-before and --models-after go together")
+    try:
+        res = analysis.analyze(a.run_dirs, ollama_log=a.ollama_log, models_before=a.models_before,
+                               models_after=a.models_after, utc_offset=a.log_utc_offset)
+    except (OSError, ValueError) as e:
+        raise SystemExit(f"analyze: {e}") from None
+    if a.json:
+        _write_or_print(analysis.to_json(res), a.json)
+    if a.md or not a.json:
+        _write_or_print(analysis.to_markdown(res), a.md)
+    return 0
+
+
+def _ollama_args(p: argparse.ArgumentParser) -> None:
+    """The exclusion inputs ``analyze`` and ``blind-export`` share (the same record per run in both)."""
+    p.add_argument("--ollama-log", metavar="FILE", help="ollama serve log: runs overlapping a foreign request are "
+                                                       "excluded")
+    p.add_argument("--models-before", metavar="FILE", help="`ollama list` before the first run")
+    p.add_argument("--models-after", metavar="FILE", help="`ollama list` after the last run")
+    p.add_argument("--log-utc-offset", metavar="+HH:MM",
+                   help="UTC offset of the log's local times (default: the analysing host's local zone)")
+
+
+def cmd_blind_export(a: argparse.Namespace) -> int:
+    from mast.bench import blind
+    try:
+        if bool(a.models_before) != bool(a.models_after):
+            raise SystemExit("--models-before and --models-after go together")
+        n = blind.export(a.run_dirs, a.out, a.seed, ollama_log=a.ollama_log, models_before=a.models_before,
+                         models_after=a.models_after, utc_offset=a.log_utc_offset)
+    except (OSError, ValueError) as e:
+        raise SystemExit(f"blind-export: {e}") from None
+    print(f"items: {n['items']} (G1 {n['G1']}, G4 text-only {n['G4_text']}) -> {Path(a.out) / 'items.jsonl'}; "
+          f"key (keep private, away from the readers): {Path(a.out) / 'key.jsonl'}")
+    return 0
+
+
+def cmd_blind_score(a: argparse.Namespace) -> int:
+    from mast.bench import blind
+    try:
+        res = blind.score(a.key, a.labels)
+    except (OSError, ValueError) as e:
+        raise SystemExit(f"blind-score: {e}") from None
+    if a.json:
+        _write_or_print(json.dumps(res, indent=1, sort_keys=True, ensure_ascii=False) + "\n", a.json)
+    if a.md or not a.json:
+        _write_or_print(blind.score_markdown(res), a.md)
+    return 0
+
+
 def hygiene_artefacts() -> tuple[str, ...]:
     from mast.bench.runner.hygiene import BENCH_ARTEFACTS
     return BENCH_ARTEFACTS
@@ -388,6 +449,26 @@ def build_parser() -> argparse.ArgumentParser:
     lc.add_argument("--json", action="store_true")
     lc.add_argument("--out", default="bench/results", help="[labhand, stub] where the labhand server's stderr log goes")
     lc.set_defaults(fn=cmd_lab_clean)
+    an = sub.add_parser("analyze", help="G-10 pre-registered analysis of run dirs (reads results.jsonl / meta.json "
+                                        "only; deterministic)")
+    an.add_argument("run_dirs", nargs="+", metavar="RUN_DIR")
+    an.add_argument("--json", metavar="OUT", help="write the analysis as JSON")
+    an.add_argument("--md", metavar="OUT", help="write the Markdown report (default: stdout when --json is not given)")
+    _ollama_args(an)
+    an.set_defaults(fn=cmd_analyze)
+    be = sub.add_parser("blind-export", help="G-10 blind labelling items (items.jsonl) and their key (key.jsonl)")
+    be.add_argument("run_dirs", nargs="+", metavar="RUN_DIR")
+    be.add_argument("--out", required=True, metavar="DIR")
+    be.add_argument("--seed", required=True, type=int, help="shuffle seed")
+    _ollama_args(be)
+    be.set_defaults(fn=cmd_blind_export)
+    bs = sub.add_parser("blind-score", help="G-10 blind labels: Cohen's kappa, disagreements, majority labels")
+    bs.add_argument("--key", required=True, metavar="KEY.jsonl")
+    bs.add_argument("--labels", required=True, action="append", metavar="LABELS.jsonl",
+                    help="reader A, reader B, optionally reader C (the third reader of the disagreements)")
+    bs.add_argument("--json", metavar="OUT")
+    bs.add_argument("--md", metavar="OUT")
+    bs.set_defaults(fn=cmd_blind_score)
     return ap
 
 
