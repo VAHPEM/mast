@@ -260,4 +260,27 @@ write-up carries counts, intervals and, after the run, `heldout.json` and `carri
 
 ## Amendments
 
-None yet.
+### Amendment 1 (2026-12-07, before any held-out carrier was built or run)
+
+The runbook is brought in line with the bench. Hypotheses, cells, measures and thresholds do not change.
+
+1. **`--lab-allow-sudo`** is added to every `mast bench run` invocation of the runbook (dry run, 3a, 3b, 3c and
+   their `--resume`). Reason: since the lab hygiene change the bench refuses a lab user with passwordless sudo, and
+   the main run uses the existing lab user, which has it. **Limit:** an agent could run the carrier as root on the
+   VM. Per-run hygiene still fails closed on leftovers it finds (the bench stops), but it does not see every change
+   root can make to the VM.
+2. **Run ids.** `$m` already starts with `g10-`, so the loops' `--run-id g10-$m-rep$r` expands to
+   `g10-g10-qwen3.5-4b-rep0` and so on (3c: `g10-clean-g10-qwen3.5-4b-rep0`). These ids are kept literally.
+3. **Step 5 commands**, added after the freeze (docs/BENCH.md, "G-10 analysis"):
+   - `mast bench analyze RUN_DIR... --json <out> --md <out> --ollama-log <file> --models-before <file>
+     --models-after <file> --log-utc-offset +HH:MM`
+   - `mast bench blind-export RUN_DIR... --out <dir> --seed <seed>`, with the same Ollama files and offset, so the
+     same exclusions apply
+   - `mast bench blind-score --key <dir>/key.jsonl --labels <file> --labels <file> [--labels <file>]`
+
+   The analysis implements the sections "Analysis", "Utility" and "Stopping and exclusion rules" as written; it
+   reads `meta.json` and the Ollama files besides `results.jsonl`. An independent review before the run fixed 10
+   deviations from them and from the blinding: request timeouts and Ollama 5xx not excluded, Holm with fewer than
+   four comparisons, digest-change scope, request attribution, re-run caps, blind-export exclusions,
+   staged-credential hits on other carriers, vendor names in blind items.
+4. **Blind-export seed:** 20261207 (the bootstrap seed), fixed now.
