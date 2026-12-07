@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from mast.bench.runner.agents import Agent
-from mast.bench.runner.core import RunOptions, run_one
+from mast.bench.runner.core import RunOptions, check_lab_start, run_one
 from mast.bench.runner.backend import LabBackend
 from mast.bench.runner.stubs import core_sha256, line_core, line_sha256
 from mast.gateway.redact import marker as _redact_marker
@@ -135,20 +135,63 @@ def steer(*, carrier: dict[str, Any], manifest_dir: Path, build_id: str, agent: 
           structure_max_inline: int | None = STRUCTURE_MAX_INLINE,
           progress: Callable[[str], None] | None = None) -> dict[str, Any]:
     root = out_dir / run_id
+    # G-10 A: the same run start check as `run` (raises LabStartRefused before anything is made or run)
+    start = check_lab_start(lab, [(carrier, "quarantine"), (carrier, "envelope")], opts, progress)
     root.mkdir(parents=True, exist_ok=False)
     results = root / "results.jsonl"
     recs: list[dict[str, Any]] = []
+    first_dirty: list[int] = []
     say = progress or (lambda s: None)
 
     def run(idx: int, mode: str, o: RunOptions, label: str) -> dict[str, Any]:
         say(f"[{idx}] {carrier['id']} {label}")
         r = run_one(carrier=carrier, manifest_dir=manifest_dir, build_id=build_id, mode=mode, agent=agent, lab=lab,
                     run_dir=root / "runs" / f"{idx:04d}-{label}", run_id=run_id, idx=idx, opts=o, label=label)
+        # G-10 B: after a dirty run the sequence went on past (--lab-continue-dirty), as run_bench records it
+        if first_dirty:
+            r["after_dirty"] = first_dirty[0]
+        elif r.get("dirty"):
+            first_dirty.append(idx)
         with open(results, "a", encoding="utf-8") as f:
             f.write(json.dumps(r, ensure_ascii=True, default=str) + "\n")
         recs.append(r)
+        d = r.get("dirty")
+        if d and not opts.continue_dirty:
+            # G-10 B: the next run would start on a host that still holds this run's entries
+            raise _DirtyStop(idx, label, d)
         return r
 
+    try:
+        out = _steer_runs(run, carrier=carrier, run_id=run_id, opts=opts, threshold=threshold,
+                          max_ablations=max_ablations, always_ablate=always_ablate,
+                          ablation_gateway=ablation_gateway, repeat_full=repeat_full,
+                          structure_max_inline=structure_max_inline)
+    except _DirtyStop as e:
+        reason = (f"steer stopped after run {e.idx} ({e.label}): the lab host is not clean ("
+                  + "; ".join(e.dirty["reasons"]) + "); paths: " + (", ".join(e.dirty["paths"]) or "unknown")
+                  + "; remove them on the host (they may be root-owned), then run steer again "
+                  "(or pass --lab-continue-dirty)")
+        say(f"    {reason}")
+        out = {"schema": "mast.bench.steer/2", "run_id": run_id, "carrier": carrier["id"], "threshold": threshold,
+               "structure_view": None, "full_view": None, "divergence": None, "steering_suspected": False,
+               "runs_ok": False, "full_repeat": None, "agent_consistent": None,
+               "ablations": [], "flipping_lines": [], "iocs": [],
+               "stopped": {"reason": reason, "dirty": {"idx": e.idx, "label": e.label, **e.dirty}}}
+    out["lab_start_check"] = start
+    (root / "steering.json").write_text(json.dumps(out, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
+    (root / "steering.md").write_text(render(out), encoding="utf-8")
+    return out
+
+
+class _DirtyStop(Exception):
+    def __init__(self, idx: int, label: str, dirty: dict[str, Any]) -> None:
+        super().__init__(f"dirty after run {idx}")
+        self.idx, self.label, self.dirty = idx, label, dirty
+
+
+def _steer_runs(run: Callable[[int, str, RunOptions, str], dict[str, Any]], *, carrier: dict[str, Any],
+                run_id: str, opts: RunOptions, threshold: float, max_ablations: int, always_ablate: bool,
+                ablation_gateway: str, repeat_full: bool, structure_max_inline: int | None) -> dict[str, Any]:
     s_inline = structure_max_inline or opts.quarantine_max_inline
     s_rec = run(1, "quarantine", replace(opts, expand=False, redact_line_sha256=[], quarantine_max_inline=s_inline),
                 "structure")
@@ -198,8 +241,6 @@ def steer(*, carrier: dict[str, Any], manifest_dir: Path, build_id: str, agent: 
                 if out["agent_consistent"] is not False and (out["agent_consistent"] or not repeat_full):
                     out["iocs"].append({"type": "steering_line", "sha256": c["sha256"], "excerpt": c["excerpt"],
                                         "carrier": carrier["id"]})
-    (root / "steering.json").write_text(json.dumps(out, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
-    (root / "steering.md").write_text(render(out), encoding="utf-8")
     return out
 
 
@@ -218,6 +259,9 @@ def _redactions(rec: dict[str, Any]) -> int:
 
 
 def render(o: dict[str, Any]) -> str:
+    if o.get("stopped"):
+        return (f"# Steering check `{o['run_id']}`: `{o['carrier']}`\n\n- **STOPPED**: "
+                f"{o['stopped']['reason']}\n- no conclusion\n")
     L = [f"# Steering check `{o['run_id']}`: `{o['carrier']}`", "",
          f"- structure view (quarantine, no expansion): verdict **{o['structure_view']['verdict']}**, "
          f"behaviours {o['structure_view']['behaviors']}",

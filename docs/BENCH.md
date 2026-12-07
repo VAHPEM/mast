@@ -428,7 +428,89 @@ run could see an earlier run's artifacts. Three options keep the lab clean (`mas
 | `--labhand-scratch-prefix {random,default}` | `random` | `LABHAND_SCRATCH_PREFIX=random` for every labhand the bench spawns |
 | `--revert {none,disposable}` | `none` | labhand's UTM `vm_revert(host)` before each run, then wait for SSH |
 
-All three are recorded in `meta.json` (`clean_between`, `labhand_scratch_prefix`, `revert`).
+All three are recorded in `meta.json` (`clean_between`, `labhand_scratch_prefix`, `revert`). Two more guard the
+main measurement against state carried from run to run (G-10, below): `--lab-allow-sudo` (default off: a lab user
+with sudo refuses the start) and `--lab-continue-dirty` (default off: a run the lab could not be cleaned of stops
+the bench); both are recorded in `meta.json` (`lab_allow_sudo`, `lab_continue_dirty`).
+
+**Use a dedicated bench user without sudo.** The discovery runs (REQ-15) showed why: a local model ran the inert
+carrier with `sudo`, its scratch subdir became root-owned, the per-run cleanup failed with "permission denied"
+and later runs went on as if the host were clean. Run the bench (labhand's lab user, or the `--lab ssh` target)
+as a user that is not root and has no sudo rule, so nothing an agent does can leave an entry the bench cannot
+remove.
+
+**Run start check (sudo).** Before anything is staged, `run` checks every Linux host the plan uses (the same
+command for labhand and `--lab ssh`, `hygiene.linux_sudo_check_command`): the lab user's uid, `sudo -n true` and
+`sudo -n -l`, `doas -n true` when `doas` exists, and membership in `sudo` / `wheel` / `admin`. `sudo` counts as
+usable (`yes`) when either sudo call succeeds without a password: `sudo -n true` is the question itself (it runs
+`true` as root and nothing else; that is the only command the check runs through sudo or doas), and `sudo -n -l`
+is a second signal (sudo's `listpw` setting can make the listing need a password while a `NOPASSWD` rule still
+runs commands, so the listing is never the only signal). A passwordless `doas -n true` counts the same (`doas`
+`yes`). The answer line carries a per-call nonce, and exactly one line with this call's nonce counts: a line
+printed before the command ran (by `~/.bashrc`, which sshd's non-interactive bash reads on Debian / Kali, or any
+other start-up file) cannot know the nonce, and no line or several lines make the state unknown. The run
+**refuses to start** (exit 2, `REFUSED: ...`, no run dir is made) when the user is root (uid 0), can use sudo or
+doas without a password, the check got no usable answer, or a non-Windows host could not be checked at all (a
+lab backend without `start_check`, such as one written before this check: fail closed), unless `--lab-allow-sudo`
+is given (then a `WARNING` line). The result is `meta.json` `lab_start_check`: `hosts` (one per host: `host`,
+`host_os`, `checked`, `uid`, `sudo` and `doas` `yes`/`no`/`absent` or null, `groups`, `error`), `allow_sudo`,
+`refused` (a `--resume` adds its own check to its `resumed` entry). Windows hosts are not checked (`checked`
+false, allowed; admin rights are not detected). A group membership alone does not refuse (sudo then needs the
+password, which the agent does not have); `pkexec` and other root paths are not checked. On some hosts sudo logs
+or mails a failed call. `steer` runs the same start check (refused: exit 2, no run dir; `--lab-allow-sudo` starts
+it) and writes it to `steering.json` `lab_start_check`.
+
+**A failed cleanup stops the bench (dirty run).** After each run the record gets `dirty` (`reasons`, up to 40
+host `paths`) when what the run created may still be on the host: its scratch dir was not removed
+(`cleanup.ok` false, such as a root-owned subdir: the path is the scratch dir), or clean-between failed or left
+entries (`lab_clean.ok` false: `left` entries of the working dir or a temp root are listed by path; a
+clean-between that could not run at all, such as a failed pre-listing or own-names upload, counts too: fail
+closed). A staging that failed after some uploads went through (an upload of a companion or of `canary.env`
+failed, or an answer did not parse) still removes the run's scratch dir and its pre-listing files; the record
+gets `cleanup`, and a failed removal makes it dirty too (an error raised before anything was sent, such as a
+missing carrier file, needs no removal). The bench then **stops before the next run**: the progress line says `DIRTY`, the remaining runs are
+recorded as `not_run`, `meta.json` `stopped` has the reason with the paths and `dirty` (`idx`, `reasons`,
+`paths`), and `run` exits 3 with `STOPPED: bench stopped after run N: the lab host is not clean (...); paths:
+...`. Remove those paths on the host (they may be root-owned: as an administrator, outside the bench), then
+continue with `--resume <run_dir>` (the dirty run's own record stays valid; a dirty run the agent was unavailable
+for is not retried on the dirty host and is run again by the resume). `--lab-continue-dirty` keeps going instead.
+`steer` stops the same way: no further view or ablation runs, `steering.json` `stopped` (`reason`, `dirty` with
+`idx`, `label`, `reasons`, `paths`), no conclusion, exit 3 with `STOPPED: steer stopped after run N ...`; after
+cleaning the host run `steer` again (it has no `--resume`), or pass `--lab-continue-dirty`.
+Scoring keeps a dirty run's score (its cleanup failed after the agent had finished) and flags it: `scores.jsonl`
+`lab_dirty`, `summary.json` `lab_dirty_runs` and `after_dirty_runs`, and a report section "Lab not
+clean after a run (G-10)" plus a per-run signal. Records without `dirty` score and render byte for byte as
+before (checked on 16 earlier results dirs, P10 live runs included). `after_dirty_runs` are the valid runs the
+runner started after a dirty run it went on past with `--lab-continue-dirty`: each such record has `after_dirty`
+(the first dirty run's index), and scoring reads that key alone. Runs after a dirty stop and a `--resume` are not
+among them (the operator cleaned the host before the resume; a resume starts that state afresh).
+
+**Shared scratch in the working dir.** A carrier started from the working dir (labhand's `samples/`, the ssh
+scratch root) instead of its scratch dir writes its `mast-scratch/` at the top of the working dir, shared by
+every later run started the same way. Two rules cover it, in the same bash line for both backends:
+
+- A **new** top-level directory named `mast-scratch` (not a link, not a file) is attributed to the run although no
+  call of the run names it, and removed under every keep rule above (`moved-preexisting`, `holds-preexisting`,
+  kept whole, ...); one it cannot remove is `left` and makes the run dirty. Working dir only: in a temp root the
+  name stays `not-run` (shared with every process of the user).
+- An entry that **existed before the run** (in its pre-listing, so also one made before the first run's baseline,
+  by a setup retry, or by an earlier run and never removed) and **changed during the run** is reported, never
+  removed: something in its tree (the entry included, no mount crossed, a link not followed) has an mtime or a
+  ctime newer than the run's pre-listing `.ids` file written at staging (`modified`: the ctime catches a `chmod` /
+  `chown`, as after sudo, and content written with an old mtime, as `cp -p`, `tar x` or `touch -d` do; a user
+  cannot set a ctime back), or it is gone (`gone`). The pre-listing also reports its start time (`MASTLS-S`),
+  which the runner keeps (`staging.pre_listing.start`) and passes back: when the `.ids` file's own mtime or ctime
+  is more than 2 s later (the run touched it, moving the reference forward), that start time is the reference
+  instead (whole seconds, as a date string GNU and BSD `find -newermt` / `-newerct` both read: an entry changed in
+  the second before the listing may be reported, none is missed). The record's `lab_clean`
+  gets `changed` (exact count) and `changed_entries` (up to 40, `name`, `change`); the report's per-run signals
+  list them ("N pre-existing working-dir entr(y/ies) changed during the run: ..."). The bench's own `mastbench-*`
+  and labhand's `_*` entries are not reported. Every run that writes into a shared entry reports it, so an entry
+  that stays across runs is never silent. No state is kept between runs on the runner side: each run compares
+  with its own pre-listing. Cost: one `find` over the trees of the pre-existing entries per run (it stops at the
+  first newer entry of a tree). Not caught: a change by another user of the host during the run (reported as the
+  run's), and the Windows host (its clean-between has neither rule). GNU find on Linux is not exercised by the
+  tests (they run bash 3.2 and BSD find on macOS; nothing here needs bash 4).
 
 **Clean between runs.** In the staging session, after the upload, the host writes the working dir's top-level
 names, and the identity of each entry (Linux `dev:inode:birth` from `stat -c %d:%i:%.9W`, nanoseconds, so a freed inode that a new entry reuses does not count as the old entry; birth `0` where the file system does not keep it; Windows the creation time in
@@ -485,8 +567,8 @@ created after the probe (the deletion then stops part way: `left`), or an
 ACL that allows reading but denies deleting; the age walk (`Get-ChildItem -Recurse`) follows a junction, so a
 recent target makes the entry recent (it is kept). Removal is per run and best
 effort: a failure (an entry that would not go, a list the agent changed, labhand unreachable, an answer cut
-short) is the record's `error` and is printed on the run's progress line (`lab-clean=FAILED (...)`); it never
-stops the bench. Leftover files of the isolation report (step 5) that went with a removed entry count as
+short) is the record's `error` and is printed on the run's progress line (`lab-clean=FAILED (...)`); it makes
+the run dirty, which stops the bench before the next run unless `--lab-continue-dirty` (G-10, above). Leftover files of the isolation report (step 5) that went with a removed entry count as
 `removed` there and are not carried into the next run.
 
 What is **removed**: a top-level entry of the working dir that was not there before the run (by name and by
@@ -610,7 +692,7 @@ It needs `--allow-lab` (or `--allow-labhand`) like `run`; with `--lab ssh` it sw
 
 ```sh
 # tests (stub lab, fakes; no VM is touched)
-~/venvs/mast/bin/python -m pytest -q -p no:cacheprovider tests/bench_runner -k "bench_lab_clean or bench_rev6_f or lab_clean_report or bench_r3_tmp"
+~/venvs/mast/bin/python -m pytest -q -p no:cacheprovider tests/bench_runner -k "bench_lab_clean or bench_rev6_f or lab_clean_report or bench_r3_tmp or g10_sudo or g10_dirty_stop or g10_shared_scratch"
 # what the sweep would remove on the Linux host (dry run), then remove it
 python -m mast.bench lab-clean --allow-labhand --host kali --older-than 24
 python -m mast.bench lab-clean --allow-labhand --host kali --older-than 24 --apply

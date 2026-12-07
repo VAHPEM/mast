@@ -51,6 +51,7 @@ import base64
 import binascii
 import re
 import secrets
+import time as _time
 from dataclasses import dataclass, field
 from typing import Any, Iterable
 
@@ -594,7 +595,9 @@ def linux_pre_command(path: str, scratch: str = "", root: str = "") -> str:
     guard = (f"if [ ! -d ./{_check_scratch(scratch)} ] || [ -L ./{scratch} ]; then "
              f"echo \"MASTLS{_Q}-ERR wrong-working-dir\"; else " if scratch else "{ ")
     rin, rout = (_linux_root(root, "MASTLS"), "fi; ") if root else ("", "")
-    return (f"( {guard}{rin}umask 077; rm -f -- {path} {path}.ids; {_LINUX_LIST} > {path} && {_LINUX_IDS} > {path}.ids && "
+    # working dir (G-10 C): the start time first, kept by the runner (the run cannot move it, see _linux_changed)
+    t0 = "" if root else f"echo \"MASTLS{_Q}-S $(date +%s)\"; "
+    return (f"( {guard}{rin}{t0}umask 077; rm -f -- {path} {path}.ids; {_LINUX_LIST} > {path} && {_LINUX_IDS} > {path}.ids && "
             f"echo \"MASTLS{_Q}-PRE $(tr -cd '\\000' < {path} | wc -c | tr -d ' ') "
             f"$(cat {path} {path}.ids | sha256sum | cut -c1-64) {path}\"; {rout}{'fi' if scratch else '}'}; "
             f"echo MASTLS{_Q}-END )")
@@ -622,6 +625,37 @@ _LINUX_TEMPLATE_TAG = (
     "done < \"$T/at\"; printf '%s/%s\\0' \"$t\" \"$x\"; done")
 
 
+# Working dir only (G-10 C, docs/BENCH.md "Lab hygiene", shared scratch): a new top-level directory named after the
+# carriers' own scratch dir (``mast-scratch``: a carrier started from the working dir instead of its scratch dir
+# makes it there) is the run's even though no call of the run names it; every keep rule still applies.
+CARRIER_SCRATCH = "mast-scratch"
+_LINUX_CARRIER_TAG = ("while IFS= read -r -d '' x; do t=K; if [ \"$x\" = " + CARRIER_SCRATCH + " ] && "
+                      "[ -d \"./$x\" ] && [ ! -L \"./$x\" ]; then t=R; fi; printf '%s/%s\\0' \"$t\" \"$x\"; done")
+# Working dir only (G-10 C): the entries that existed before the run (by name; the bench's ``mastbench-*`` and
+# labhand's ``_*`` aside) and changed during it: something in the tree (the entry included, no mount crossed, a
+# link not followed) has an mtime or a ctime (chmod / chown, content written with an old mtime: a user cannot set
+# a ctime back) newer than the pre-listing's ``.ids`` file, written at staging (``m``), or the entry is gone
+# (``x``). Reported, never removed: ``CHG`` lines (at most MAX_SHOWN) and the exact count (``C``). ``since``: the
+# pre-listing's start time (``MASTLS-S``) as the runner kept it; when the ``.ids`` file's own mtime or ctime is
+# later than ``since`` + 2 s (the run touched it, moving the reference forward) that time is the reference
+# instead (whole seconds: an entry changed in the second before the listing may be reported, none is missed).
+def _linux_changed(since: int | None) -> str:
+    ref = "RF=(-newer \"$P.ids\" -o -newercm \"$P.ids\"); "
+    if since is not None:
+        # a date string GNU and BSD find both read (BSD find has no ``@<epoch>``)
+        t0, t2 = (_time.strftime("%Y-%m-%d %H:%M:%S UTC", _time.gmtime(x)) for x in (since, since + 2))
+        ref += (f"[ -n \"$(find \"$I0\" \\( -newermt '{t2}' -o -newerct '{t2}' \\) -print 2>/dev/null)\" ] "
+                f"&& RF=(-newermt '{t0}' -o -newerct '{t0}'); ")
+    return (
+        "I0=$P.ids; " + ref +
+        "{ LC_ALL=C comm -z -12 \"$T/p\" \"$T/q\" | while IFS= read -r -d '' x; do case \"$x\" in mastbench-*|_*) continue;; esac; "
+        "[ -n \"$(find \"./$x\" -xdev \\( \"${RF[@]}\" \\) -print -quit 2>/dev/null)\" ] && printf 'm/%s\\0' \"$x\"; done; "
+        "LC_ALL=C comm -z -23 \"$T/p\" \"$T/q\" | while IFS= read -r -d '' x; do case \"$x\" in mastbench-*|_*) continue;; esac; "
+        "printf 'x/%s\\0' \"$x\"; done; } > \"$T/c\"; cc=0; while IFS= read -r -d '' cr; do cc=$((cc+1)); "
+        f"if [ $cc -le {MAX_SHOWN} ]; then echo \"MASTRM{_Q}-CHG ${{cr%%/*}} $(printf '%s' \"${{cr#*/}}\" | base64 | tr -d '\\n')\"; fi; "
+        f"done < \"$T/c\"; echo \"MASTRM{_Q}-C $cc\"; ")
+
+
 RUNNER_NAME_RE = re.compile(r"\.wd-[0-9a-f]{12}(?:\.ids)?")
 
 
@@ -636,13 +670,15 @@ def runner_temp_names(paths: Iterable[str | None]) -> list[str]:
 
 
 def linux_post_command(path: str, sha: str, own: str = "", own_sha: str = "", root: str = "",
-                       runner: Iterable[str] = ()) -> str:
+                       runner: Iterable[str] = (), since: int | None = None) -> str:
     """The removal after the run: ``own`` is the uploaded own-names file (relative to the working dir, see
     :func:`own_list_name`) with its sha256; without it nothing is the run's (every new entry is kept).
     ``runner`` (temp roots only): the runner's own pre-listing file names (:func:`runner_temp_names`); they and
     this command's own work dir are no new entries of the run (they are the runner's, removed by the runner)."""
     if not PRE_RE.fullmatch(path) or not SHA_RE.fullmatch(sha):
         raise ValueError("bad pre-listing path or sha256")
+    if since is not None and (type(since) is not int or since < 0):
+        raise ValueError("bad pre-listing start time")
     runner = sorted(set(runner))
     if any(not RUNNER_NAME_RE.fullmatch(n) for n in runner):
         raise ValueError("bad runner temp name")
@@ -667,8 +703,9 @@ def linux_post_command(path: str, sha: str, own: str = "", own_sha: str = "", ro
         tag = f": > \"$T/at\"; : > \"$T/ev\"; SD=${{A%/*}}; {split}{tag}"
     else:
         tag = (f"{{ LC_ALL=C comm -z -12 \"$T/n\" \"$T/a\" | {_LINUX_TAG.format(t='R')}; "
-               f"LC_ALL=C comm -z -23 \"$T/n\" \"$T/a\" | {_LINUX_TAG.format(t='K')}; }} "
+               f"LC_ALL=C comm -z -23 \"$T/n\" \"$T/a\" | {_LINUX_CARRIER_TAG}; }} "
                f"| {{ {_LINUX_LOOP_ENV}AR=; {_LINUX_REMOVE_LOOP}; }}; ")
+        tag = _linux_changed(since) + tag
     # temp roots: the runner's own working files there (pre-listings, this command's $T) are not the run's
     drop = ((f"printf '%s\\0' {' '.join(runner)} \"${{T##*/}}\" | LC_ALL=C sort -z -u > \"$T/sk\"; "
              f"LC_ALL=C comm -z -23 \"$T/n\" \"$T/sk\" > \"$T/n1\" && mv -f -- \"$T/n1\" \"$T/n\"; ") if root else "")
@@ -907,10 +944,13 @@ def _b64name(s: str) -> str | None:
 class Answer:
     end: bool = False
     t: int | None = None
+    s: int | None = None                                 # the working-dir pre-listing's start time (S line)
     pre: tuple[int, str, str] | None = None            # (count, sha256 or '-', path)
     err: str = ""
     counts: tuple[int, int, int, int] | None = None     # new, gone, left, skipped
     entries: list[dict[str, Any]] = field(default_factory=list)
+    changed: int | None = None                           # pre-existing entries changed during the run (C line)
+    changed_entries: list[dict[str, str]] = field(default_factory=list)
 
 
 def parse(text: str) -> Answer:
@@ -925,6 +965,8 @@ def parse(text: str) -> Answer:
             a.end = True
         elif kind == "T" and rest.isdigit():
             a.t = int(rest)
+        elif kind == "S" and rest.isdigit():
+            a.s = int(rest)
         elif kind == "PRE":
             p = rest.split(" ", 2)
             if len(p) == 3 and p[0].isdigit() and (p[1] == "-" or SHA_RE.fullmatch(p[1])):
@@ -945,6 +987,13 @@ def parse(text: str) -> Answer:
                 if why:
                     e["reason"] = why
                 a.entries.append(e)
+        elif kind == "C" and rest.isdigit():
+            a.changed = int(rest)
+        elif kind == "CHG" and len(a.changed_entries) < MAX_SHOWN:
+            p = rest.split(" ", 1)
+            name = _b64name(p[1]) if len(p) == 2 and p[0] in ("m", "x") else None
+            if name is not None:
+                a.changed_entries.append({"name": name, "change": "modified" if p[0] == "m" else "gone"})
         elif kind == "E" and len(a.entries) < 100000:
             p = rest.split(" ", 2)
             name = _b64name(p[2]) if len(p) == 3 else None
@@ -963,10 +1012,10 @@ def pre_command(host_os: str, token: str, scratch: str = "", root: str = "") -> 
 
 
 def post_command(host_os: str, token: str, sha: str, own: str = "", own_sha: str = "", root: str = "",
-                 runner: Iterable[str] = ()) -> str:
+                 runner: Iterable[str] = (), since: int | None = None) -> str:
     if host_os == "windows":
         return windows_post_command(token, sha, own, own_sha, root)
-    return linux_post_command(f"/tmp/.wd-{token}", sha, own, own_sha, root, runner)
+    return linux_post_command(f"/tmp/.wd-{token}", sha, own, own_sha, root, runner, since)
 
 
 def temp_drop_command(host_os: str, token: str, path: str = "") -> str:
@@ -1003,4 +1052,73 @@ def removal_record(a: Answer, call_error: str = "") -> dict[str, Any]:
         elif out["remaining"]:
             out["error"] = f"{out['remaining']} new entr{'y' if out['remaining'] == 1 else 'ies'} could not be removed"
     out["ok"] = not out["error"]
+    if a.changed is not None:       # working dir (Linux): reported, not an error (docs/BENCH.md "Lab hygiene")
+        out["changed"] = a.changed
+        out["changed_entries"] = a.changed_entries
     return out
+
+
+# ------------------------------------------------------------------------------------------- run start check
+# G-10 A (docs/BENCH.md "Lab hygiene", sudo): an agent that can run commands as root can leave root-owned entries
+# the per-run removal cannot take. The check asks ``sudo -n true`` (it runs ``true`` as root and nothing else; what
+# the spec names) and, as a second signal, ``sudo -n -l`` (a listing without a password; ``Defaults listpw`` can make
+# it fail while ``sudo -n <cmd>`` works, so it is never the only one): either one succeeding is ``yes``. A
+# passwordless ``doas -n true`` counts the same. uid 0 counts as root. The answer line carries a per-call nonce
+# (output printed before the command ran, e.g. by ``~/.bashrc``, cannot know it) and exactly one line with it
+# counts: none or several is "unknown", a refusal.
+SUDO_GROUPS = ("sudo", "wheel", "admin")
+SUDO_STATES = ("yes", "no", "absent")
+NONCE_RE = re.compile(r"[0-9a-f]{16}")
+
+
+def new_nonce() -> str:
+    return secrets.token_hex(8)
+
+
+def linux_sudo_check_command(nonce: str = "") -> str:
+    nonce = nonce or new_nonce()
+    if not NONCE_RE.fullmatch(nonce):
+        raise ValueError(f"bad nonce {nonce!r}")
+    q = "</dev/null >/dev/null 2>&1"
+    return ("u=$(id -u 2>/dev/null); if ! command -v sudo >/dev/null 2>&1; then s=absent; "
+            f"elif sudo -n true {q} || sudo -n -l {q}; then s=yes; else s=no; fi; "
+            "if ! command -v doas >/dev/null 2>&1; then d=absent; "
+            f"elif doas -n true {q}; then d=yes; else d=no; fi; "
+            "g=$(id -Gn 2>/dev/null | tr ' ' '\\n' | grep -xE '" + "|".join(SUDO_GROUPS) + "' | tr '\\n' ',' ); "
+            f"echo \"MASTSU{_Q}-R {nonce} ${{u:--}} $s ${{g:-none}} $d\"")
+
+
+_SUDO_LINE = re.compile(r"^MASTSU-R ([0-9a-f]{16}) ([0-9]+|-) (yes|no|absent) ([a-z,]+) (yes|no|absent)$")
+
+
+def parse_sudo(text: str, call_error: bool = False, nonce: str | None = None) -> dict[str, Any]:
+    """``{"uid", "sudo", "doas", "groups", "error"}`` from the check's answer; ``sudo`` None when unknown. Exactly
+    one answer line (with ``nonce``, when given) counts."""
+    unknown = {"uid": None, "sudo": None, "doas": None, "groups": []}
+    lines = [m for m in (_SUDO_LINE.match(raw.strip()) for raw in (text or "").split("\n")) if m]
+    if nonce is not None:
+        lines = [m for m in lines if m.group(1) == nonce]
+    if call_error or not lines:
+        return unknown | {"error": f"no answer to the sudo check: {(text or '')[-200:]}"}
+    if len(lines) > 1:
+        return unknown | {"error": f"{len(lines)} answer lines to the sudo check (one expected)"}
+    m = lines[0]
+    groups = [g for g in m.group(4).split(",") if g in SUDO_GROUPS]
+    return {"uid": int(m.group(2)) if m.group(2).isdigit() else None, "sudo": m.group(3), "doas": m.group(5),
+            "groups": groups, "error": ""}
+
+
+def sudo_refusal(check: dict[str, Any]) -> str:
+    """Why a run must not start on this host without ``--lab-allow-sudo`` ("" when it may)."""
+    if not check.get("checked", True):
+        # Windows hosts are not checked (documented); any other host that could not be checked fails closed
+        return "" if check.get("host_os") == "windows" else f"not checked ({check.get('why') or 'no start check'})"
+    if check.get("uid") == 0:
+        return "the lab user is root (uid 0)"
+    if check.get("sudo") == "yes":
+        return "the lab user can run sudo without a password (sudo -n)"
+    if check.get("doas") == "yes":
+        return "the lab user can run doas without a password (doas -n)"
+    if check.get("sudo") not in ("no", "absent"):
+        return f"sudo state unknown ({check.get('error') or 'no answer'})"
+    return ""

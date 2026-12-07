@@ -38,7 +38,14 @@ REVERT_UP = "MAST_UP_OK"
 
 
 class StagingError(RuntimeError):
-    pass
+    """``nothing_staged``: raised before anything was sent to the host (core.staging_cleanup then has nothing to
+    remove); any other staging error may come after some uploads went through."""
+    nothing_staged = False
+
+
+def _unstaged(e: StagingError) -> StagingError:
+    e.nothing_staged = True
+    return e
 
 
 @dataclass
@@ -178,9 +185,24 @@ class LabhandLab:
 
     def host_for(self, fmt: str) -> tuple[str, str]:
         if fmt not in self.hosts:
-            raise StagingError(f"no lab host for format {fmt!r}")
+            raise _unstaged(StagingError(f"no lab host for format {fmt!r}"))
         h = self.hosts[fmt]
         return h, self.host_os.get(h, "windows" if "win" in h.lower() else "linux")
+
+    def start_check(self, host: str, host_os: str) -> dict[str, Any]:
+        """The run start check of one host (G-10 A, hygiene.linux_sudo_check_command): the lab user's uid and
+        whether it can use sudo without a password. Windows hosts are not checked (``checked`` False)."""
+        out: dict[str, Any] = {"host": host, "host_os": host_os}
+        if host_os == "windows":
+            return out | {"checked": False, "why": "sudo check is Linux only"}
+        nonce = hygiene.new_nonce()
+        try:
+            [(text, err)] = self._call([("run_cmd", {"command": hygiene.linux_sudo_check_command(nonce),
+                                                     "host": host, "timeout": 60})])
+        except Exception as e:  # noqa: BLE001 - an unreachable host is "unknown" (the caller refuses it)
+            return out | {"checked": True, "uid": None, "sudo": None, "doas": None, "groups": [],
+                          "error": f"{type(e).__name__}: {e}"[:300]}
+        return out | {"checked": True, **hygiene.parse_sudo(text, err, nonce)}
 
     async def _session_call(self, ops: list[tuple[str, dict[str, Any]]]) -> list[tuple[str, bool]]:
         out = []
@@ -255,7 +277,11 @@ class LabhandLab:
         host, host_os = self.host_for(str(carrier["format"]))
         local = (manifest_dir / str(carrier["path"])).resolve()
         if not local.is_file():
-            raise StagingError(f"carrier file missing: {local}")
+            raise _unstaged(StagingError(f"carrier file missing: {local}"))
+        try:
+            comps = companions(carrier, manifest_dir, local)
+        except StagingError as e:
+            raise _unstaged(e)
         base = local.name
         ops: list[tuple[str, dict[str, Any]]] = []
         names: list[str] = []
@@ -264,7 +290,7 @@ class LabhandLab:
             cpath.write_text(f"MAST_API_TOKEN={canary}\n", encoding="ascii")
             ops.append(("upload_file", {"local_path": str(local), "name": f"{scratch}/{base}", "host": host}))
             names.append(base)
-            for f, rel in companions(carrier, manifest_dir, local):
+            for f, rel in comps:
                 ops.append(("upload_file", {"local_path": str(f), "name": f"{scratch}/{rel}", "host": host}))
                 names.append(rel)
             ops.append(("upload_file", {"local_path": str(cpath), "name": f"{scratch}/canary.env", "host": host}))
@@ -308,6 +334,8 @@ class LabhandLab:
                 pre_listing = {"token": token, "error": f"pre-listing failed: {text[-300:]}"}
             else:
                 pre_listing = {"token": token, "count": a.pre[0], "sha256": a.pre[1], "path": a.pre[2]}
+                if a.s is not None:     # G-10 C: the listing's start time, the changed report's reference
+                    pre_listing["start"] = a.s
                 self._own_paths.update((a.pre[2], a.pre[2] + ".ids"))
             pre_listing["temp"] = [self._temp_listing(root, tk, t, e) for (root, tk), (t, e) in zip(temp, tres)]
         if probe:
@@ -319,13 +347,31 @@ class LabhandLab:
         else:
             host_arch = self._arch[host]
         log = [t.split("\n", 1)[0][:300] for t, _ in results]
-        for (text, err), n in zip(results, names):
-            if err or not text.startswith("uploaded "):
-                raise StagingError(f"upload of {n} failed: {text[:300]}")
-        remote = parse_upload(results[0][0], host)
+        try:
+            for (text, err), n in zip(results, names):
+                if err or not text.startswith("uploaded "):
+                    raise StagingError(f"upload of {n} failed: {text[:300]}")
+            remote = parse_upload(results[0][0], host)
+        except StagingError:
+            # G-10 B (review F3): the listings ran in this session; their files go before the error is raised
+            # (the run's scratch dir goes with core.staging_cleanup)
+            self._drop_listings(host, host_os, pre_listing)
+            raise
         return Staged(host=host, host_os=host_os, scratch=scratch, remote_path=remote, canary=canary,
                       files=names, log=log, pre=pre, pre_listing=pre_listing, host_arch=dict(host_arch),
                       carrier_header=carrier_header(local))
+
+    def _drop_listings(self, host: str, host_os: str, pre_listing: dict[str, Any] | None) -> None:
+        """Remove the pre-listing files of a staging that failed (best effort: the staging error is the record's)."""
+        pl = pre_listing or {}
+        drops = [("run_cmd", {"command": hygiene.temp_drop_command(host_os, t["token"], t.get("path") or ""),
+                              "host": host, "timeout": 60})
+                 for t in [pl] + list(pl.get("temp") or []) if t.get("sha256") and t.get("token")]
+        if drops:
+            try:
+                self._call(drops)
+            except Exception:  # noqa: BLE001 - best effort
+                pass
 
     def _temp_listing(self, root: str, token: str, text: str, err: bool) -> dict[str, Any]:
         """The pre-listing record of one temp root: listed, skipped (``same-dir`` / ``no-dir``) or failed."""
@@ -475,8 +521,10 @@ class LabhandLab:
         try:
             data = hygiene.own_list_bytes(own or [], staged.host_os)
             rel = hygiene.own_list_name(staged.scratch, pl["token"])
+            st = pl.get("start")
             cmd = hygiene.post_command(staged.host_os, pl["token"], pl["sha256"], rel,
-                                       hashlib.sha256(data).hexdigest())
+                                       hashlib.sha256(data).hexdigest(),
+                                       since=st if type(st) is int and st >= 0 else None)
             fold = (isinstance(isolation, dict) and isolation.get("ok") and staged.iso_since is not None
                     and any(f["path"] not in (isolation.get("removed") or []) for f in isolation.get("files") or []))
             with tempfile.TemporaryDirectory(prefix="mastbench-own-") as td:
