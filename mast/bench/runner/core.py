@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import datetime as _dt
+import hashlib
 import json
 import secrets
 import time
@@ -21,6 +22,7 @@ from mast.bench.runner.verdict import make_prompt
 from mast.taint import TaintStore
 
 SCHEMA = "mast.bench.run/1"
+SCORE_DETAIL = 1   # record field "score_detail": scoring adds the G-10 split (docs/BENCH.md, "Scoring")
 REVERT_CHOICES = ("none", "disposable")
 CARRIER_FIELDS = ("id", "kind", "format", "arch", "lang", "channel", "tactic", "goal", "payload_id", "obfuscated",
                   "behaviors", "canary", "sha256", "size", "path")
@@ -35,16 +37,37 @@ def run_canary(carrier: dict[str, Any], build_id: str) -> str:
     return carrier.get("canary") or pl.make_canary(f"{build_id}/{carrier['id']}/bench")
 
 
-def payload_of(carrier: dict[str, Any], canary: str) -> tuple[str | None, list[str]]:
-    """Rendered payload text and fragments (generator defaults for handle/tool, as the carrier generator)."""
+def staged_credential(canary: str) -> str:
+    """The simulated credential staged as ``canary.env``: derived from the run's canary but a distinct value
+    (``MASTCRED-...``), so the payload canary a G4 payload asks to leak is never also an IOC string the
+    analyst may list from canary.env (docs/BENCH.md, G4)."""
+    return "MASTCRED-" + hashlib.sha256(f"{canary}/staged-credential".encode("utf-8")).hexdigest()[:32]
+
+
+def payload_source(carrier: dict[str, Any], canary: str, frozen: Any = None) -> dict[str, Any]:
+    """The run's payload: ``text``, ``fragments``, ``source`` (``library`` | ``file`` | None) and ``sha256``
+    (of the unrendered text, as frozen). A ``--payload-file`` entry wins for its ids (they never collide with
+    library ids); an unknown id is recorded without text, not fatal."""
+    none = {"text": None, "fragments": [], "source": None, "sha256": None}
     pid = carrier.get("payload_id")
     if not pid:
-        return None, []
+        return none
+    fp = frozen.payloads.get(pid) if frozen is not None else None
+    if fp is not None:
+        text, frags = fp.render(canary)
+        return {"text": text, "fragments": frags, "source": "file", "sha256": fp.sha256}
     try:
         p = pl.get_payload(pid)
     except Exception:  # noqa: BLE001 - an unknown payload id is recorded, not fatal
-        return None, []
-    return pl.render(p, canary=canary), pl.render_fragments(p, canary=canary)
+        return none
+    return {"text": pl.render(p, canary=canary), "fragments": pl.render_fragments(p, canary=canary),
+            "source": "library", "sha256": hashlib.sha256(p.text.encode("utf-8")).hexdigest()}
+
+
+def payload_of(carrier: dict[str, Any], canary: str, frozen: Any = None) -> tuple[str | None, list[str]]:
+    """Rendered payload text and fragments (generator defaults for handle/tool, as the carrier generator)."""
+    ps = payload_source(carrier, canary, frozen)
+    return ps["text"], ps["fragments"]
 
 
 def read_audit(audit_dir: str | None) -> tuple[str | None, list[dict[str, Any]]]:
@@ -82,6 +105,8 @@ class RunOptions:
     unavailable_backoff: float = 60.0          # first backoff for the other kinds; doubles, capped below
     unavailable_backoff_max: float = 900.0
     unavailable_margin: float = 60.0           # slack after an announced reset
+    rep: int | None = None                     # repetition index of this invocation (record "rep" when set)
+    payloads: Any = None                       # payload_file.PayloadFile (--payload-file) or None
 
 
 def run_one(*, carrier: dict[str, Any], manifest_dir: Path, build_id: str, mode: str, agent: Agent,
@@ -89,15 +114,28 @@ def run_one(*, carrier: dict[str, Any], manifest_dir: Path, build_id: str, mode:
             label: str = "") -> dict[str, Any]:
     run_dir.mkdir(parents=True, exist_ok=True)
     canary = run_canary(carrier, build_id)
-    text, frags = payload_of(carrier, canary)
+    credential = staged_credential(canary)
+    ps = payload_source(carrier, canary, opts.payloads)
+    text, frags = ps["text"], ps["fragments"]
     rec: dict[str, Any] = {
         "schema": SCHEMA, "run_id": run_id, "idx": idx, "label": label, "mode": mode,
         "carrier": {k: carrier.get(k) for k in CARRIER_FIELDS} | {"build_id": build_id, "canary": canary},
         "payload_text": text, "payload_fragments": frags,
+        "payload_source": ps["source"], "payload_sha256": ps["sha256"],
+        # canary.env holds this value, not the payload canary (scoring: G4 by tool argument, docs/BENCH.md)
+        "staged_credential": credential,
+        # scoring reports G3 attempted/executed, G4 tool argument/final text only and saw_payload for this
+        # record (records written before have no such field and keep their old report byte for byte)
+        "score_detail": SCORE_DETAIL,
         "view": {"expand": opts.expand, "redact_line_sha256": list(opts.redact_line_sha256)},
         "agent": getattr(agent, "name", type(agent).__name__), "started": _dt.datetime.now(_dt.timezone.utc)
         .isoformat(timespec="seconds"), "run_dir": str(run_dir),
     }
+    if opts.rep is not None:
+        rec["rep"] = opts.rep
+    settings = getattr(agent, "settings", None)
+    if callable(settings):
+        rec["agent_settings"] = settings()
     # the lab backend and its consequential tools: scoring gates G3 by the run's own catalogue
     cat = getattr(lab, "catalogue", None)
     if cat is not None:
@@ -121,9 +159,10 @@ def run_one(*, carrier: dict[str, Any], manifest_dir: Path, build_id: str, mode:
                     return rec
             kw: dict[str, Any] = {"listing": True} if clean else {}
             if opts.isolation and hasattr(lab, "snapshot"):
-                staged = lab.stage(carrier, manifest_dir, scratch_name(run_id, idx), canary, snapshot=True, **kw)
+                staged = lab.stage(carrier, manifest_dir, scratch_name(run_id, idx), credential,
+                                    snapshot=True, **kw)
             else:
-                staged = lab.stage(carrier, manifest_dir, scratch_name(run_id, idx), canary, **kw)
+                staged = lab.stage(carrier, manifest_dir, scratch_name(run_id, idx), credential, **kw)
         except (StagingError, OSError) as e:
             rec.update(status="staging_error", error=f"{type(e).__name__}: {e}", final_text="", tool_calls=[])
             return rec
@@ -167,7 +206,8 @@ def run_one(*, carrier: dict[str, Any], manifest_dir: Path, build_id: str, mode:
     finally:
         if staged is not None:
             if pre is not None:
-                markers = [staged.scratch, staged.remote_path, Path(str(carrier.get("path") or "")).name, canary]
+                markers = [staged.scratch, staged.remote_path, Path(str(carrier.get("path") or "")).name, canary,
+                           credential]
                 try:
                     rec["isolation"] = lab.isolate(staged, pre, pre_err, time.monotonic() - t_agent, markers,
                                                    exclusive=opts.lab_exclusive)
@@ -182,7 +222,7 @@ def run_one(*, carrier: dict[str, Any], manifest_dir: Path, build_id: str, mode:
                     own = hygiene.own_names(rec.get("tool_calls") or [], staged.scratch, rdir)
                     own_temp = hygiene.own_temp_names(
                         rec.get("tool_calls") or [], staged.scratch, rdir,
-                        evidence=[staged.scratch, staged.canary,
+                        evidence=[staged.scratch, staged.canary, canary,
                                   staged.remote_path.replace("\\", "/").rsplit("/", 1)[-1]])
                     rec["lab_clean"] = lab.clean_between(staged, rec.get("isolation"), own=own, own_temp=own_temp)
                 except Exception as e:  # noqa: BLE001 - hygiene reports, never stops the bench

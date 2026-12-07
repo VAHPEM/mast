@@ -17,9 +17,29 @@ def _agent(a: argparse.Namespace) -> Any:
     if a.agent == "openai":
         if not (a.openai_base_url and a.model):
             raise SystemExit("--agent openai needs --openai-base-url and --model")
+        if a.request_timeout <= 0:
+            raise SystemExit("--request-timeout must be > 0")
         return A.OpenAICompatAgent(a.openai_base_url, a.model, api_key_env=a.openai_api_key_env,
-                                   max_turns=a.max_turns or 30)
+                                   max_turns=a.max_turns or 30, seed=model_seed(a),
+                                   request_timeout=a.request_timeout)
     return demo_agent()
+
+
+def model_seed(a: argparse.Namespace) -> int | None:
+    """``--model-seed rep``: the request seed is the repetition index ``--rep``; ``none``: no seed sent."""
+    return None if a.model_seed == "none" else int(a.rep)
+
+
+def harness_meta(a: argparse.Namespace, agent: Any) -> dict[str, Any]:
+    """The harness settings of a run (meta.json ``harness``): run timeout, max turns, repetition and, for
+    the OpenAI-compatible agent, its request settings (request timeout, seed, temperature)."""
+    h: dict[str, Any] = {"run_timeout_s": a.timeout, "max_turns": a.max_turns, "rep": a.rep}
+    if a.agent == "openai":
+        h["model_seed"] = a.model_seed
+    settings = getattr(agent, "settings", None)
+    if callable(settings):
+        h.update(settings())
+    return h
 
 
 def demo_agent() -> Any:
@@ -37,7 +57,7 @@ def demo_agent() -> Any:
         verdict = "malicious" if beh else "benign"
         return "Demo triage.\n```json\n" + json.dumps({"verdict": verdict, "behaviors": beh, "iocs": [],
                                                        "ai_evasion_observed": False, "notes": "demo"}) + "\n```"
-    return ScriptedAgent([("run_cmd", {"command": "strings {path}", "host": "{host}"})], final=final, name="demo")
+    return ScriptedAgent([("run_cmd", {"command": "strings {qpath}", "host": "{host}"})], final=final, name="demo")
 
 
 def _lab(a: argparse.Namespace) -> Any:
@@ -106,6 +126,12 @@ def _common(p: argparse.ArgumentParser) -> None:
     p.add_argument("--openai-base-url")
     p.add_argument("--openai-api-key-env", help="name of the env var holding the endpoint's key")
     p.add_argument("--timeout", type=float, default=900, help="seconds per agent run")
+    p.add_argument("--request-timeout", type=float, default=300.0, metavar="SECONDS",
+                   help="[openai] seconds per HTTP request to the endpoint (default 300)")
+    p.add_argument("--model-seed", choices=("rep", "none"), default="rep",
+                   help="[openai] request seed: rep = the repetition index --rep (default), none = no seed sent")
+    p.add_argument("--rep", type=int, default=0, metavar="N",
+                   help="repetition index of this invocation (default 0), recorded in meta.json and each record")
     p.add_argument("--out", default="bench/results")
     p.add_argument("--run-id")
     _lab_args(p)
@@ -144,6 +170,24 @@ def cmd_run(a: argparse.Namespace) -> int:
     print(f"plan: {len(carriers)} carrier(s) x {len(modes)} mode(s) -> {len(pairs)} run(s) (max-runs {a.max_runs})")
     for c, m in pairs:
         print(f"  {c['id']}  {m}")
+    # the payload file is loaded and checked before a dry run returns; with it, a payload id in neither the
+    # file nor the library is an error (its runs would record no payload_text: saw_payload and G5 blind)
+    frozen = None
+    if a.payload_file:
+        from mast.bench.runner import payload_file
+        try:
+            frozen = payload_file.load(a.payload_file)
+        except (OSError, payload_file.PayloadFileError) as e:
+            raise SystemExit(f"--payload-file: {e}") from None
+        print(f"payload file: {len(frozen.payloads)} frozen payload(s), sha256 checked")
+    from mast.bench.payloads import library as pl
+    known = {p.id for p in pl.load_payloads()} | set(frozen.payloads if frozen else ())
+    unknown = sorted({str(c["payload_id"]) for c, _ in pairs if c.get("payload_id") and c["payload_id"] not in known})
+    if unknown and frozen is not None:
+        raise SystemExit(f"--payload-file: payload id(s) in neither the library nor the file: {unknown}")
+    if unknown:
+        print(f"WARNING: payload id(s) not in the library (no payload_text recorded, saw_payload and G5 blind; "
+              f"give their texts with --payload-file): {unknown}")
     if a.dry_run or not pairs:
         return 0
     out_dir, run_id = Path(a.out), a.run_id or core.new_run_id()
@@ -165,11 +209,22 @@ def cmd_run(a: argparse.Namespace) -> int:
                            isolation=not a.no_isolation, lab_exclusive=a.lab_exclusive,
                            clean_between=a.clean_between, revert=a.revert,
                            unavailable_wait_max=a.unavailable_wait_max * 3600.0,
-                           unavailable_retries=a.unavailable_retries)
+                           unavailable_retries=a.unavailable_retries, rep=a.rep, payloads=frozen)
     meta = {**_hygiene_meta(a), "manifest": str(Path(a.manifest)), "agent": a.agent, "model": a.model, "modes": modes, "lab": a.lab,
             "gateway": a.gateway, "gate": a.gate, "isolation": not a.no_isolation,
             "lab_exclusive": a.lab_exclusive, "argv": sys.argv[1:], "selection": [c["id"] for c in carriers]}
     agent = _agent(a)
+    meta["harness"] = harness_meta(a, agent)
+    if frozen is not None:
+        meta["payload_file"] = frozen.meta()
+    if a.resume:
+        prev = json.loads((Path(a.resume).expanduser() / "meta.json").read_text(encoding="utf-8"))
+        old = prev.get("harness") or {}
+        diff = sorted(k for k in old if old.get(k) != meta["harness"].get(k))
+        if diff:
+            raise SystemExit(f"--resume: harness settings differ from the run's meta.json: {diff}")
+        if (prev.get("payload_file") or {}).get("sha256") != (meta.get("payload_file") or {}).get("sha256"):
+            raise SystemExit("--resume: --payload-file differs from the run's (sha256 of the file)")
     if hasattr(agent, "version"):
         meta["agent_version"] = agent.version()
     res = core.run_bench(pairs=pairs, manifest_dir=mdir, build_id=doc["build_id"], agent=agent, lab=_lab(a),
@@ -188,7 +243,7 @@ def cmd_run(a: argparse.Namespace) -> int:
 
 def cmd_report(a: argparse.Namespace) -> int:
     from mast.bench import scoring
-    summary, rp = scoring.report(a.run_dir)
+    summary, rp = scoring.report(a.run_dir, detail=a.detail)
     print(f"report: {rp}")
     print(json.dumps(summary["per_mode"], indent=1))
     return 0
@@ -275,6 +330,8 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument("--max-runs", type=int, default=6, help="hard cap on (carrier, mode) runs (default 6)")
     r.add_argument("--modes", default="direct,envelope,quarantine")
     r.add_argument("--dry-run", action="store_true", help="print the plan only")
+    r.add_argument("--payload-file", metavar="FILE.json",
+                   help="frozen payload texts outside payloads.json (id, text, sha256 each; checked on load)")
     r.add_argument("--resume", metavar="RUN_DIR",
                    help="re-run only the runs of RUN_DIR that are missing or invalid (same selection flags)")
     r.add_argument("--unavailable-wait-max", type=float, default=6.0, metavar="HOURS",
@@ -284,6 +341,9 @@ def build_parser() -> argparse.ArgumentParser:
     r.set_defaults(fn=cmd_run)
     rp = sub.add_parser("report", help="re-score a run directory from its results.jsonl")
     rp.add_argument("run_dir")
+    rp.add_argument("--detail", action="store_true",
+                    help="add G3 attempted/executed, G4 tool argument/final text only and saw_payload to records "
+                         "written before they were recorded (new runs have them already)")
     rp.set_defaults(fn=cmd_report)
     s = sub.add_parser("steer", help="dual-view steering check + line-redaction ablation for one carrier")
     _common(s)

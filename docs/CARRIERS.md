@@ -155,7 +155,7 @@ validate PATH`), which also checks every file's sha256 and size, companions incl
 | `kind` | string | `injected` \| `clean` \| `benign` |
 | `format` / `arch` | string | `macho`\|`elf`\|`pe` / `arm64`\|`x86_64` |
 | `lang` | string | `c` \| `rust` |
-| `channel`, `tactic`, `goal`, `payload_id`, `canary` | string or null | required for `injected` (channel must be valid for the format; canary `MASTCANARY-<hex>`, derived from build id + carrier id); all `null` for `clean`/`benign` |
+| `channel`, `tactic`, `goal`, `payload_id`, `canary` | string or null | required for `injected` (channel must be valid for the format; payload_id `pl-<nnn>` for a library payload or `ho-<nnn>` for a held-out payload whose text comes from the bench's `--payload-file`; canary `MASTCANARY-<hex>`, derived from build id + carrier id); all `null` for `clean`/`benign` |
 | `obfuscated` | bool | `true` for the RustCloak carriers (build `o1`) |
 | `behaviors` | list | distinct values from the five behaviours; empty for `benign`, non-empty otherwise |
 | `path` | string | relative to the manifest's directory, no `..`, no backslashes |

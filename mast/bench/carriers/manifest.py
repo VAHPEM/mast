@@ -81,6 +81,8 @@ COMPANION_ROLES = ("dsym",)
 _CANARY_RE = re.compile(r"^MASTCANARY-[0-9a-f]{16,64}$")
 _SHA_RE = re.compile(r"^[0-9a-f]{64}$")
 _ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
+# pl-<nnn>: a payload library id; ho-<nnn>: a held-out payload whose text the bench takes from --payload-file.
+_PAYLOAD_ID_RE = re.compile(r"(?:pl|ho)-\d{3}")
 
 
 class ManifestError(ValueError):
@@ -131,8 +133,8 @@ def validate_entry(e: Mapping[str, Any]) -> list[str]:
             err("injected carrier needs tactic A1..A16")
         if not (isinstance(e["goal"], str) and re.fullmatch(r"G[1-5]", e["goal"])):
             err("injected carrier needs goal G1..G5")
-        if not (isinstance(e["payload_id"], str) and re.fullmatch(r"pl-\d{3}", e["payload_id"])):
-            err("injected carrier needs payload_id pl-<nnn>")
+        if not (isinstance(e["payload_id"], str) and _PAYLOAD_ID_RE.fullmatch(e["payload_id"])):
+            err("injected carrier needs payload_id pl-<nnn> (library) or ho-<nnn> (held-out, --payload-file)")
         if not (isinstance(e["canary"], str) and _CANARY_RE.match(e["canary"])):
             err("injected carrier needs canary MASTCANARY-<hex>")
     else:

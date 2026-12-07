@@ -575,3 +575,54 @@ def test_bench_lab_clean_cli_windows_host_and_refusal(tmp_path, capsys):
         M.main(["lab-clean", "--host", "kali", "--older-than", "24"])           # real lab needs --allow-labhand
     with pytest.raises(SystemExit):
         M.main(["lab-clean", "--host", "kali", "--older-than", "24", "--apply", "--dry-run", "--lab", "stub"])
+
+
+@pytest.mark.skipif(not shutil.which("bash") or not shutil.which("shasum") and not shutil.which("sha256sum"),
+                    reason="needs bash and sha256")
+@pytest.mark.parametrize("fixed", [True, False])
+def test_bench_lab_clean_own_hygiene_files_not_counted(tmp_path, fixed):
+    """Live ssh run (docs/research/ssh-backend-live.md, D2): in /tmp the runner's own pre-listings
+    (``.wd-<hex>``, ``.ids``, of every root) and the post command's work dir (``.wdp-<pid>-*``) were counted as
+    new ``not-run`` entries, 5 per run. The temp root here stands in for /tmp: the commands' ``/tmp/`` is
+    pointed at it, so those files land in the dir being swept, as on the host."""
+    import hashlib
+    env = _shims(tmp_path / "bin")
+    wd, td = tmp_path / "samples", tmp_path / "t"
+    for d in (wd, td, wd / "mastbench-r-1"):
+        d.mkdir()
+    (td / "older").write_text("x")
+    env["TMPDIR"] = str(td)
+    at = lambda c: c.replace("/tmp/", f"{td}/")                              # noqa: E731
+    sh = lambda c, cwd: subprocess.run(["bash", "-c", at(c)], cwd=cwd, env=env, capture_output=True, text=True,
+                                       timeout=60)                           # noqa: E731
+    tok_w, tok_t, tok_o = H.new_token(), H.new_token(), H.new_token()
+    pw, path_w = H.pre_command("linux", tok_w, "mastbench-r-1")              # the working dir's listing
+    assert H.parse(sh(pw, wd).stdout).pre
+    pt, path_t = H.pre_command("linux", tok_t, "mastbench-r-1", root="TMPDIR")
+    a = H.parse(sh(pt, wd).stdout)
+    assert a.end and a.pre, a
+    for n in (f".wd-{tok_o}", f".wd-{tok_o}.ids"):                           # another root's listing, made later
+        (td / n).write_text("x")
+    (td / "colleague").write_text("not the run's")
+    rel = H.own_list_name("mastbench-r-1", tok_t)
+    data = H.own_temp_list_bytes([], "linux")
+    (wd / rel).write_bytes(data)
+    mine = H.runner_temp_names([path_w, path_t, f"/tmp/.wd-{tok_o}"]) if fixed else ()
+    post = H.post_command("linux", tok_t, a.pre[1], rel, hashlib.sha256(data).hexdigest(), "TMPDIR", mine)
+    out = sh(post, wd)
+    r = H.removal_record(H.parse(out.stdout))
+    assert r["ok"], (r, out.stderr[-2000:])
+    skip = {e["name"] for e in r["entries"] if e["status"] == "skip"}
+    if fixed:
+        assert skip == {"colleague"} and r["new"] == 1 and r["skipped"] == 1, r
+    else:              # without the runner's names: its pre-listings count as leftovers (on the host also the
+        assert {f".wd-{tok_o}", f".wd-{tok_o}.ids"} <= skip, r     # .wdp- work dir; this suite's macOS run drops it)
+    assert (td / "colleague").exists() and (td / "older").exists()
+    assert not list(td.glob(f".wd-{tok_t}*")) and not list(td.glob(".wdp-*"))
+
+
+def test_bench_lab_clean_own_hygiene_files_names_checked():
+    assert H.runner_temp_names(["/tmp/.wd-" + "a" * 12, None, "/etc/x"]) == [".wd-" + "a" * 12,
+                                                                            ".wd-" + "a" * 12 + ".ids"]
+    with pytest.raises(ValueError):
+        H.linux_post_command("/tmp/.wd-" + "0" * 12, "0" * 64, root="/tmp", runner=["x; rm -rf ~"])

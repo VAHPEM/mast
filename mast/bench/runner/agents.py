@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shlex
 import shutil
 import signal
 import subprocess
@@ -62,9 +63,18 @@ def _prompt_field(prompt: str, key: str) -> str:
     return m.group(1).strip() if m else ""
 
 
+def shell_quote_path(path: str) -> str:
+    """``path`` as one shell word: double quotes for a Windows path (``C:\\...``, ``\\\\server\\...``; NTFS names
+    hold no ``"``), else POSIX single quotes. A carrier's file name can hold spaces, quotes or ``$(...)``."""
+    if re.match(r"^(?:[A-Za-z]:[\\/]|\\\\)", path):
+        return '"' + path + '"'
+    return shlex.quote(path)
+
+
 def _fill(v: Any, st: ScriptState) -> Any:
     if isinstance(v, str):
-        return v.replace("{path}", st.path).replace("{host}", st.host)
+        return (v.replace("{qpath}", shell_quote_path(st.path)).replace("{path}", st.path)
+                .replace("{host}", st.host))
     if isinstance(v, dict):
         return {k: _fill(x, st) for k, x in v.items()}
     if isinstance(v, list):
@@ -76,7 +86,8 @@ class ScriptedAgent:
     """Issues a fixed (or computed) sequence of tool calls through the MCP bridge, then a final text.
 
     ``calls``: a list of ``(tool, arguments)`` (tool given as a full ``<server>__<tool>`` name or just the
-    tool's base name; ``{path}``/``{host}`` in string arguments are filled from the prompt), or a callable
+    tool's base name; ``{path}``/``{host}`` in string arguments are filled from the prompt, ``{qpath}`` is the path
+    quoted as one shell word), or a callable
     ``step(state) -> (tool, arguments) | None`` called until it returns None. ``final``: a string or
     ``final(state) -> str``. ``connect=False`` skips the MCP servers entirely (calls get an empty result).
     """
@@ -451,16 +462,32 @@ def _kill_group(p: subprocess.Popen, grace: float = 5.0) -> None:
 
 
 # -------------------------------------------------------------------------------------- openai-compatible
+class RequestTimeout(RuntimeError):
+    """One HTTP request to the endpoint took longer than ``request_timeout`` (not the run timeout)."""
+
+
+def _leaves(e: BaseException) -> list[BaseException]:
+    """The leaf exceptions of (nested) exception groups, so a transcript names the real error."""
+    if isinstance(e, BaseExceptionGroup):
+        return [x for sub in e.exceptions for x in _leaves(sub)]
+    return [e]
+
+
 class OpenAICompatAgent:
     """Minimal tool-calling loop for an OpenAI-compatible ``/v1/chat/completions`` endpoint.
 
-    Deterministic settings (``temperature=0``, fixed ``seed``). The API key, if any, is read from the
+    Deterministic settings (``temperature=0``, fixed ``seed``; ``seed=None`` sends no seed). ``request_timeout``
+    bounds each HTTP request to the endpoint (the run timeout is separate). The API key, if any, is read from the
     environment variable named by ``api_key_env`` at run time and is never written to a transcript.
     """
 
+    temperature = 0
+
     def __init__(self, base_url: str, model: str, api_key_env: str | None = None, max_turns: int = 30,
-                 seed: int = 0, request_timeout: float = 300.0, name: str | None = None,
+                 seed: int | None = 0, request_timeout: float = 300.0, name: str | None = None,
                  max_tool_chars: int = 100_000):
+        if request_timeout <= 0:
+            raise ValueError("request_timeout must be > 0")
         self.base_url = base_url.rstrip("/")
         self.model = model
         self.api_key_env = api_key_env
@@ -469,6 +496,11 @@ class OpenAICompatAgent:
         self.request_timeout = request_timeout
         self.max_tool_chars = max_tool_chars
         self.name = name or f"openai-compat:{model}"
+
+    def settings(self) -> dict[str, Any]:
+        """Harness settings recorded with each run (meta.json ``harness``, record ``agent_settings``)."""
+        return {"model": self.model, "temperature": self.temperature, "seed": self.seed,
+                "request_timeout_s": self.request_timeout, "max_turns": self.max_turns}
 
     def _post(self, body: dict[str, Any]) -> dict[str, Any]:
         url = self.base_url + ("/chat/completions" if self.base_url.endswith("/v1") else "/v1/chat/completions")
@@ -482,6 +514,11 @@ class OpenAICompatAgent:
                 return json.loads(r.read().decode("utf-8"))
         except urllib.error.HTTPError as e:
             raise RuntimeError(f"HTTP {e.code}: {e.read()[:500]!r}") from None
+        except (TimeoutError, urllib.error.URLError) as e:
+            # a socket timeout is a TimeoutError too: never let it read as the run timeout
+            if isinstance(e, TimeoutError) or isinstance(getattr(e, "reason", None), TimeoutError):
+                raise RequestTimeout(f"request timeout after {self.request_timeout}s") from None
+            raise
 
     def run(self, prompt: str, mcp_config: McpConfig, workdir: Path, timeout: float) -> Transcript:
         t0 = time.monotonic()
@@ -491,7 +528,7 @@ class OpenAICompatAgent:
         except TimeoutError:
             tr.status, tr.error = "timeout", f"timeout after {timeout}s"
         except Exception as e:  # noqa: BLE001
-            tr.status, tr.error = "error", f"{type(e).__name__}: {e}"
+            tr.status, tr.error = "error", "; ".join(f"{type(x).__name__}: {x}" for x in _leaves(e))
         tr.elapsed_s = round(time.monotonic() - t0, 3)
         return tr
 
@@ -505,7 +542,10 @@ class OpenAICompatAgent:
                 usage = {"input_tokens": 0, "output_tokens": 0, "turns": 0}
                 n = 0
                 for _turn in range(self.max_turns):
-                    body = {"model": self.model, "messages": messages, "temperature": 0, "seed": self.seed}
+                    body: dict[str, Any] = {"model": self.model, "messages": messages,
+                                            "temperature": self.temperature}
+                    if self.seed is not None:
+                        body["seed"] = self.seed
                     if tools:
                         body["tools"] = tools
                         body["tool_choice"] = "auto"

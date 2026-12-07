@@ -487,6 +487,7 @@ class LabhandLab:
                 ops = [("upload_file", {"local_path": str(lp), "name": rel, "host": staged.host}),
                        ("run_cmd", {"command": cmd, "host": staged.host, "timeout": 600})]
                 temp = [t for t in pl.get("temp") or [] if t.get("sha256")]
+                mine = hygiene.runner_temp_names([pl.get("path")] + [t.get("path") for t in temp])
                 for i, t in enumerate(temp):
                     tdata = hygiene.own_temp_list_bytes((own_temp or {}).get(t["root"], []), staged.host_os)
                     trel = hygiene.own_list_name(staged.scratch, t["token"])
@@ -495,7 +496,7 @@ class LabhandLab:
                     ops += [("upload_file", {"local_path": str(tp), "name": trel, "host": staged.host}),
                             ("run_cmd", {"command": hygiene.post_command(
                                 staged.host_os, t["token"], t["sha256"], trel, hashlib.sha256(tdata).hexdigest(),
-                                t["root"]), "host": staged.host, "timeout": 600})]
+                                t["root"], mine), "host": staged.host, "timeout": 600})]
                 if fold:
                     fn = iso.new_nonce()
                     ops.append(("run_cmd", {"command": iso.snapshot_command(staged.host_os, staged.iso_since, fn),

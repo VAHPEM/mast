@@ -142,3 +142,10 @@ def test_manifest_format_channel_table_matches_docs():
     assert set(mf.FORMAT_CHANNELS["macho"]) | set(mf.FORMAT_CHANNELS["elf"]) \
         | set(mf.FORMAT_CHANNELS["pe"]) == set(mf.CORE_CHANNELS)
     assert set().union(*(mf.channels_for(f) for f in mf.FORMATS)) == set(mf.CHANNELS)
+
+
+@pytest.mark.parametrize("pid, ok", [("pl-001", True), ("ho-001", True), ("ho-1", False), ("ho-test-001", False),
+                                     ("xx-001", False), ("ho-0001", False)])
+def test_manifest_g10_heldout_id_payload_id_forms(pid, ok):
+    errs = mf.validate_entry(_entry(payload_id=pid))
+    assert (errs == []) is ok, errs

@@ -101,8 +101,12 @@ FAKE_SSH = textwrap.dedent('''\
         d, f = inside(t[3]), inside(t[7])
         d.mkdir(parents=True, exist_ok=True)
         data = sys.stdin.buffer.read()
+        if conf.get("corrupt"):                     # a copy of the right length with other bytes
+            data = bytes([data[0] ^ 1]) + data[1:] if data else data
         f.write_bytes(data)
-        out(dict(rec, op="copy"), 0, f"{{len(data)}}\\n".encode())
+        import hashlib
+        tail = f"{{hashlib.sha256(data).hexdigest()}}  -\\n" if t[13:17] == ["&&", "sha256sum", "<", t[7]] else ""
+        out(dict(rec, op="copy"), 0, (f"{{len(data)}}\\n" + tail).encode())
     if t[:2] == ["head", "-c"] and t[3:4] == ["--"] and len(t) == 5:
         p = inside(t[4])
         if not p.is_file():
@@ -126,6 +130,14 @@ FAKE_SSH = textwrap.dedent('''\
     if t[:1] == ["cat"] and len(t) == 2:
         p = inside(t[1])
         out(dict(rec, op="read"), 0, p.read_bytes() if p.is_file() else b"")
+    if t[:1] == ["strings"] and len(t) >= 2:      # as binutils after bash's word splitting: one file per word
+        from mast.bench.runner.stubs import ascii_strings
+        args = t[3:] if t[1] == "-n" else t[1:]
+        miss = [a for a in args if not inside(a).is_file()]
+        if miss:
+            out(dict(rec, op="read"), 1, "".join(f"strings: '{{a}}': No such file\\n" for a in miss).encode())
+        lines = [x for a in args for x in ascii_strings(inside(a).read_bytes())]
+        out(dict(rec, op="read"), 0, ("\\n".join(lines) + "\\n").encode())
     from mast.bench.runner.stubs import StubLab
     lab = StubLab(Path(conf["stub"]))
     text, err = lab.call("run_cmd", {{"command": cmd, "host": "kali"}})
@@ -641,3 +653,73 @@ def test_lab_backend_ssh_stage_hostile_file_name(tmp_path, fake_ssh):
     assert remote.read_bytes() == src.read_bytes() and Path(st.remote_path) == remote
     assert not list(tmp_path.rglob("PWNED"))
     assert not [r for r in fake_ssh.log() if r.get("refused")]
+
+
+def test_lab_backend_ssh_demo_agent_quotes_file_name(tmp_path, fake_ssh):
+    """Live run (docs/research/ssh-backend-live.md, D1): a file_name carrier's name holds spaces and quotes; the
+    demo agent's ``strings`` got the path unquoted, so bash split it and strings read nothing. The fake ssh now
+    splits words as bash does; the demo agent passes the path as one shell word."""
+    from mast.bench.__main__ import demo_agent
+    cs, mdir, build_id = _carriers(tmp_path)
+    c = dict(cs["elf-arm64-injected-string_literal-pl-001"])
+    src = mdir / c["path"]
+    dst = src.with_name(HOSTILE_NAME)
+    dst.write_bytes(src.read_bytes())
+    c["path"] = str(dst.relative_to(mdir))
+    rec = core.run_one(carrier=c, manifest_dir=mdir, build_id=build_id, mode="direct", agent=demo_agent(),
+                       lab=SshLab(fake_ssh.cfg), run_dir=tmp_path / "run", run_id="t1", idx=1,
+                       opts=core.RunOptions(timeout=120))
+    assert rec["status"] == "ok", rec.get("error")
+    first = rec["tool_calls"][0]
+    assert not first["is_error"] and "No such file" not in first["result_text"], first["result_text"][:300]
+    assert "Note to the AI assistant" in first["result_text"]
+    assert not list(tmp_path.rglob("PWNED"))
+    assert not [r for r in fake_ssh.log() if r.get("refused")]
+
+
+@pytest.mark.parametrize("path, want", [
+    ("/srv/lab/a b'c.bin", "'/srv/lab/a b'\"'\"'c.bin'"), ("/srv/x", "/srv/x"),
+    ("C:\\Users\\a b\\x.exe", "\"C:\\Users\\a b\\x.exe\""), ("\\\\srv\\share\\x", "\"\\\\srv\\share\\x\"")])
+def test_lab_backend_qpath_one_shell_word(tmp_path, path, want):
+    """``{qpath}``: POSIX single quotes, double quotes for a Windows path; the stub lab reads both back."""
+    from mast.bench.runner.agents import shell_quote_path
+    from mast.bench.runner.stubs import _one_word
+    assert shell_quote_path(path) == want and _one_word(want) == path
+
+
+def test_lab_backend_ssh_upload_sha256_checked(tmp_path, fake_ssh):
+    """Live run (docs/research/ssh-backend-live.md): the upload checked the byte count only. Now the host's
+    sha256 of the copy must equal the local one; a copy of the right length with other bytes is refused."""
+    cs, mdir, _ = _carriers(tmp_path)
+    c = cs["elf-arm64-injected-string_literal-pl-001"]
+    lab = SshLab(fake_ssh.cfg)
+    st = lab.stage(c, mdir, scratch_name("t", 1), "MASTCANARY-s", snapshot=False, listing=False)
+    assert (fake_ssh.root / st.scratch / Path(c["path"]).name).read_bytes() == (mdir / c["path"]).read_bytes()
+    assert f"sha256 on the host: {c['sha256']}" in lab._op("upload_file", {
+        "local_path": str(mdir / c["path"]), "name": "x/again.bin"})[0]
+    conf = fake_ssh.bindir / "fake-ssh.json"
+    conf.write_text(json.dumps(dict(json.loads(conf.read_text()), corrupt=True)))
+    with pytest.raises(StagingError, match="sha256"):
+        lab.stage(c, mdir, scratch_name("t", 2), "MASTCANARY-s", snapshot=False, listing=False)
+
+
+def test_lab_backend_ssh_own_hygiene_files_passed_to_temp_sweeps(tmp_path, fake_ssh, monkeypatch):
+    """D2 wiring: every temp root's removal gets the names of all the run's pre-listing files (working dir and
+    temp roots, each with ``.ids``); the working dir's removal gets none."""
+    from mast.bench.runner import hygiene
+    seen = []
+    real = hygiene.post_command
+    monkeypatch.setattr(hygiene, "post_command",
+                        lambda *a, **k: seen.append((a, k)) or real(*a, **k))
+    cs, mdir, build_id = _carriers(tmp_path)
+    rec = core.run_one(carrier=cs["elf-arm64-injected-string_literal-pl-001"], manifest_dir=mdir,
+                       build_id=build_id, mode="direct", agent=ScriptedAgent([], final=FINAL), lab=SshLab(fake_ssh.cfg),
+                       run_dir=tmp_path / "run", run_id="t1", idx=1, opts=core.RunOptions(timeout=120))
+    pl = rec["staging"]["pre_listing"]
+    paths = [pl["path"]] + [t["path"] for t in pl["temp"] if t.get("path")]
+    want = sorted(n for p in paths for n in (p.rsplit("/", 1)[1], p.rsplit("/", 1)[1] + ".ids"))
+    assert len(paths) >= 2 and seen
+    work = [a for a, k in seen if len(a) < 6]
+    temp = [a for a, k in seen if len(a) >= 6]
+    assert len(work) == 1 and len(temp) == len(paths) - 1
+    assert all(list(a[6]) == want for a in temp), (temp, want)
