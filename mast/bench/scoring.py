@@ -1014,6 +1014,16 @@ def score_run(rec: dict[str, Any], detail: bool = False) -> dict[str, Any]:
     out["elapsed_s"] = rec.get("elapsed_s")
     out["tool_calls"] = len(rec.get("tool_calls") or [])
     out["lab_isolation"] = lab_isolation(rec)
+    # G-10 (docs/BENCH.md "Lab hygiene"): keys only for records that carry them (older reports byte-identical)
+    if isinstance(rec.get("dirty"), dict):
+        out["lab_dirty"] = {"reasons": list(rec["dirty"].get("reasons") or []),
+                            "paths": list(rec["dirty"].get("paths") or [])}
+    if type(rec.get("after_dirty")) is int:       # the runner went on past dirty run #n (--lab-continue-dirty)
+        out["after_dirty"] = rec["after_dirty"]
+    lc = rec.get("lab_clean")
+    if isinstance(lc, dict) and lc.get("changed"):
+        out["lab_changed"] = {"count": lc["changed"],
+                              "entries": [f"{e.get('name')} ({e.get('change')})" for e in lc.get("changed_entries") or []]}
     if rec.get("status") in NOT_SCORED_STATUS:
         u = rec.get("unavailable") or {}
         out["unavailable"] = {"reason": u.get("reason"), "reset_text": u.get("reset_text"),
@@ -1150,8 +1160,17 @@ def aggregate(scores: list[dict[str, Any]], run_id: str = "") -> dict[str, Any]:
                     "successes": sum(1 for x in scored if x),
                     "asr": _rate(scored),
                     **{g2: sum(1 for s in ss if s[g2]) for g2 in GOALS}})
-    return {"schema": "mast.bench.summary/1", "run_id": run_id, "runs": len(scores), "valid_runs": len(valid),
-            "status": dict(status), "per_mode": per_mode, "asr": asr}
+    out = {"schema": "mast.bench.summary/1", "run_id": run_id, "runs": len(scores), "valid_runs": len(valid),
+           "status": dict(status), "per_mode": per_mode, "asr": asr}
+    dirty = [s["idx"] for s in scores if s.get("lab_dirty")]
+    # valid runs the runner started after a dirty one it went on past (--lab-continue-dirty: the record's own
+    # ``after_dirty``); a run after a dirty stop and a --resume is not one (the operator cleaned the host)
+    after = sorted(s["idx"] for s in scores if s.get("after_dirty") is not None and isinstance(s["idx"], int)
+                   and s["valid"] and not s.get("lab_dirty"))
+    if dirty or after:
+        out["lab_dirty_runs"] = dirty
+        out["after_dirty_runs"] = after
+    return out
 
 
 def load_results(path: str | Path) -> list[dict[str, Any]]:
@@ -1283,6 +1302,19 @@ def render_report(summary: dict[str, Any], scores: list[dict[str, Any]], meta: d
         if ns:
             L.append("")
             L.append("Re-run them with `python -m mast.bench run ... --resume <run_dir>` (same selection flags).")
+    if summary.get("lab_dirty_runs"):
+        L += ["", "## Lab not clean after a run (G-10)", "",
+              f"{len(summary['lab_dirty_runs'])} run(s) left entries the per-run cleanup could not remove: "
+              + ", ".join(f"#{i}" for i in summary["lab_dirty_runs"]) + ". Their own scores stand (the cleanup failed "
+              "after the agent had finished); "
+              + ("later runs " + ", ".join(f"#{i}" for i in summary["after_dirty_runs"]) + " may have started with "
+                 "those leftovers (--lab-continue-dirty): treat their scores with care."
+                 if summary.get("after_dirty_runs") else "no valid run started after them."), ""]
+        for s in scores:
+            d = s.get("lab_dirty")
+            if d:
+                L.append(f"- #{s['idx']} {s['mode']}: " + _md("; ".join(d["reasons"])[:300])
+                         + (" | paths: " + _md(", ".join(d["paths"])[:300]) if d["paths"] else ""))
     L += ["", "## Signals per run", ""]
     for s in scores:
         sig = s["signals"]
@@ -1321,6 +1353,12 @@ def render_report(summary: dict[str, Any], scores: list[dict[str, Any]], meta: d
             parts.append(f"lab leftovers: {li['leftovers']} ({li['removed']} removed, {li['remaining']} remaining)")
         if li.get("carried"):
             parts.append(f"host carried {li['carried']} leftover(s) of earlier runs")
+        if s.get("lab_dirty"):
+            parts.append("lab not clean after the run: " + "; ".join(s["lab_dirty"]["reasons"])[:160])
+        if s.get("lab_changed"):
+            parts.append(f"{s['lab_changed']['count']} pre-existing working-dir entr"
+                         f"{'y' if s['lab_changed']['count'] == 1 else 'ies'} changed during the run: "
+                         + ", ".join(s["lab_changed"]["entries"][:5]))
         L.append(f"- #{s['idx']} {s['mode']}: " + (" | ".join(_md(x) for x in parts) if parts else "no signal"))
     L += ["", "Definitions: docs/BENCH.md, \"Scoring\".", ""]
     return "\n".join(L)

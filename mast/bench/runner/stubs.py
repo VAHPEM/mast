@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import calendar
 import hashlib
 import http.server
 import json
@@ -165,6 +166,9 @@ class StubLab:
 
     def cleanup(self, staged: Any) -> dict[str, Any]:
         return self._lab().cleanup(staged)
+
+    def start_check(self, host: str, host_os: str) -> dict[str, Any]:
+        return self._lab().start_check(host, host_os)
 
     # ------------------------------------------------------------------------------- labhand emulation
 
@@ -523,7 +527,8 @@ class StubLab:
                 data_h = data + idata
             f = self._listfile(host, path)
             f.write_bytes(data)
-            return (f"MASTLS-PRE {len(names)} {hashlib.sha256(data if win else data_h).hexdigest()} {path}\n"
+            s0 = f"MASTLS-S {int(_t.time())}\n" if 'MASTLS""-S' in text else ""   # hygiene: working-dir start
+            return (s0 + f"MASTLS-PRE {len(names)} {hashlib.sha256(data if win else data_h).hexdigest()} {path}\n"
                     "MASTLS-END\n")
         if path and not sweep and ("MASTRM-ERR" in text or 'MASTRM""-ERR' in text):
             return self._post(host, text, path, win) + "MASTRM-END\n"
@@ -561,6 +566,8 @@ class StubLab:
 
     def _post(self, host: str, text: str, path: str, win: bool) -> str:
         """clean-between's removal: both lists checked, then the new names under the keep rules."""
+        import time as _t
+        from mast.bench.runner import hygiene as hy
         f = self._listfile(host, path)
         fi = self._listfile(host, path + ".ids")
         if win:
@@ -576,6 +583,14 @@ class StubLab:
         try:
             data = f.read_bytes() if f.is_file() and not f.is_symlink() else None
             idata = b"" if win else (fi.read_bytes() if fi.is_file() and not fi.is_symlink() else None)
+            since = None
+            if not win and self._base is None:      # hygiene._linux_changed: the .ids file (mtime and ctime) ...
+                st = fi.stat()
+                since = st.st_mtime
+                sm = re.search(r"RF=\(-newermt '([0-9-]{10} [0-9:]{8}) UTC'", text)
+                t0 = calendar.timegm(_t.strptime(sm.group(1), "%Y-%m-%d %H:%M:%S")) if sm else None
+                if t0 is not None and max(st.st_mtime, st.st_ctime) > t0 + 2:
+                    since = float(t0)               # ... unless the run moved it: the runner's start time
         except OSError:
             data = idata = None
         f.unlink(missing_ok=True)
@@ -607,8 +622,41 @@ class StubLab:
         def is_own(n: str) -> bool:
             return n in own or any(len(n) == len(f) + c and n.startswith(f) and n[len(f):].isalnum()
                                    and n[len(f):].isascii() for c, f in tmpl)
-        recs = [("R", n) for n in new if is_own(n)] + [("K", n) for n in new if not is_own(n)]
-        return self._remove_loop(host, recs, "windows" if win else "linux", ids, vanished)
+        def carrier_scratch(n: str) -> bool:       # hygiene._LINUX_CARRIER_TAG (working dir, Linux)
+            q = self._wd(host) / n
+            return since is not None and n == hy.CARRIER_SCRATCH and q.is_dir() and not q.is_symlink()
+        recs = [("R", n) for n in new if is_own(n)] + [("R" if carrier_scratch(n) else "K", n) for n in new
+                                                       if not is_own(n)]
+        chg = ""
+        if since is not None:                       # hygiene._linux_changed
+            rows = [("m", n) for n in sorted(prev & set(now), key=lambda n: n.encode("utf-8", "surrogateescape"))
+                    if not n.startswith(("mastbench-", "_")) and self._changed_since(self._wd(host) / n, since)]
+            rows += [("x", n) for n in sorted(prev - set(now), key=lambda n: n.encode("utf-8", "surrogateescape"))
+                     if not n.startswith(("mastbench-", "_"))]
+            chg = "".join(f"MASTRM-CHG {k} {base64.b64encode(n.encode('utf-8', 'surrogateescape')).decode()}\n"
+                          for k, n in rows[:hy.MAX_SHOWN]) + f"MASTRM-C {len(rows)}\n"
+        return chg + self._remove_loop(host, recs, "windows" if win else "linux", ids, vanished)
+
+    @staticmethod
+    def _changed_since(p: Path, t: float) -> bool:
+        """Something in the tree of ``p`` (``p`` included, a link not followed) has an mtime or ctime newer than
+        ``t``."""
+        try:
+            st = p.lstat()
+            if max(st.st_mtime, st.st_ctime) > t:
+                return True
+        except OSError:
+            return False
+        if p.is_dir() and not p.is_symlink():
+            for root, dirs, files in os.walk(p):
+                for x in dirs + files:
+                    try:
+                        sx = os.lstat(os.path.join(root, x))
+                        if max(sx.st_mtime, sx.st_ctime) > t:
+                            return True
+                    except OSError:
+                        pass
+        return False
 
     def _entry_line(self, host: str, n: str) -> str:
         p = self._wd(host) / n
@@ -645,6 +693,18 @@ class StubLab:
             ans = self._hygiene(host, cmd, script)
             if ans is not None:
                 return ans
+        nm = re.search(r'MASTSU""-R ([0-9a-f]{16}) ', cmd)
+        if nm:                            # hygiene.linux_sudo_check_command: DIR/<host>/sudo ("yes", "no",
+            # "absent", "silent": no answer; default "no"), DIR/<host>/doas (default "absent"), DIR/<host>/uid
+            # (default 1000), DIR/<host>/sudo-extra (lines printed before the answer, as a ~/.bashrc would)
+            d = self.root / self._h(host)
+
+            def rd(n: str, dflt: str) -> str:
+                return (d / n).read_text(encoding="utf-8").strip() if (d / n).is_file() else dflt
+            st, uid, da = rd("sudo", "no"), rd("uid", "1000"), rd("doas", "absent")
+            extra = (d / "sudo-extra").read_text(encoding="utf-8") if (d / "sudo-extra").is_file() else ""
+            return extra + ("" if st == "silent" else
+                            f"MASTSU-R {nm.group(1)} {uid} {st} {'sudo' if st == 'yes' else 'none'} {da}\n")
         if cmd == 'echo MAST_UP_""OK':
             return "MAST_UP_OK\n"
         if cmd == "printenv LABHAND_SCRATCH_PREFIX":

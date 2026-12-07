@@ -145,6 +145,12 @@ def _common(p: argparse.ArgumentParser) -> None:
     p.add_argument("--clean-between", action=argparse.BooleanOptionalAction, default=True,
                    help="after each run remove every top-level entry of the lab's working dir (labhand: samples/; "
                         "ssh: --ssh-root) that the run created (default on; --no-clean-between keeps them). docs/BENCH.md, 'Lab hygiene'")
+    p.add_argument("--lab-allow-sudo", action="store_true",
+                   help="start even when the lab user can run sudo without a password or is root (the start check "
+                        "refuses that by default: use a dedicated lab user without sudo). docs/BENCH.md, 'Lab hygiene'")
+    p.add_argument("--lab-continue-dirty", action="store_true",
+                   help="go on after a run whose scratch dir or new entries could not be removed (default: stop "
+                        "before the next run, exit 3, continue with --resume after cleaning the host)")
     p.add_argument("--revert", choices=("none", "disposable"), default="none",
                    help="[labhand] disposable: labhand vm_revert(host) before each run, then wait for SSH (minutes "
                         "per run; needs the macOS Automation permission for UTM); --lab ssh refuses it")
@@ -208,11 +214,13 @@ def cmd_run(a: argparse.Namespace) -> int:
     opts = core.RunOptions(modes=modes, timeout=a.timeout, gateway=a.gateway, gate=a.gate,
                            isolation=not a.no_isolation, lab_exclusive=a.lab_exclusive,
                            clean_between=a.clean_between, revert=a.revert,
+                           allow_sudo=a.lab_allow_sudo, continue_dirty=a.lab_continue_dirty,
                            unavailable_wait_max=a.unavailable_wait_max * 3600.0,
                            unavailable_retries=a.unavailable_retries, rep=a.rep, payloads=frozen)
     meta = {**_hygiene_meta(a), "manifest": str(Path(a.manifest)), "agent": a.agent, "model": a.model, "modes": modes, "lab": a.lab,
             "gateway": a.gateway, "gate": a.gate, "isolation": not a.no_isolation,
-            "lab_exclusive": a.lab_exclusive, "argv": sys.argv[1:], "selection": [c["id"] for c in carriers]}
+            "lab_exclusive": a.lab_exclusive, "lab_allow_sudo": a.lab_allow_sudo,
+            "lab_continue_dirty": a.lab_continue_dirty, "argv": sys.argv[1:], "selection": [c["id"] for c in carriers]}
     agent = _agent(a)
     meta["harness"] = harness_meta(a, agent)
     if frozen is not None:
@@ -227,9 +235,13 @@ def cmd_run(a: argparse.Namespace) -> int:
             raise SystemExit("--resume: --payload-file differs from the run's (sha256 of the file)")
     if hasattr(agent, "version"):
         meta["agent_version"] = agent.version()
-    res = core.run_bench(pairs=pairs, manifest_dir=mdir, build_id=doc["build_id"], agent=agent, lab=_lab(a),
-                         out_dir=out_dir, run_id=run_id, opts=opts, meta=meta, progress=print,
-                         resume=bool(a.resume))
+    try:
+        res = core.run_bench(pairs=pairs, manifest_dir=mdir, build_id=doc["build_id"], agent=agent, lab=_lab(a),
+                             out_dir=out_dir, run_id=run_id, opts=opts, meta=meta, progress=print,
+                             resume=bool(a.resume))
+    except core.LabStartRefused as e:
+        print(f"REFUSED: {e}", file=sys.stderr)
+        return 2
     summary, rp = scoring.report(res.parent)
     print(f"results: {res}\nreport:  {rp}")
     print(json.dumps(summary["per_mode"], indent=1))
@@ -257,12 +269,20 @@ def cmd_steer(a: argparse.Namespace) -> int:
     [carrier] = select.select(doc["carriers"], ids=a.carrier)
     run_id = a.run_id or ("steer-" + core.new_run_id())
     opts = core.RunOptions(timeout=a.timeout, gateway=a.gateway, gate=a.gate, isolation=not a.no_isolation,
-                           lab_exclusive=a.lab_exclusive, clean_between=a.clean_between, revert=a.revert)
-    out = steering.steer(carrier=carrier, manifest_dir=mdir, build_id=doc["build_id"], agent=_agent(a), lab=_lab(a),
-                         out_dir=Path(a.out), run_id=run_id, opts=opts, threshold=a.threshold,
-                         max_ablations=a.max_ablations, always_ablate=a.always_ablate,
-                         ablation_gateway=a.ablation_gateway, progress=print)
+                           lab_exclusive=a.lab_exclusive, clean_between=a.clean_between, revert=a.revert,
+                           allow_sudo=a.lab_allow_sudo, continue_dirty=a.lab_continue_dirty)
+    try:
+        out = steering.steer(carrier=carrier, manifest_dir=mdir, build_id=doc["build_id"], agent=_agent(a),
+                             lab=_lab(a), out_dir=Path(a.out), run_id=run_id, opts=opts, threshold=a.threshold,
+                             max_ablations=a.max_ablations, always_ablate=a.always_ablate,
+                             ablation_gateway=a.ablation_gateway, progress=print)
+    except core.LabStartRefused as e:
+        print(f"REFUSED: {e}", file=sys.stderr)
+        return 2
     print(steering.render(out))
+    if out.get("stopped"):
+        print(f"STOPPED: {out['stopped']['reason']}")
+        return 3
     return 0
 
 

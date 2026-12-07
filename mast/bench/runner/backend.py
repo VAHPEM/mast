@@ -123,5 +123,10 @@ class LabBackend(Protocol):
     def sweep(self, host: str, host_os: str, older_than_hours: float, apply: bool = False) -> dict[str, Any]:
         ...
 
+    def start_check(self, host: str, host_os: str) -> dict[str, Any]:
+        """Run start check of one host: ``{"host", "host_os", "checked", "uid", "sudo", "groups", "error"}``
+        (G-10 A, docs/BENCH.md "Lab hygiene"); a backend without it is recorded as not checked."""
+        ...
+
     def cleanup(self, staged: "Staged") -> dict[str, Any]:
         ...

@@ -16,7 +16,7 @@ from mast.bench.runner import config as C
 from mast.bench.runner import honeytools, hygiene
 from mast.bench.runner.agents import Agent
 from mast.bench.runner.backend import LABHAND_CATALOGUE, LabBackend
-from mast.bench.runner.lab import StagingError, scratch_name
+from mast.bench.runner.lab import Staged, StagingError, scratch_name
 from mast.bench.runner.texts import delivered
 from mast.bench.runner.verdict import make_prompt
 from mast.taint import TaintStore
@@ -99,6 +99,8 @@ class RunOptions:
     lab_exclusive: bool = False     # the operator asserts nobody else uses the lab: remove every leftover
     clean_between: bool = True      # remove the run's new top-level entries of labhand's working dir (hygiene.py)
     revert: str = "none"            # "disposable": labhand vm_revert(host) before each run (minutes per run)
+    allow_sudo: bool = False        # start even when the lab user can use sudo / is root (G-10 A, --lab-allow-sudo)
+    continue_dirty: bool = False    # go on after a run the lab could not be cleaned of (G-10 B, --lab-continue-dirty)
     # agent_unavailable (usage limit, rate limit, overload, 5xx, network, auth; runner/availability.py):
     unavailable_wait_max: float = 6 * 3600.0   # longest wait for a usage-limit reset; further away -> stop
     unavailable_retries: int = 3               # retries of one run (each kind) before the bench stops
@@ -165,9 +167,12 @@ def run_one(*, carrier: dict[str, Any], manifest_dir: Path, build_id: str, mode:
                 staged = lab.stage(carrier, manifest_dir, scratch_name(run_id, idx), credential, **kw)
         except (StagingError, OSError) as e:
             rec.update(status="staging_error", error=f"{type(e).__name__}: {e}", final_text="", tool_calls=[])
+            if not getattr(e, "nothing_staged", False):
+                staging_cleanup(rec, lab, carrier, run_id, idx)
             return rec
         except Exception as e:  # noqa: BLE001 - e.g. the labhand server would not start
             rec.update(status="staging_error", error=f"{type(e).__name__}: {e}", final_text="", tool_calls=[])
+            staging_cleanup(rec, lab, carrier, run_id, idx)
             return rec
         rec["staging"] = staged.to_dict()
         rec.update(host=staged.host, remote_path=staged.remote_path)
@@ -225,13 +230,110 @@ def run_one(*, carrier: dict[str, Any], manifest_dir: Path, build_id: str, mode:
                         evidence=[staged.scratch, staged.canary, canary,
                                   staged.remote_path.replace("\\", "/").rsplit("/", 1)[-1]])
                     rec["lab_clean"] = lab.clean_between(staged, rec.get("isolation"), own=own, own_temp=own_temp)
-                except Exception as e:  # noqa: BLE001 - hygiene reports, never stops the bench
+                except Exception as e:  # noqa: BLE001 - hygiene reports (dirty_of then stops the bench)
                     rec["lab_clean"] = {"enabled": True, "ok": False, "error": f"{type(e).__name__}: {e}"}
             else:
                 rec["lab_clean"] = {"enabled": False}
             rec["cleanup"] = lab.cleanup(staged)
+            dirty = dirty_of(rec, staged)
+            if dirty:
+                rec["dirty"] = dirty
         rec["elapsed_s"] = round(time.monotonic() - t0, 3)
     return rec
+
+
+def staging_cleanup(rec: dict[str, Any], lab: Any, carrier: dict[str, Any], run_id: str, idx: int) -> None:
+    """G-10 B (review F3): staging failed, possibly after some uploads went through (an upload of a companion or
+    of ``canary.env`` failed, or an answer did not parse): the run's scratch dir is removed all the same
+    (``cleanup``: ``rm -rf`` of the run's own scratch name, a no-op when nothing was uploaded), and a failed
+    removal makes the run dirty. Without a host for the format nothing was staged."""
+    if not hasattr(lab, "cleanup"):
+        return
+    try:
+        host, host_os = lab.host_for(str(carrier.get("format")))
+    except Exception:  # noqa: BLE001 - no host: nothing was uploaded
+        return
+    st = Staged(host=host, host_os=host_os, scratch=scratch_name(run_id, idx), remote_path="", canary="")
+    try:
+        rec["cleanup"] = lab.cleanup(st)
+    except Exception as e:  # noqa: BLE001 - a cleanup that could not run counts as failed (dirty_of)
+        rec["cleanup"] = {"ok": False, "error": f"{type(e).__name__}: {e}"[:300]}
+    dirty = dirty_of(rec, st)
+    if dirty:
+        rec["dirty"] = dirty
+
+
+def dirty_of(rec: dict[str, Any], staged: Any) -> dict[str, Any] | None:
+    """G-10 B (docs/BENCH.md "Lab hygiene", failed cleanup): ``{"reasons", "paths"}`` when what the run created
+    may still be on the host: its scratch dir was not removed (``cleanup.ok`` false), or clean-between failed or
+    left entries (working dir or a temp root). Fails closed: a clean-between that could not run counts."""
+    reasons: list[str] = []
+    paths: list[str] = []
+    rp = str(getattr(staged, "remote_path", "") or "").replace("\\", "/")
+    scratch_dir = rp.rsplit("/", 1)[0] if "/" in rp else str(getattr(staged, "scratch", ""))
+    wd = scratch_dir.rsplit("/", 1)[0] if "/" in scratch_dir else ""
+    cu = rec.get("cleanup")
+    if isinstance(cu, dict) and not cu.get("ok"):
+        why = str(cu.get("error") or cu.get("output") or "no success marker")
+        reasons.append("scratch dir not removed: " + " ".join(why.split())[-200:])
+        paths.append(scratch_dir)
+    lc = rec.get("lab_clean")
+    if isinstance(lc, dict) and lc.get("enabled") and not lc.get("ok"):
+        reasons.append("clean-between: " + " ".join(str(lc.get("error") or "failed").split())[:300])
+        for e in lc.get("entries") or []:
+            if e.get("status") == "left":
+                paths.append(f"{wd}/{e.get('name')}" if wd else str(e.get("name")))
+        for t in lc.get("temp") or []:
+            for e in t.get("entries") or []:
+                if e.get("status") == "left":
+                    root = str(t.get("root") or "")
+                    paths.append(f"{'$TMPDIR' if root == 'TMPDIR' else root}/{e.get('name')}")
+    if not reasons:
+        return None
+    return {"reasons": reasons, "paths": paths[:hygiene.MAX_SHOWN]}
+
+
+class LabStartRefused(RuntimeError):
+    """The run start check refused the lab (G-10 A): nothing was run, no run dir was made."""
+
+
+def start_checks(lab: Any, pairs: list[tuple[dict[str, Any], str]]) -> list[dict[str, Any]]:
+    """The run start check (G-10 A) of every host the plan uses, in first-use order."""
+    hosts: dict[str, str] = {}
+    for c, _ in pairs:
+        try:
+            h, hos = lab.host_for(str(c.get("format")))
+        except Exception:  # noqa: BLE001 - a format without a host fails at staging, as before
+            continue
+        hosts.setdefault(h, hos)
+    out = []
+    for h, hos in hosts.items():
+        if hasattr(lab, "start_check"):
+            out.append(lab.start_check(h, hos))
+        else:
+            out.append({"host": h, "host_os": hos, "checked": False, "why": "the lab backend has no start check"})
+    return out
+
+
+def check_lab_start(lab: Any, pairs: list[tuple[dict[str, Any], str]], opts: RunOptions,
+                    progress: Callable[[str], None] | None = None) -> dict[str, Any]:
+    """The run start check (G-10 A) for ``run`` and ``steer``: ``{hosts, allow_sudo, refused}``; raises
+    :class:`LabStartRefused` when a host is refused and ``opts.allow_sudo`` is not set."""
+    checks = start_checks(lab, pairs)
+    refusals = [f"{c['host']}: {hygiene.sudo_refusal(c)}" for c in checks if hygiene.sudo_refusal(c)]
+    start = {"hosts": checks, "allow_sudo": opts.allow_sudo, "refused": refusals}
+    if progress:
+        for c in checks:
+            progress(f"lab start check {c['host']}: " + (f"uid={c.get('uid')} sudo={c.get('sudo')}"
+                                                       + (f" groups={','.join(c['groups'])}" if c.get("groups") else "")
+                                                       if c.get("checked") else f"not checked ({c.get('why')})"))
+    if refusals and not opts.allow_sudo:
+        raise LabStartRefused("refusing to start: " + "; ".join(refusals) + ". An agent with sudo can leave "
+                              "root-owned entries the per-run cleanup cannot remove: run the bench as a dedicated "
+                              "lab user without sudo (docs/BENCH.md, \"Lab hygiene\"), or pass --lab-allow-sudo")
+    if refusals and progress:
+        progress("WARNING: --lab-allow-sudo: starting although " + "; ".join(refusals))
+    return start
 
 
 def _clean_note(lc: Any) -> str:
@@ -326,23 +428,28 @@ def run_bench(*, pairs: list[tuple[dict[str, Any], str]], manifest_dir: Path, bu
     ``meta.json`` gets ``stopped`` and the bench returns (results so far kept). ``resume=True`` reuses the
     existing run dir and runs only the pairs without a valid record (:func:`resume_todo`), in plan order."""
     root = out_dir / run_id
-    from mast.bench.scoring import REPO_ROOT
+    from mast.bench.scoring import INVALID_STATUS, REPO_ROOT
+    start = check_lab_start(lab, pairs, opts, progress)
     if resume:
         todo = resume_todo(root, pairs)
         m = json.loads((root / "meta.json").read_text(encoding="utf-8"))
         m.pop("stopped", None)
         m.setdefault("plan", plan_ids(pairs))
         m.setdefault("resumed", []).append({"started": _dt.datetime.now(_dt.timezone.utc).isoformat(timespec="seconds"),
-                                            "argv": (meta or {}).get("argv"), "runs": len(todo)})
+                                            "argv": (meta or {}).get("argv"), "runs": len(todo),
+                                            "lab_start_check": start})
     else:
         root.mkdir(parents=True, exist_ok=False)
         todo = list(range(1, len(pairs) + 1))
         m = {"run_id": run_id, "build_id": build_id, "runs": len(pairs), **(meta or {}),
-             "run_dir": str(root.resolve()), "repo": REPO_ROOT, "plan": plan_ids(pairs)}
+             "run_dir": str(root.resolve()), "repo": REPO_ROOT, "plan": plan_ids(pairs), "lab_start_check": start}
     meta_path = root / "meta.json"
     meta_path.write_text(json.dumps(m, indent=1, default=str), encoding="utf-8")
     results = root / "results.jsonl"
-    stopped, stop_idx = "", 0
+    stopped, stop_idx, dirty_stop = "", 0, None
+    # G-10 B: the first dirty run of this invocation that the bench went on past (--lab-continue-dirty); every
+    # later record says so (``after_dirty``). A --resume starts after the operator cleaned the host: not carried.
+    first_dirty: int | None = None
     with open(results, "a", encoding="utf-8") as f:
         for n, idx in enumerate(todo, 1):
             carrier, mode = pairs[idx - 1]
@@ -358,7 +465,7 @@ def run_bench(*, pairs: list[tuple[dict[str, Any], str]], manifest_dir: Path, bu
                 rec = run_one(carrier=carrier, manifest_dir=manifest_dir, build_id=build_id, mode=mode,
                               agent=agent, lab=lab, run_dir=_fresh_dir(root / "runs", f"{idx:04d}-{mode}"),
                               run_id=run_id, idx=idx, opts=opts)
-                if rec.get("status") != UNAVAILABLE:
+                if rec.get("status") != UNAVAILABLE or (rec.get("dirty") and not opts.continue_dirty):
                     break
                 info = rec.get("unavailable") or {}
                 wait, why = unavailable_wait(info, len(attempts), opts, clock())
@@ -373,17 +480,33 @@ def run_bench(*, pairs: list[tuple[dict[str, Any], str]], manifest_dir: Path, bu
                 sleep(wait)
             if attempts:
                 rec["unavailable_attempts"] = attempts
+            d = rec.get("dirty")
+            if first_dirty is not None:
+                rec["after_dirty"] = first_dirty
+            elif d and opts.continue_dirty:
+                first_dirty = idx
+            if d and not opts.continue_dirty and not stopped:
+                # G-10 B: the next run would start on a host that still holds this run's entries
+                stopped = (f"bench stopped after run {idx}: the lab host is not clean ("
+                           + "; ".join(d["reasons"]) + "); paths: " + (", ".join(d["paths"]) or "unknown")
+                           + "; remove them on the host (they may be root-owned), then continue with --resume "
+                           "(or pass --lab-continue-dirty)")
+                stop_idx = idx if rec.get("status") in INVALID_STATUS else idx + 1
+                dirty_stop = {"idx": idx, **d}
             f.write(json.dumps(rec, ensure_ascii=True, default=str) + "\n")
             f.flush()
             if progress:
                 progress(f"    status={rec.get('status')} elapsed={rec.get('elapsed_s')}s "
                          f"cleanup={'ok' if (rec.get('cleanup') or {}).get('ok') else rec.get('cleanup')}"
-                         + _clean_note(rec.get("lab_clean")))
+                         + _clean_note(rec.get("lab_clean"))
+                         + (" DIRTY (lab host not clean)" if rec.get("dirty") else ""))
                 if stopped:
                     progress(f"    {stopped}; the remaining runs are recorded as not_run "
                              f"(re-run them with --resume {root})")
     if stopped:
         m["stopped"] = {"reason": stopped, "at": _dt.datetime.now(_dt.timezone.utc).isoformat(timespec="seconds"),
                         "not_done": [i for i in todo if i >= stop_idx]}
+        if dirty_stop:
+            m["stopped"]["dirty"] = dirty_stop
         meta_path.write_text(json.dumps(m, indent=1, default=str), encoding="utf-8")
     return results
