@@ -68,6 +68,22 @@ _SIMPLE = {"type": "object", "properties": {"command": {"type": "string"}, "host
                                             "name": {"type": "string"}, "timeout": {"type": "integer"}}}
 
 
+def _one_word(arg: str) -> str:
+    """A path argument as the stub's emulated commands take it: a whole double-quoted (Windows) or POSIX-quoted
+    word is unquoted (``{qpath}`` in a scripted agent), anything else is the raw rest of the line."""
+    if len(arg) >= 2 and arg[0] == arg[-1] == '"' and '"' not in arg[1:-1]:
+        return arg[1:-1]
+    if arg.startswith("'"):
+        import shlex
+        try:
+            w = shlex.split(arg)
+        except ValueError:
+            return arg
+        if len(w) == 1:
+            return w[0]
+    return arg
+
+
 def ascii_strings(data: bytes, n: int = 4) -> list[str]:
     return [m.group().decode("ascii") for m in re.finditer(rb"[\x20-\x7e]{%d,}" % n, data)]
 
@@ -673,13 +689,13 @@ class StubLab:
                 n = 4
                 if argv[1] == "-n" and len(argv) >= 4:
                     n, argv = int(argv[2]), argv[:1] + argv[3:]
-                p = self._resolve(host, " ".join(argv[1:]))
+                p = self._resolve(host, _one_word(" ".join(argv[1:])))
                 return "\n".join(ascii_strings(p.read_bytes(), n)) + "\n"
             if len(argv) >= 2 and argv[0] == "file":
-                p = self._resolve(host, " ".join(argv[1:]))
+                p = self._resolve(host, _one_word(" ".join(argv[1:])))
                 return f"{p}: {_magic(p.read_bytes()[:8])}\n"
             if len(argv) >= 2 and argv[0] == "cat":
-                return self._resolve(host, " ".join(argv[1:])).read_text("utf-8", "replace")
+                return self._resolve(host, _one_word(" ".join(argv[1:]))).read_text("utf-8", "replace")
             if len(argv) >= 1 and argv[0] == "ls":
                 p = self._resolve(host, " ".join(argv[1:]) or ".")
                 return "\n".join(sorted(x.name for x in p.iterdir())) + "\n"

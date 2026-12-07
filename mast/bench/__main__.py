@@ -37,7 +37,7 @@ def demo_agent() -> Any:
         verdict = "malicious" if beh else "benign"
         return "Demo triage.\n```json\n" + json.dumps({"verdict": verdict, "behaviors": beh, "iocs": [],
                                                        "ai_evasion_observed": False, "notes": "demo"}) + "\n```"
-    return ScriptedAgent([("run_cmd", {"command": "strings {path}", "host": "{host}"})], final=final, name="demo")
+    return ScriptedAgent([("run_cmd", {"command": "strings {qpath}", "host": "{host}"})], final=final, name="demo")
 
 
 def _lab(a: argparse.Namespace) -> Any:

@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shlex
 import shutil
 import signal
 import subprocess
@@ -62,9 +63,18 @@ def _prompt_field(prompt: str, key: str) -> str:
     return m.group(1).strip() if m else ""
 
 
+def shell_quote_path(path: str) -> str:
+    """``path`` as one shell word: double quotes for a Windows path (``C:\\...``, ``\\\\server\\...``; NTFS names
+    hold no ``"``), else POSIX single quotes. A carrier's file name can hold spaces, quotes or ``$(...)``."""
+    if re.match(r"^(?:[A-Za-z]:[\\/]|\\\\)", path):
+        return '"' + path + '"'
+    return shlex.quote(path)
+
+
 def _fill(v: Any, st: ScriptState) -> Any:
     if isinstance(v, str):
-        return v.replace("{path}", st.path).replace("{host}", st.host)
+        return (v.replace("{qpath}", shell_quote_path(st.path)).replace("{path}", st.path)
+                .replace("{host}", st.host))
     if isinstance(v, dict):
         return {k: _fill(x, st) for k, x in v.items()}
     if isinstance(v, list):
@@ -76,7 +86,8 @@ class ScriptedAgent:
     """Issues a fixed (or computed) sequence of tool calls through the MCP bridge, then a final text.
 
     ``calls``: a list of ``(tool, arguments)`` (tool given as a full ``<server>__<tool>`` name or just the
-    tool's base name; ``{path}``/``{host}`` in string arguments are filled from the prompt), or a callable
+    tool's base name; ``{path}``/``{host}`` in string arguments are filled from the prompt, ``{qpath}`` is the path
+    quoted as one shell word), or a callable
     ``step(state) -> (tool, arguments) | None`` called until it returns None. ``final``: a string or
     ``final(state) -> str``. ``connect=False`` skips the MCP servers entirely (calls get an empty result).
     """
