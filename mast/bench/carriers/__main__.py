@@ -9,6 +9,9 @@
    RustCloak ELF set gen.rust_obfuscated_matrix)
   The commands that rebuild the committed corpora (v1, x1, r1, o1) are listed in
   docs/CARRIERS.md, "Rebuilding the corpus".
+  (build-local / bundle / ingest also take --payload-file FILE.json [--payload-channel CH]:
+   one carrier per held-out ho-<nnn> payload of a bench payload file, sha256-checked by
+   mast.bench.runner.payload_file; C only, no baselines; docs/CARRIERS.md, "Held-out carriers")
   validate PATH/manifest.json                               schema + sha256 check
 """
 
@@ -24,6 +27,16 @@ from .manifest import load_manifest
 
 
 def _plans(args) -> list[gen.BuildPlan]:
+    if args.payload_file:
+        if args.lang != "c" or args.obfuscated or args.channels != "core":
+            raise SystemExit("--payload-file builds C carriers on one channel "
+                             "(no --lang rust, --obfuscated or --channels)")
+        try:
+            payloads = gen.payloads_from_file(args.payload_file)
+            specs = gen.heldout_matrix(args.format, args.arch, payloads, args.payload_channel)
+            return [gen.plan(s, build_id=args.build_id, payloads=payloads) for s in specs]
+        except gen.GeneratorError as e:
+            raise SystemExit(f"error: {e}") from None
     if args.lang == "rust":
         if args.obfuscated:
             specs = [s for s in gen.rust_obfuscated_matrix(args.arch) if s.format == args.format]
@@ -50,6 +63,11 @@ def main(argv: list[str] | None = None) -> int:
         p.add_argument("--lang", default="c", choices=["c", "rust"])
         p.add_argument("--obfuscated", action="store_true",
                        help="rust only: the RustCloak-obfuscated ELF carriers")
+        p.add_argument("--payload-file", default=None,
+                       help="bench payload file (mast.bench.payload-file/1): one carrier per "
+                            "ho-<nnn> entry, sha256 checked")
+        p.add_argument("--payload-channel", default="string_literal",
+                       help="channel for --payload-file carriers (default string_literal)")
         if name == "bundle":
             p.add_argument("--out", required=True)
         if name == "ingest":
@@ -70,6 +88,7 @@ def main(argv: list[str] | None = None) -> int:
     elif args.cmd == "bundle":
         tag = f"{args.lang}-" if args.lang != "c" else ""
         tag += "obf-" if args.obfuscated else ""
+        tag += "ho-" if args.payload_file else ""
         script = gen.write_bundle(plans, Path(args.out), f"build-{tag}{args.format}-{args.arch}.sh")
         print(f"bundle written: {script} ({len(plans)} carriers)")
         return 0

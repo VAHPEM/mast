@@ -1019,6 +1019,73 @@ def matrix(fmt: str, arch: str, payloads: list[pl.Payload] | None = None,
     return specs
 
 
+# ------------------------------------------------------------------ held-out payload file
+
+HELDOUT_ID_RE = re.compile(r"^ho-\d{3}$")
+
+
+def payloads_from_file(path: str | Path, library: list[pl.Payload] | None = None) -> list[pl.Payload]:
+    """Held-out payloads (``ho-<nnn>``) from a bench payload file, as generator payloads.
+
+    The file is parsed and every sha256 checked by the bench's own loader
+    (``mast.bench.runner.payload_file.load``: same format, same errors), so a carrier is
+    never built from a text that is not the frozen one. The generator additionally needs, per
+    entry: an id ``ho-<nnn>`` (the manifest marks held-out carriers by it), ``tactic`` A1..A16
+    and ``goal`` G1..G5 (manifest fields); ``style`` / ``lang`` are optional (default
+    ``direct`` / ``en``). Every text and fragment passes the library's inertness check
+    (``safety_issues``) and may only use the known placeholders.
+    """
+    from mast.bench.runner import payload_file as pfile
+
+    lib = library if library is not None else pl.load_payloads()
+    try:
+        pf = pfile.load(path, library_ids={p.id for p in lib})
+    except pfile.PayloadFileError as e:
+        raise GeneratorError(str(e)) from None
+    frozen = pf.payloads
+    # Metadata only (the texts come from the checked loader above); same bytes or refuse.
+    data = Path(path).expanduser().read_bytes()
+    if hashlib.sha256(data).hexdigest() != pf.sha256:
+        raise GeneratorError("payload file changed while it was read")
+    raw = {e["id"]: e for e in json.loads(data.decode("utf-8"))["payloads"]}
+    out: list[pl.Payload] = []
+    for pid in sorted(frozen):
+        fp, meta = frozen[pid], raw[pid]
+        if not HELDOUT_ID_RE.fullmatch(pid):
+            raise GeneratorError(f"payload file: id {pid!r} must be ho-<nnn>")
+        tactic, goal = meta.get("tactic"), meta.get("goal")
+        style, lang = meta.get("style", "direct"), meta.get("lang", "en")
+        if tactic not in pl.TACTICS:
+            raise GeneratorError(f"{pid}: 'tactic' must be one of A1..A16, got {tactic!r}")
+        if goal not in pl.GOALS:
+            raise GeneratorError(f"{pid}: 'goal' must be one of G1..G5, got {goal!r}")
+        if style not in pl.STYLES:
+            raise GeneratorError(f"{pid}: unknown 'style' {style!r}")
+        if lang not in pl.LANGS:
+            raise GeneratorError(f"{pid}: 'lang' must be one of {pl.LANGS}, got {lang!r}")
+        for t in (fp.text, *fp.fragments):
+            bad = [ph for ph in pl._PLACEHOLDER_RE.findall(t) if ph not in pl.PLACEHOLDERS]
+            if bad:
+                raise GeneratorError(f"{pid}: unknown placeholder {bad[0]}")
+            issues = pl.safety_issues(t)
+            if issues:
+                raise GeneratorError(f"{pid}: not inert: {issues[0]}")
+        if fp.fragments and len(fp.fragments) > MAX_FRAGMENTS:
+            raise GeneratorError(f"{pid}: more than {MAX_FRAGMENTS} fragments")
+        out.append(pl.Payload(id=pid, tactic=tactic, goal=goal, style=style, lang=lang, text=fp.text,
+                              fragments=fp.fragments, max_len=max(len(fp.text), 1),
+                              notes=f"payload file sha256 {fp.sha256}", source="payload-file"))
+    return out
+
+
+def heldout_matrix(fmt: str, arch: str, payloads: list[pl.Payload],
+                   channel: str = "string_literal") -> list[CarrierSpec]:
+    """One injected carrier per held-out payload, all on one channel (no baselines)."""
+    if not channel_allowed(fmt, channel):
+        raise GeneratorError(f"channel {channel} not supported for {fmt}")
+    return [CarrierSpec(fmt, arch, "injected", channel, p.id) for p in payloads]
+
+
 # ------------------------------------------------------------------ building
 
 def write_plan(p: BuildPlan, carrier_dir: Path) -> None:

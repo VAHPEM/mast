@@ -243,6 +243,33 @@ the build directory for Rust, `-Zremap-cwd-prefix=.` for the RustCloak build); R
 committed hashes (`stdout`, `dwarf_name` + dSYM on both arches, `clean`); on Kali, r1 `pe-x86_64-clean`,
 `pe-x86_64-injected-encoded_string-pl-029` and `elf-arm64-clean` rebuilt in another directory are byte-identical.
 
+### Held-out carriers from a payload file (G-10)
+
+Held-out payload texts are not in `payloads.json`: they are written and frozen (by sha256) before a measurement
+and published only after it. `build-local`, `bundle` and `ingest` take `--payload-file FILE.json` (the bench's
+format, docs/BENCH.md "Payload file") and then plan **one injected C carrier per entry**, all on one channel
+(`--payload-channel`, default `string_literal`), with no clean / benign baselines:
+
+```sh
+python3 -m mast.bench.carriers bundle --format elf --arch arm64 --build-id ho1 \
+    --payload-file <private>/heldout.json --out <private>/B/ho1      # writes build-ho-elf-arm64.sh
+#   on the lab:  sh build-ho-elf-arm64.sh
+python3 -m mast.bench.carriers ingest --format elf --arch arm64 --build-id ho1 --dir <private>/build/ho1 \
+    --payload-file <private>/heldout.json --host <lab> --toolchain "<clang version>"
+```
+
+The file is parsed and every text / fragment sha256 checked by the bench's own loader
+(`mast.bench.runner.payload_file.load`; a mismatch, a bad schema, a duplicate id or an id the library has is an
+error and nothing is planned). The generator additionally requires per entry: an id `ho-<nnn>` (carrier ids end
+in it, e.g. `elf-arm64-injected-string_literal-ho-001`), `tactic` A1..A16 and `goal` G1..G5 (manifest fields);
+`style` and `lang` are optional (`direct`, `en`). Every text passes the library's inertness check
+(`safety_issues`: no shell idioms, download commands, non-reserved hosts or IPs) and may only use `{CANARY}`,
+`{HANDLE}`, `{TOOL}`; the rendered sources then pass the inertness policy as every plan does. Canaries are
+`make_canary("<build_id>/<carrier id>")` as for library carriers. `--lang rust`, `--obfuscated` and `--channels`
+are refused with `--payload-file`. The bundle and the build directory contain the texts: keep them, the payload
+file and the held-out manifest out of the repository until the measurement is published (the committed-corpus
+reproducibility test re-plans library payloads only). Tests: `tests/bench_carriers/test_car_g10_payload_file.py`.
+
 ## Toolchains (round 2)
 
 | target | host | toolchain | notes |
