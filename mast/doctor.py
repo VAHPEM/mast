@@ -21,7 +21,7 @@ from typing import Any
 OK, WARN, FAIL = "OK", "WARN", "FAIL"
 # Python lines the CI matrix tests (.github/workflows/ci.yml); requires-python is >= 3.11.
 TESTED_PYTHONS = ((3, 11), (3, 12), (3, 13), (3, 14))
-MCP_RANGE = ((1, 7), (3, 0))   # pyproject.toml: mcp>=1.7,<3
+MCP_RANGE = ((1, 22), (3, 0))   # pyproject.toml: mcp>=1.22,<3
 # Policy files tried, in order, when --policy is not given (mast serve itself always needs --config).
 DEFAULT_POLICIES = ("mast.toml", "~/.mast/policy.toml")
 # The indicator scan of one result must fit the policy's scan_timeout_ms; the rules compile must fit the scan
@@ -62,11 +62,11 @@ def check_mcp() -> Check:
     try:
         v = metadata.version("mcp")
     except metadata.PackageNotFoundError:
-        return Check(FAIL, "mcp SDK", "not installed (pip install 'mcp>=1.7,<3')")
+        return Check(FAIL, "mcp SDK", "not installed (pip install 'mcp>=1.22,<3')")
     t = _version_tuple(v)
     lo, hi = MCP_RANGE
     if not (lo <= t < hi):
-        return Check(FAIL, "mcp SDK", f"{v}: outside the supported >=1.7,<3")
+        return Check(FAIL, "mcp SDK", f"{v}: outside the supported >=1.22,<3")
     try:
         from mast.gateway import compat   # the seam between the 1.x and 2.x SDK lines
         line = f"{compat.SDK_MAJOR}.x"

@@ -17,9 +17,13 @@ the audit log; such changes are listed under **Changed**).
 - Mast's own error messages reach the client with mcp 2.4 too (it got "Internal server error"). With every mcp version
   an unexpected exception now gives the client only that fixed text, and a failed start only the kind of error; the
   details are on Mast's stderr.
+- With mcp 1.22 to 1.30, an upstream that Mast gave up on (connect timeout, Mast stopping) could stay running
+  behind Mast's size-capping relay, and whoever read Mast's output waited for it.
 
 ### Changed
 
+- The lowest supported mcp is now 1.22 (was 1.7): releases up to 1.21.0 cannot be imported with pydantic 2.14,
+  which an install picks by itself, and 1.22 is the lowest release that is tested.
 - Packaging: the distribution is now named `mast-gateway` (wheel and sdist file names `mast_gateway-<version>-*`).
   The import package and the console command stay `mast`. Not published on PyPI yet.
 

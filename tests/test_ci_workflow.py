@@ -33,7 +33,7 @@ def test_ci_workflow_parses_and_has_the_jobs():
     on = wf.get("on", wf.get(True))  # YAML 1.1 reads a bare `on` key as True
     assert {"push", "pull_request"} <= set(on)
     assert wf["permissions"] == {"contents": "read"}
-    assert set(wf["jobs"]) == {"tests", "redos", "packaging"}
+    assert set(wf["jobs"]) == {"tests", "lowest-mcp", "redos", "packaging"}
     for name, job in wf["jobs"].items():
         assert isinstance(job.get("timeout-minutes"), int), name
         assert job["steps"][0]["uses"].startswith("actions/checkout@"), name

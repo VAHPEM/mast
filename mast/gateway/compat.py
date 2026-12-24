@@ -12,6 +12,8 @@ import sys
 import traceback
 from typing import Any, Awaitable, Callable
 
+import anyio
+
 try:  # mcp 2.x
     import mcp.server.mcpserver  # noqa: F401
     import mcp_types as T
@@ -250,10 +252,57 @@ async def connect_stdio(command: str, args: list[str], env: dict[str, str] | Non
         if on_tools_changed is not None and isinstance(root, T.ToolListChangedNotification):
             on_tools_changed()
 
-    async with stdio_client(params, errlog=errlog or sys.stderr) as (read, write):
+    async with _stdio_transport(params, errlog or sys.stderr) as (read, write):
         async with ClientSession(read, write, message_handler=handler) as session:
             await session.initialize()
             yield session
+
+
+@contextlib.asynccontextmanager
+async def _stdio_transport(params: Any, errlog: Any):
+    """``stdio_client`` in a task of its own that cancellation does not reach: it is told to close, and so
+    always runs its whole shutdown (close stdin, wait, terminate the process group). mcp 1.x, cancelled (a
+    connect timeout, Mast stopping), skips that and kills only its direct child: Mast's relay, which then
+    cannot stop the upstream. The session reads a clone of the read stream: what the upstream still sends
+    during the shutdown is discarded here, else mcp 1.x fails on it and skips the shutdown again."""
+    ready, close = anyio.Event(), anyio.Event()
+    streams: list[Any] = []
+    start_errors: list[Exception] = []
+
+    async def discard(stream: Any) -> None:
+        with contextlib.suppress(anyio.ClosedResourceError):
+            async for _ in stream:
+                pass
+
+    async def hold() -> None:
+        with anyio.CancelScope(shield=True):
+            try:
+                async with anyio.create_task_group() as drain:
+                    async with stdio_client(params, errlog=errlog) as (read, write):
+                        streams.extend((read.clone() if hasattr(read, "clone") else read, write))
+                        ready.set()
+                        await close.wait()
+                        drain.start_soon(discard, read)
+                    drain.cancel_scope.cancel()
+            except Exception as e:
+                if streams:
+                    raise
+                # a start failure: raised below as the SDK raised it, without the group of ``drain``
+                start_errors.append(e.exceptions[0] if isinstance(e, ExceptionGroup)
+                                    and len(e.exceptions) == 1 else e)
+            finally:
+                ready.set()
+
+    async with anyio.create_task_group() as tg:
+        tg.start_soon(hold)
+        try:
+            await ready.wait()
+            if streams:
+                yield streams[0], streams[1]
+        finally:
+            close.set()
+    if start_errors:
+        raise start_errors[0]
 
 
 async def list_all_tools(session: Any) -> list[dict[str, Any]]:

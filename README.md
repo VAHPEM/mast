@@ -55,7 +55,7 @@ job. Full model: [docs/THREAT-MODEL.md](docs/THREAT-MODEL.md).
 ## Install
 
 Version 0.1.2 (alpha). Python 3.11 or newer, macOS or Linux. One dependency: the official MCP SDK
-(`mcp>=1.7,<3`, both SDK lines). **Mast is not published on PyPI yet**: install it from a source checkout. The distribution name is
+(`mcp>=1.22,<3`, both SDK lines; 1.22 is the lowest release that is tested, and mcp up to 1.21.0 cannot be imported with pydantic 2.14). **Mast is not published on PyPI yet**: install it from a source checkout. The distribution name is
 `mast-gateway`; the import package and the command are `mast`.
 
 <!-- doc-test: skip needs network; the same install is tested by tests/test_packaging.py and the CI packaging job -->

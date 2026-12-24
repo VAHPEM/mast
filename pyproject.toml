@@ -26,8 +26,9 @@ classifiers = [
     "Topic :: Software Development :: Disassemblers",
     "Topic :: Scientific/Engineering :: Artificial Intelligence",
 ]
-# mcp >= 1.7 and < 3: the 1.x (FastMCP) and 2.x (MCPServer) SDK lines are both supported.
-dependencies = ["mcp>=1.7,<3"]
+# mcp >= 1.22 and < 3: the 1.x (FastMCP) and 2.x (MCPServer) SDK lines are both supported. mcp up to 1.21.0
+# cannot be imported with pydantic 2.14, which the resolver picks; 1.22 is the lowest release that is tested.
+dependencies = ["mcp>=1.22,<3"]
 
 [project.optional-dependencies]
 # Tests: pytest, property tests, setuptools (offline wheel build in tests/test_packaging.py),

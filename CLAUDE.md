@@ -5,7 +5,7 @@ Mast is a deterministic MCP stdio gateway before RE/lab tool servers (labhand, G
 prompt injection planted in hostile samples to steer AI analysts. Guarantees are
 structural (envelope, channels, quarantine, budgets, gate, audit); indicators and taint are signals on top.
 The bench measures attacks with and without the gateway.
-Python >= 3.11, one dependency `mcp>=1.7,<3` (seam: `mast/gateway/compat.py`).
+Python >= 3.11, one dependency `mcp>=1.22,<3` (seam: `mast/gateway/compat.py`).
 
 ## Public repository
 Public on GitHub (VAHPEM/mast). Never commit secrets or private data: API keys / tokens, `.env*`,

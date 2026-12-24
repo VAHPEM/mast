@@ -212,7 +212,7 @@ def test_release_doctor_semantic_model_tampered(tmp_path, monkeypatch):
     assert doctor.check_semantic().status == "FAIL"
 
 
-@pytest.mark.parametrize("version, status", [("1.7.0", "OK"), ("2.3.0", "OK"), ("1.6.9", "FAIL"),
+@pytest.mark.parametrize("version, status", [("1.22.0", "OK"), ("2.3.0", "OK"), ("1.21.2", "FAIL"),
                                              ("3.0.0", "FAIL"), ("2.0.0rc1", "OK")])
 def test_release_doctor_mcp_version_range(monkeypatch, version, status):
     from importlib import metadata

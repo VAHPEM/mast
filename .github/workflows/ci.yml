@@ -78,6 +78,30 @@ jobs:
           # An exception ignored in __del__ (a leaked subprocess transport: "Event loop is closed") fails the test.
           python -m pytest -q -p no:cacheprovider -W error::pytest.PytestUnraisableExceptionWarning --durations=25 --basetemp="$RUNNER_TEMP/pytest" tests -k "not ($TIMING_TESTS)"
 
+  lowest-mcp:
+    # The lowest mcp that pyproject.toml allows (tests/test_lowest_mcp.py keeps the two the same), on the oldest
+    # and newest supported Python. The files are those that talk to the SDK.
+    name: lowest supported mcp (py${{ matrix.python }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.11", "3.14"]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Install
+        run: python -m pip install ".[dev]" "mcp==1.22.0"
+      - name: Gateway, bench runner and doctor tests
+        shell: bash
+        run: |
+          export RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}" CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}"
+          HOME="$(mktemp -d)"; export HOME
+          python -m pytest -q -p no:cacheprovider -W error::pytest.PytestUnraisableExceptionWarning --basetemp="$RUNNER_TEMP/pytest" tests/gateway tests/bench_runner tests/test_release_doctor.py tests/test_lowest_mcp.py
+
   redos:
     name: ReDoS timing (${{ matrix.os }})
     runs-on: ${{ matrix.os }}

@@ -90,7 +90,7 @@ def test_packaging_pyproject_metadata_complete():
     assert p["license"] == "Apache-2.0"
     assert set(p["license-files"]) >= {"LICENSE", "NOTICE"}
     assert p["requires-python"] == ">=3.11"
-    assert p["dependencies"] == ["mcp>=1.7,<3"]
+    assert p["dependencies"] == ["mcp>=1.22,<3"]
     assert "dev" in p["optional-dependencies"]
     dev = " ".join(p["optional-dependencies"]["dev"])
     assert "pytest" in dev and "hypothesis" in dev

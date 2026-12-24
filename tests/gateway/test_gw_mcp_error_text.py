@@ -56,7 +56,7 @@ def _raw_errors(kind):
                 r = json.loads(line)
                 got[r.get("id")] = r
     finally:
-        p.kill()                    # not a wait for its exit: mcp 1.7 stays when stdin closes
+        p.kill()                    # not a wait for its exit: the server is not needed any longer
         _, err = p.communicate()    # the traceback was written before the answer
     return [got[2]["error"], got[3]["error"]], err
 
