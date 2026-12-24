@@ -184,4 +184,13 @@ def test_policy_var_default_labhand_examples_follow_labhand_dir(monkeypatch, nam
     base = str(Path(base).expanduser())
     assert u.cwd == base
     assert u.env["LABHAND_ENV"] == base + "/.env"
-    assert u.env["LABHAND_SSH_KEY"] == base + "/.ssh_keys/dualvm_ed25519"
+    assert u.env["LABHAND_SSH_KEY"] == base + "/.ssh_keys/labhand_ed25519"
+
+
+@pytest.mark.parametrize("name", ["policy-labhand.toml", "policy-labhand-isolated-lab.toml"])
+@pytest.mark.parametrize("env,base", [(None, "~/labhand"), ("/opt/lh", "/opt/lh")], ids=["unset", "set"])
+def test_labhand_key_name_in_example_policies(monkeypatch, name, env, base):
+    """labhand's own ``.env.example`` names ``labhand_ed25519``; the old name starts labhand but breaks SSH."""
+    monkeypatch.delenv("LABHAND_DIR", raising=False) if env is None else monkeypatch.setenv("LABHAND_DIR", env)
+    u = load_policy(H.REPO / "examples" / name).upstreams["labhand"]
+    assert u.env["LABHAND_SSH_KEY"] == str(Path(base).expanduser()) + "/.ssh_keys/labhand_ed25519"

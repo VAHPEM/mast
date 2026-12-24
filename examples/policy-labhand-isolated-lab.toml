@@ -74,7 +74,8 @@ timeout = 900
 
 [upstreams.labhand.env]
 LABHAND_ENV = "${LABHAND_DIR:-~/labhand}/.env"
-LABHAND_SSH_KEY = "${LABHAND_DIR:-~/labhand}/.ssh_keys/dualvm_ed25519"
+# An install that kept the old key name (dualvm_ed25519) changes this line.
+LABHAND_SSH_KEY = "${LABHAND_DIR:-~/labhand}/.ssh_keys/labhand_ed25519"
 
 [upstreams.labhand.tools.vm_status]
 channel = "trusted"

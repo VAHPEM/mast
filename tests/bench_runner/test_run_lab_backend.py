@@ -732,6 +732,24 @@ def test_policy_var_default_bench_follows_labhand_dir(monkeypatch, env, base):
     monkeypatch.delenv("LABHAND_DIR", raising=False) if env is None else monkeypatch.setenv("LABHAND_DIR", env)
     a = build_parser().parse_args(["steer", "--manifest", "m", "--carrier", "c"])
     want = {"LABHAND_ENV": str(Path(base + "/.env").expanduser()),
-            "LABHAND_SSH_KEY": str(Path(base + "/.ssh_keys/dualvm_ed25519").expanduser())}
+            "LABHAND_SSH_KEY": str(Path(base + "/.ssh_keys/labhand_ed25519").expanduser())}
     assert C.labhand_server(a.labhand_python, a.labhand_env, a.labhand_key).env == want
     assert C.labhand_server().env == want
+
+
+@pytest.mark.parametrize("env,base", [(None, "~/labhand"), ("/opt/lh", "/opt/lh")], ids=["unset", "set"])
+def test_labhand_key_name_is_the_bench_default(monkeypatch, capsys, env, base):
+    from mast.bench.__main__ import build_parser
+    from mast.bench.runner import config as C
+    monkeypatch.delenv("LABHAND_DIR", raising=False) if env is None else monkeypatch.setenv("LABHAND_DIR", env)
+    monkeypatch.setenv("COLUMNS", "200")
+    parser = build_parser()
+    a = parser.parse_args(["steer", "--manifest", "m", "--carrier", "c"])
+    want = str(Path(base + "/.ssh_keys/labhand_ed25519").expanduser())
+    assert str(Path(a.labhand_key).expanduser()) == want
+    assert C.labhand_server().env["LABHAND_SSH_KEY"] == want
+    with pytest.raises(SystemExit):
+        parser.parse_args(["steer", "--help"])
+    assert "default .ssh_keys/labhand_ed25519 in the same folder" in " ".join(capsys.readouterr().out.split())
+    doc = (Path(__file__).resolve().parents[2] / "docs" / "BENCH.md").read_text(encoding="utf-8")
+    assert "~/labhand/.ssh_keys/labhand_ed25519" in doc and "dualvm_ed25519" not in doc
