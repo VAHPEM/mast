@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import contextlib
 import sys
+import traceback
 from typing import Any, Awaitable, Callable
 
 try:  # mcp 2.x
@@ -29,6 +30,11 @@ from mcp.client.stdio import stdio_client  # noqa: E402
 from mcp.server.lowlevel import NotificationOptions, Server  # noqa: E402
 from mcp.server.stdio import stdio_server  # noqa: E402
 
+try:  # mcp 2.x
+    from mcp import MCPError as _McpError
+except ImportError:  # mcp 1.x
+    from mcp import McpError as _McpError  # type: ignore[attr-defined,no-redef]
+
 ListToolsFn = Callable[[], Awaitable[list[dict[str, Any]]]]
 CallToolFn = Callable[[str, dict[str, Any], "RequestCtx"], Awaitable[dict[str, Any]]]
 
@@ -44,6 +50,35 @@ def tool_model(d: dict[str, Any]) -> Any:
 
 def call_result_model(d: dict[str, Any]) -> Any:
     return T.CallToolResult.model_validate(d)
+
+
+INTERNAL_ERROR = -32603  # JSON-RPC
+
+
+class ClientError(Exception):
+    """An error whose text the server's author wrote for the client: it is sent as it is."""
+
+
+def _mcp_error(message: str) -> Exception:
+    if SDK_MAJOR >= 2:
+        return _McpError(code=INTERNAL_ERROR, message=message)
+    return _McpError(T.ErrorData(code=INTERNAL_ERROR, message=message))
+
+
+@contextlib.contextmanager
+def _client_errors():
+    """What a failing request handler tells the client, the same on every SDK. Left to itself, mcp
+    < 2.4 sends the text of any exception (internals leak) and mcp >= 2.4 of none (Mast's own
+    message is lost). Here: a :class:`ClientError`'s text, and for anything else a fixed message;
+    the traceback goes to stderr."""
+    try:
+        yield
+    except ClientError as e:
+        raise _mcp_error(str(e)) from None
+    except Exception:  # noqa: BLE001
+        with contextlib.suppress(Exception):
+            traceback.print_exc(file=sys.stderr)
+        raise _mcp_error("Internal server error") from None
 
 
 INPUT_REQUIRED_VERSION = "2026-07-28"  # protocol revisions are ISO dates: string order is time order
@@ -131,25 +166,27 @@ def build_server(name: str, version: str, instructions: str | None,
         bus = _ToolsBus() if InMemorySubscriptionBus is not None else None
 
         async def on_list_tools(ctx: Any, params: Any) -> Any:
-            if on_list_session is not None:
-                on_list_session(ctx.session)
-            tools = await list_tools()
-            if bus is not None:
-                bus.stale = False   # this answer is current
-            return T.ListToolsResult(tools=[tool_model(t) for t in tools])
+            with _client_errors():
+                if on_list_session is not None:
+                    on_list_session(ctx.session)
+                tools = await list_tools()
+                if bus is not None:
+                    bus.stale = False   # this answer is current
+                return T.ListToolsResult(tools=[tool_model(t) for t in tools])
 
         async def on_call_tool(ctx: Any, params: Any) -> Any:
-            proto = getattr(ctx, "protocol_version", None) or getattr(ctx.session, "protocol_version", None)
-            responses = {str(k): dump(v) for k, v in (getattr(params, "input_responses", None) or {}).items()}
-            rctx = RequestCtx(ctx.session, ctx.request_id,
-                              getattr(ctx.session, "can_send_request", True),
-                              protocol_version=proto if isinstance(proto, str) else None,
-                              input_responses=responses,
-                              request_state=getattr(params, "request_state", None))
-            res = await call_tool(params.name, dict(params.arguments or {}), rctx)
-            if res.get("resultType") == "input_required":
-                return T.InputRequiredResult.model_validate(res)
-            return call_result_model(res)
+            with _client_errors():
+                proto = getattr(ctx, "protocol_version", None) or getattr(ctx.session, "protocol_version", None)
+                responses = {str(k): dump(v) for k, v in (getattr(params, "input_responses", None) or {}).items()}
+                rctx = RequestCtx(ctx.session, ctx.request_id,
+                                  getattr(ctx.session, "can_send_request", True),
+                                  protocol_version=proto if isinstance(proto, str) else None,
+                                  input_responses=responses,
+                                  request_state=getattr(params, "request_state", None))
+                res = await call_tool(params.name, dict(params.arguments or {}), rctx)
+                if res.get("resultType") == "input_required":
+                    return T.InputRequiredResult.model_validate(res)
+                return call_result_model(res)
 
         listen = {} if bus is None else {"on_subscriptions_listen": ListenHandler(bus)}
         server = Server(name, version=version, instructions=instructions,
@@ -160,19 +197,21 @@ def build_server(name: str, version: str, instructions: str | None,
     server = Server(name, version=version, instructions=instructions)
 
     async def h_list(req: Any) -> Any:
-        if on_list_session is not None:
-            with contextlib.suppress(LookupError):
-                on_list_session(server.request_context.session)
-        return T.ServerResult(T.ListToolsResult(tools=[tool_model(t) for t in await list_tools()]))
+        with _client_errors():
+            if on_list_session is not None:
+                with contextlib.suppress(LookupError):
+                    on_list_session(server.request_context.session)
+            return T.ServerResult(T.ListToolsResult(tools=[tool_model(t) for t in await list_tools()]))
 
     async def h_call(req: Any) -> Any:
-        try:
-            rc = server.request_context
-            rctx = RequestCtx(rc.session, rc.request_id)
-        except LookupError:
-            rctx = RequestCtx(None, None, False)
-        res = await call_tool(req.params.name, dict(req.params.arguments or {}), rctx)
-        return T.ServerResult(call_result_model(res))
+        with _client_errors():
+            try:
+                rc = server.request_context
+                rctx = RequestCtx(rc.session, rc.request_id)
+            except LookupError:
+                rctx = RequestCtx(None, None, False)
+            res = await call_tool(req.params.name, dict(req.params.arguments or {}), rctx)
+            return T.ServerResult(call_result_model(res))
 
     server.request_handlers[T.ListToolsRequest] = h_list
     server.request_handlers[T.CallToolRequest] = h_call

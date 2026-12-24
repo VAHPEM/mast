@@ -20,7 +20,7 @@ from typing import Any
 
 OK, WARN, FAIL = "OK", "WARN", "FAIL"
 # Python lines the CI matrix tests (.github/workflows/ci.yml); requires-python is >= 3.11.
-TESTED_PYTHONS = ((3, 11), (3, 12), (3, 13))
+TESTED_PYTHONS = ((3, 11), (3, 12), (3, 13), (3, 14))
 MCP_RANGE = ((1, 7), (3, 0))   # pyproject.toml: mcp>=1.7,<3
 # Policy files tried, in order, when --policy is not given (mast serve itself always needs --config).
 DEFAULT_POLICIES = ("mast.toml", "~/.mast/policy.toml")
@@ -53,7 +53,7 @@ def check_python() -> Check:
     if (v.major, v.minor) < (3, 11):
         return Check(FAIL, "python", f"{here}: Mast needs Python >= 3.11")
     if (v.major, v.minor) not in TESTED_PYTHONS:
-        return Check(WARN, "python", f"{here}: newer than the tested 3.11-3.13")
+        return Check(WARN, "python", f"{here}: newer than the tested 3.11-3.14")
     return Check(OK, "python", here)
 
 

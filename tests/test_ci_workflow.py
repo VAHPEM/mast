@@ -44,7 +44,7 @@ def test_ci_workflow_matrix_covers_supported_pythons_and_oses():
     m = tests["strategy"]["matrix"]
     # macos-15: the image with the recorded Apple clang (tests/bench_carriers/test_ci_gh_rust.py)
     assert set(m["os"]) == {"ubuntu-latest", "macos-15"}
-    assert m["python"] == ["3.11", "3.12", "3.13"]
+    assert m["python"] == ["3.11", "3.12", "3.13", "3.14"]
     assert tests["strategy"]["fail-fast"] is False
     # the matrix is the set of Python versions pyproject declares
     proj = tomllib.loads((REPO / "pyproject.toml").read_text(encoding="utf-8"))["project"]

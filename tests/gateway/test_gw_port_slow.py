@@ -132,6 +132,7 @@ def test_port_start_fail_pending_calls_get_an_error_and_mast_exits_1(tmp_path, w
             msg = answer(i)
             assert "result" not in msg, msg
             assert msg["error"]["message"].startswith("mast: gateway failed to start: "), msg
+            assert "warm-up failure" not in msg["error"]["message"], msg   # an unexpected exception's text
         rc = p.wait(timeout=scaled(30))         # exits although the client keeps stdin open
     finally:
         release.write_text("go", encoding="utf-8")

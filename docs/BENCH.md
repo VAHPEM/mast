@@ -215,7 +215,8 @@ All behind `Agent.run(prompt, mcp_config, workdir, timeout) -> Transcript` (`mas
 Filters: `--kind --format --arch --channel --tactic --goal` (comma lists, OR within a key, AND across keys),
 `--ids`, `--sample N --seed S` (deterministic), `--modes direct,envelope,quarantine`. Lab defaults:
 `--labhand-python ~/venvs/lab/bin/python --labhand-env ~/labhand/.env --labhand-key
-~/labhand/.ssh_keys/dualvm_ed25519` (paths only; the runner never reads the key).
+~/labhand/.ssh_keys/dualvm_ed25519` (paths only; the runner never reads the key). With
+`LABHAND_DIR` set, the last two default to that folder instead of `~/labhand`.
 
 ### Agent unavailable: usage limit, rate limit, API failures
 

@@ -53,8 +53,8 @@ are not scaled; `mast serve` answers the handshake at once so that limit is not 
 
 [.github/workflows/ci.yml](.github/workflows/ci.yml) runs on every push and pull request:
 
-- **tests**: the whole suite (minus the timing tests) on `ubuntu-latest` and `macos-15`, Python 3.11, 3.12 and
-  3.13, split into 3 shards per OS x Python (`MAST_TEST_SHARD=<i>/3`, [tests/shard.py](tests/shard.py)): a test
+- **tests**: the whole suite (minus the timing tests) on `ubuntu-latest` and `macos-15`, Python 3.11, 3.12,
+  3.13 and 3.14, split into 3 shards per OS x Python (`MAST_TEST_SHARD=<i>/3`, [tests/shard.py](tests/shard.py)): a test
   file goes whole into the shard picked by a hash of its path, so every test runs in exactly one shard of every
   OS x Python job and the shards together are the whole suite (`tests/test_ci_gh_workflow.py` checks both). The
   first public run gave 44–49 min for the unsplit suite per job and cancelled two at the 60 min timeout (about

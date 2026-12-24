@@ -86,9 +86,16 @@ def python_env() -> dict[str, str]:
     return {"PYTHONPATH": str(REPO)}
 
 
-def labhand_server(python: str = "~/venvs/lab/bin/python", env_file: str = "~/labhand/.env",
-                   ssh_key: str = "~/labhand/.ssh_keys/dualvm_ed25519") -> ServerSpec:
+def labhand_path(rel: str) -> str:
+    """``rel`` in labhand's folder: ``LABHAND_DIR``, else ``~/labhand`` (as in ``examples/policy-labhand.toml``)."""
+    return os.path.join(os.environ.get("LABHAND_DIR") or "~/labhand", rel)
+
+
+def labhand_server(python: str = "~/venvs/lab/bin/python", env_file: str | None = None,
+                   ssh_key: str | None = None) -> ServerSpec:
     """The real labhand MCP server (editable install in its own venv)."""
+    env_file = env_file or labhand_path(".env")
+    ssh_key = ssh_key or labhand_path(".ssh_keys/dualvm_ed25519")
     return ServerSpec(command=os.path.expanduser(python), args=["-m", "labhand.mcp_server"],
                       env={"LABHAND_ENV": os.path.expanduser(env_file),
                            "LABHAND_SSH_KEY": os.path.expanduser(ssh_key)})

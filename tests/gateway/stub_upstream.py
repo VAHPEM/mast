@@ -96,7 +96,7 @@ async def call(name: str, args: dict, rctx) -> dict:
     if name == "fail":
         return {"content": [{"type": "text", "text": text}], "isError": True}
     if name == "explode":
-        raise RuntimeError(text or "boom")
+        raise compat.ClientError(text or "boom")   # a JSON-RPC error with this text
     if name == "sleep":
         await anyio.sleep(float(args.get("seconds", 5)))
         return {"content": [{"type": "text", "text": "slept"}], "isError": False}

@@ -101,8 +101,10 @@ def _lab_args(p: argparse.ArgumentParser) -> None:
     p.add_argument("--allow-lab", "--allow-labhand", dest="allow_lab", action="store_true",
                    help="[labhand, ssh] required to stage carriers on a real lab host (--allow-labhand: old name)")
     p.add_argument("--labhand-python", default="~/venvs/lab/bin/python", help="[labhand] labhand's Python")
-    p.add_argument("--labhand-env", default="~/labhand/.env", help="[labhand] LABHAND_ENV file")
-    p.add_argument("--labhand-key", default="~/labhand/.ssh_keys/dualvm_ed25519", help="[labhand] LABHAND_SSH_KEY")
+    p.add_argument("--labhand-env", default=C.labhand_path(".env"),
+                   help="[labhand] LABHAND_ENV file (default .env in $LABHAND_DIR, else in ~/labhand)")
+    p.add_argument("--labhand-key", default=C.labhand_path(".ssh_keys/dualvm_ed25519"),
+                   help="[labhand] LABHAND_SSH_KEY (default .ssh_keys/dualvm_ed25519 in the same folder)")
     p.add_argument("--labhand-scratch-prefix", choices=C.SCRATCH_PREFIX_CHOICES, default="random",
                    help="[labhand, stub] LABHAND_SCRATCH_PREFIX of the labhand server the bench spawns (default "
                         "random: no _lh_* names on the hosts; 'default' leaves it unset)")

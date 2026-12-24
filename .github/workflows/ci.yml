@@ -38,7 +38,7 @@ jobs:
         # macos-15: its default Xcode 16.4 has the Apple clang the committed Mach-O carriers record
         # (macos-latest moved to macOS 26 / Xcode 26, whose rebuilds differ).
         os: [ubuntu-latest, macos-15]
-        python: ["3.11", "3.12", "3.13"]
+        python: ["3.11", "3.12", "3.13", "3.14"]
         shard: [1, 2, 3]
     env:
       MAST_TEST_SHARD: ${{ matrix.shard }}/3

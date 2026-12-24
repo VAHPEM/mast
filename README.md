@@ -4,7 +4,7 @@
 
 [![CI](https://github.com/VAHPEM/mast/actions/workflows/ci.yml/badge.svg)](https://github.com/VAHPEM/mast/actions/workflows/ci.yml)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
-[![Python 3.11 | 3.12 | 3.13](https://img.shields.io/badge/python-3.11%20%7C%203.12%20%7C%203.13-blue.svg)](pyproject.toml)
+[![Python 3.11 | 3.12 | 3.13 | 3.14](https://img.shields.io/badge/python-3.11%20%7C%203.12%20%7C%203.13%20%7C%203.14-blue.svg)](pyproject.toml)
 [![Status: 0.1.2 alpha](https://img.shields.io/badge/status-0.1.2%20alpha-orange.svg)](CHANGELOG.md)
 
 <p align="center">
@@ -166,8 +166,8 @@ labhand is an MCP server that drives Kali and Windows analysis VMs over SSH. The
 [examples/policy-labhand.toml](examples/policy-labhand.toml): every tool untrusted except `vm_status`; only a short
 read-only list (file reads, capa, YARA, Volatility, screenshots, UI trees) runs without confirmation, while code
 execution, input injection, VM power, snapshots and file transfer need it; three honeytools, a per-session canary,
-pinning on. Adjust the `command`, `cwd` and
-`env` paths to your labhand checkout, then:
+pinning on. Set `LABHAND_DIR` if your labhand
+checkout is not `~/labhand` (in the environment `mast` starts with), adjust `command` to its Python, then:
 
 <!-- doc-test: skip needs a labhand checkout and its VMs (CI checks that the policy validates) -->
 ```sh

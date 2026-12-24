@@ -510,7 +510,7 @@ ERR_STUB = '''
 TOOLS = [{"name": "vm_status", "inputSchema": OBJ}, {"name": "vm_stop", "inputSchema": OBJ}]
 async def call(name, args, rctx):
     if name == "vm_status":
-        raise RuntimeError("no VM named " + args.get("vm", ""))
+        raise compat.ClientError("no VM named " + args.get("vm", ""))
     return {"content": [{"type": "text", "text": "stopped"}], "isError": False}
 '''
 

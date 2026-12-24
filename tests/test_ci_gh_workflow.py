@@ -45,7 +45,7 @@ def test_ci_gh_workflow_every_os_and_python_runs_every_shard():
     m = job["strategy"]["matrix"]
     assert m["shard"] == list(range(1, n + 1))
     assert "include" not in m and "exclude" not in m      # the full OS x Python x shard product
-    assert {"ubuntu-latest", "macos-15"} == set(m["os"]) and m["python"] == ["3.11", "3.12", "3.13"]
+    assert {"ubuntu-latest", "macos-15"} == set(m["os"]) and m["python"] == ["3.11", "3.12", "3.13", "3.14"]
     assert "matrix.shard" in job["name"]
     run = "\n".join(s.get("run", "") for s in job["steps"])
     assert "python -m pytest" in run and " tests -k " in run      # the whole tests/ tree, shard picked by env

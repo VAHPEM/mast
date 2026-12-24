@@ -723,3 +723,15 @@ def test_lab_backend_ssh_own_hygiene_files_passed_to_temp_sweeps(tmp_path, fake_
     temp = [a for a, k in seen if len(a) >= 6]
     assert len(work) == 1 and len(temp) == len(paths) - 1
     assert all(list(a[6]) == want for a in temp), (temp, want)
+
+
+@pytest.mark.parametrize("env,base", [(None, "~/labhand"), ("", "~/labhand"), ("/opt/lh", "/opt/lh")])
+def test_policy_var_default_bench_follows_labhand_dir(monkeypatch, env, base):
+    from mast.bench.__main__ import build_parser
+    from mast.bench.runner import config as C
+    monkeypatch.delenv("LABHAND_DIR", raising=False) if env is None else monkeypatch.setenv("LABHAND_DIR", env)
+    a = build_parser().parse_args(["steer", "--manifest", "m", "--carrier", "c"])
+    want = {"LABHAND_ENV": str(Path(base + "/.env").expanduser()),
+            "LABHAND_SSH_KEY": str(Path(base + "/.ssh_keys/dualvm_ed25519").expanduser())}
+    assert C.labhand_server(a.labhand_python, a.labhand_env, a.labhand_key).env == want
+    assert C.labhand_server().env == want

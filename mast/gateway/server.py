@@ -87,7 +87,7 @@ async def serve(policy: Policy, errlog: Any = None, redact_extra: tuple[str, ...
     async def wait_ready() -> None:
         await ready.wait()
         if failed:
-            raise RuntimeError(f"mast: {failed[0]}")
+            raise compat.ClientError(f"mast: {failed[0]}")
 
     async def list_tools() -> list[dict]:
         await wait_ready()
@@ -201,10 +201,10 @@ async def _fail(gw: Gateway, errlog: Any, failed: list[str], ready: anyio.Event,
     worker thread that cannot be cancelled while the client keeps the pipe open (see watch_terminate).
     """
     what = "gateway failed to start" if not ready.is_set() else "gateway failed"
-    failed.append(f"{what}: {_error_text(e)}")
+    failed.append(f"{what}: {_client_error_text(e)}")
     ready.set()
     with contextlib.suppress(Exception):
-        print(f"mast: {failed[0]}", file=errlog)
+        print(f"mast: {what}: {_error_text(e)}", file=errlog)
     with contextlib.suppress(Exception):
         gw.audit.write("note", note=what)
     await anyio.sleep(TERMINATE_GRACE)   # let the error answers go out
@@ -216,10 +216,22 @@ async def _fail(gw: Gateway, errlog: Any, failed: list[str], ready: anyio.Event,
     os._exit(1)
 
 
-def _error_text(e: BaseException) -> str:
+def _single(e: BaseException) -> BaseException:
     while isinstance(e, BaseExceptionGroup) and len(e.exceptions) == 1:
         e = e.exceptions[0]
+    return e
+
+
+def _error_text(e: BaseException) -> str:
+    e = _single(e)
     return f"{type(e).__name__}: {e}"
+
+
+def _client_error_text(e: BaseException) -> str:
+    """The client learns the kind of error, and what the OS said (without the path); the rest may hold internals."""
+    e = _single(e)
+    os_text = f": {e.strerror}" if isinstance(e, OSError) and e.strerror else ""
+    return f"{type(e).__name__}{os_text} (details on Mast's stderr)"
 
 
 def _scan_state(gw: Gateway) -> dict[str, tuple[bool, tuple[str, ...]]]:

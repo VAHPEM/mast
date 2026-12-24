@@ -210,16 +210,22 @@ class Policy:
         return len(self.upstreams) > 1 if self.prefix is None else self.prefix
 
 
-_VAR = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
+_VAR = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}")
 
 
 def expand(value: str) -> str:
     """``~`` at the start and ``${VAR}`` (from Mast's own environment) are expanded;
-    an unset variable is an error rather than a silent empty string."""
+    an unset variable is an error rather than a silent empty string. ``${VAR:-default}``, as in
+    the shell: the default when the variable is unset or empty."""
     def sub(m: re.Match[str]) -> str:
-        if m.group(1) not in os.environ:
-            raise PolicyError(f"environment variable {m.group(1)} is not set (used in {value!r})")
-        return os.environ[m.group(1)]
+        name, default = m.groups()
+        if default is not None:
+            if "${" in default:   # the match ends at the first "}": the rest would stay as text
+                raise PolicyError(f"a default cannot contain another ${{...}} (used in {value!r})")
+            return os.environ.get(name) or default
+        if name not in os.environ:
+            raise PolicyError(f"environment variable {name} is not set (used in {value!r})")
+        return os.environ[name]
     return os.path.expanduser(_VAR.sub(sub, value))
 
 

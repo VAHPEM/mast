@@ -6,6 +6,18 @@ the audit log; such changes are listed under **Changed**).
 
 ## [Unreleased]
 
+### Added
+
+- Policy values accept `${VAR:-default}`; an unset `${VAR}` is still an error. The labhand example policies and the
+  bench's labhand defaults use `LABHAND_DIR`, else `~/labhand` as before.
+- Python 3.14 is a tested version.
+
+### Fixed
+
+- Mast's own error messages reach the client with mcp 2.4 too (it got "Internal server error"). With every mcp version
+  an unexpected exception now gives the client only that fixed text, and a failed start only the kind of error; the
+  details are on Mast's stderr.
+
 ### Changed
 
 - Packaging: the distribution is now named `mast-gateway` (wheel and sdist file names `mast_gateway-<version>-*`).

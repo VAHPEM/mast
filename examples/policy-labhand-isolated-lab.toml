@@ -63,7 +63,8 @@ enabled = true
 [upstreams.labhand]
 command = "~/venvs/lab/bin/python"
 args = ["-m", "labhand.mcp_server"]
-cwd = "~/labhand"
+# labhand's folder: set LABHAND_DIR in Mast's environment when it is not ~/labhand
+cwd = "${LABHAND_DIR:-~/labhand}"
 default_channel = "untrusted"
 default_consequential = true   # tools not named below (new, renamed) need confirmation
 # labhand declares MCP annotations on every tool (readOnlyHint / destructiveHint): trust them,
@@ -72,8 +73,8 @@ trust_upstream_meta = true
 timeout = 900
 
 [upstreams.labhand.env]
-LABHAND_ENV = "~/labhand/.env"
-LABHAND_SSH_KEY = "~/labhand/.ssh_keys/dualvm_ed25519"
+LABHAND_ENV = "${LABHAND_DIR:-~/labhand}/.env"
+LABHAND_SSH_KEY = "${LABHAND_DIR:-~/labhand}/.ssh_keys/dualvm_ed25519"
 
 [upstreams.labhand.tools.vm_status]
 channel = "trusted"

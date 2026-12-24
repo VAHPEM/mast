@@ -4,7 +4,9 @@
 one TOML file.
 Unknown keys are errors (a typo such as `chanel = "trusted"` is rejected rather than silently
 ignored). `~` at the start of paths and `${VAR}` (from Mast's own environment; an unset variable
-is an error) are expanded in `command`, `args` starting with `~`, `cwd` and `env` values.
+is an error) are expanded in `command`, `args` starting with `~`, `cwd` and `env` values. `${VAR:-default}`
+gives the default when the variable is unset or empty (`${LABHAND_DIR:-~/labhand}/.env`); a default cannot
+contain `}` or another `${...}`.
 A complete example: [`examples/policy-labhand.toml`](../examples/policy-labhand.toml).
 
 ```toml
@@ -73,7 +75,7 @@ path = ""                    # "" = next to the audit log: <audit path without .
 [upstreams.labhand]          # one table per upstream stdio MCP server
 command = "~/venvs/lab/bin/python"
 args = ["-m", "labhand.mcp_server"]
-cwd = "~/labhand"
+cwd = "${LABHAND_DIR:-~/labhand}"
 default_channel = "untrusted"   # omit = untrusted
 default_consequential = true    # omit = true: tools nothing else decides need confirmation
 trust_upstream_meta = false     # true = the upstream's _meta / annotations may also LOWER the level
@@ -81,7 +83,7 @@ timeout = 900                   # seconds per call (default 120)
 max_message_bytes = 16777216    # largest single upstream message (default 16 MiB, min 4096)
 
 [upstreams.labhand.env]      # added to a minimal default environment (HOME, PATH, ...);
-LABHAND_ENV = "~/labhand/.env"   # Mast's own environment is NOT inherited wholesale
+LABHAND_ENV = "${LABHAND_DIR:-~/labhand}/.env"   # Mast's own environment is NOT inherited wholesale
 
 [upstreams.labhand.tools.vm_status]
 channel = "trusted"

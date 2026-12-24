@@ -145,3 +145,43 @@ def test_policy_channel_precedence():
     assert resolve_consequential(None, {"io.mast/consequential": "true"}) == (True, "secure_default")
     assert resolve_consequential(None, {"io.mast/consequential": True}) == (True, "meta")
     assert resolve_consequential(ToolRule(consequential=False), {"io.mast/consequential": True}) == (False, "policy")
+
+
+def _one(monkeypatch, value, **env):
+    for k, v in env.items():
+        monkeypatch.delenv(k, raising=False) if v is None else monkeypatch.setenv(k, v)
+    return parse_policy({"upstreams": {"u": {"command": "x", "cwd": value, "env": {"K": value}}}}).upstreams["u"]
+
+
+@pytest.mark.parametrize("env,want", [(None, "~/lh/.env"), ("", "~/lh/.env"), ("/opt/lh", "/opt/lh/.env"),
+                                      ("~/other", "~/other/.env")])
+def test_policy_var_default_used_when_unset_or_empty(monkeypatch, env, want):
+    u = _one(monkeypatch, "${MAST_T_D:-~/lh}/.env", MAST_T_D=env)
+    assert u.cwd == u.env["K"] == str(Path(want).expanduser()) and "~" not in u.cwd
+
+
+def test_policy_var_default_mixes_with_plain_variables(monkeypatch):
+    u = _one(monkeypatch, "${MAST_T_A}:${MAST_T_B:-b c:-d}:${MAST_T_C:-}.", MAST_T_A="a", MAST_T_B=None, MAST_T_C=None)
+    assert u.env["K"] == "a:b c:-d:."
+
+
+def test_policy_var_default_unset_without_default_is_still_an_error(monkeypatch):
+    with pytest.raises(PolicyError, match="MAST_T_A is not set"):
+        _one(monkeypatch, "${MAST_T_B:-x}/${MAST_T_A}", MAST_T_A=None, MAST_T_B=None)
+
+
+@pytest.mark.parametrize("env", [None, "set"])
+def test_policy_var_default_cannot_nest(monkeypatch, env):
+    with pytest.raises(PolicyError, match="cannot contain another"):
+        _one(monkeypatch, "${MAST_T_A:-${MAST_T_B}}", MAST_T_A=env, MAST_T_B="b")
+
+
+@pytest.mark.parametrize("name", ["policy-labhand.toml", "policy-labhand-isolated-lab.toml"])
+@pytest.mark.parametrize("env,base", [(None, "~/labhand"), ("/opt/lh", "/opt/lh")])
+def test_policy_var_default_labhand_examples_follow_labhand_dir(monkeypatch, name, env, base):
+    monkeypatch.delenv("LABHAND_DIR", raising=False) if env is None else monkeypatch.setenv("LABHAND_DIR", env)
+    u = load_policy(H.REPO / "examples" / name).upstreams["labhand"]
+    base = str(Path(base).expanduser())
+    assert u.cwd == base
+    assert u.env["LABHAND_ENV"] == base + "/.env"
+    assert u.env["LABHAND_SSH_KEY"] == base + "/.ssh_keys/dualvm_ed25519"

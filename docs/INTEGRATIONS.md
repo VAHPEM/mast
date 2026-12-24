@@ -131,7 +131,8 @@ disposable lab where running the sample is the point: execution and input tools 
 works without asking; VM power, snapshots and file transfer stay consequential. Read POLICY.md "Two labhand
 policies" for the trade-off before using it.
 
-Edit `command`, `cwd` and the `[upstreams.labhand.env]` paths for your labhand checkout and key, then check it:
+Set `LABHAND_DIR` (in the environment Mast starts with, e.g. the client's `env` entry for it) if your labhand
+checkout is not `~/labhand`, edit `command` and the key path if yours differ, then check it:
 
 <!-- doc-test: skip needs a labhand checkout (the policy is parsed by tests/gateway/test_gw_docs_examples.py) -->
 ```sh
