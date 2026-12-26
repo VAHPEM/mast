@@ -127,4 +127,4 @@ AGPL-3.0-or-later-or-commercial modules. Bundled third-party data or code gets a
 - Small output (`-q`, `| tail -n 20`, big to a file); never paste long output, diffs or files into
   messages or evidence: summarise, give the path.
 - Subagents are costly: wide read-only fan-out only.
-- Past ~1/3 of the context window: finish the step, record evidence, end at a checkpoint.
+- Past ~150,000 tokens (Haiku 90,000): finish the step, record evidence, end at a checkpoint.
